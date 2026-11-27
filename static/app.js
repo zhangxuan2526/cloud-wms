@@ -203,7 +203,7 @@ function toggleSpu(id, silent) {
 }
 
 /* ---------- 新增/追加规格 ---------- */
-function openStyleModal(spuId, spuName) {
+async function openStyleModal(spuId, spuName) {
   const f = $('#styleForm');
   f.reset();
   f.elements.spu_id.value = spuId || '';
@@ -211,8 +211,35 @@ function openStyleModal(spuId, spuName) {
   f.elements.name.readOnly = !!spuId;
   $('#styleModalTitle').textContent = spuId ? `为「${spuName}」新增规格` : '新增款式';
   fillLocations('#styleForm select[name="location"]');
+  const chips = $('#vChips');
+  chips.innerHTML = '';
   updateMatrixTip();
   $('#styleModal').classList.remove('hidden');
+  if (!spuId) return;
+
+  const r = await api('/api/spus/' + spuId);
+  if (!r.ok) return;
+  const v = r.data.variants || [];
+  const colors = [...new Set(v.map(x => x.color).filter(Boolean))];
+  const sizes = [...new Set(v.map(x => x.size).filter(Boolean))];
+  const has = new Set(v.map(x => (x.color || '') + '|' + (x.size || '')));
+  chips.innerHTML =
+    `<span class="chip-label">已有颜色：</span>` +
+    (colors.map(c => `<button type="button" class="chip" data-kind="color" data-val="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="chip-label">无</span>') +
+    `<span class="chip-label" style="margin-left:10px">已有尺码：</span>` +
+    (sizes.map(z => `<button type="button" class="chip" data-kind="size" data-val="${esc(z)}">${esc(z)}</button>`).join('') || '<span class="chip-label">无</span>') +
+    `<span class="chip-label" style="width:100%;margin-top:6px">点上面的标签快速填入；该款式已有 ${v.length} 个规格，重复的颜色+尺码会自动跳过</span>`;
+  chips.onclick = (e) => {
+    const el = e.target.closest('.chip[data-kind]');
+    if (!el) return;
+    const field = el.dataset.kind === 'color' ? f.elements.colors : f.elements.sizes;
+    const cur = String(field.value || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
+    if (!cur.includes(el.dataset.val)) cur.push(el.dataset.val);
+    field.value = cur.join(',');
+    el.classList.add('on');
+    updateMatrixTip();
+  };
+  window.__existingSpecs = has;
 }
 function addVariants(spuId, name) {
   if (state.user.role !== 'admin') return toast(t('toast.adminOnly'), 'err');
@@ -241,6 +268,7 @@ $('#styleForm').addEventListener('submit', async (e) => {
   const split = (v) => String(v || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
   const colors = split(f.elements.colors.value);
   const sizes = split(f.elements.sizes.value);
+  if (!colors.length && !sizes.length) { /* 单规格款式：允许都留空 */ }
   const payload = {
     colors, sizes,
     safety_stock: Number(f.elements.safety_stock.value || 0),

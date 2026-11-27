@@ -48,11 +48,22 @@ export default function App() {
   const [size, setSize] = useState('');
   const [scanning, setScanning] = useState(false);
   const [newCode, setNewCode] = useState(null);
+  const [adding, setAdding] = useState(false);   // 不开扫码，直接给已有款式加规格
   const [newName, setNewName] = useState('');
   const [recent, setRecent] = useState([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [perm, requestPerm] = useCameraPermissions();
+
+  async function loadSpus(token) {
+    try {
+      const sr = await fetch(String(apiBase).replace(/\/$/, '') + '/api/spus', {
+        headers: { 'X-Session': token || sid },
+      });
+      const sj = await sr.json();
+      if (sj.ok) setSpus(sj.data || []);
+    } catch (e) {}
+  }
 
   const applyQty = (v) => {
     const n = Math.min(9999, Math.max(1, Math.round(Number(v) || 1)));
@@ -102,11 +113,7 @@ export default function App() {
     if (!r.ok) return Alert.alert('登录失败', r.error || '账号或密码不正确');
     setSid(r.sid);
     setUser(r.user);
-    try {
-      const sr = await fetch(String(apiBase).replace(/\/$/, '') + '/api/spus', { headers: { 'X-Session': r.sid } });
-      const sj = await sr.json();
-      if (sj.ok) setSpus(sj.data || []);
-    } catch (e) {}
+    loadSpus(r.sid);
   }
 
   /* ---------------- 扫码 ---------------- */
@@ -157,7 +164,7 @@ export default function App() {
   }
 
   async function createProduct() {
-    if (!newName.trim()) return Alert.alert('请填写商品名称');
+    if (!spuId && !newName.trim()) return Alert.alert('请填写款式名称');
     setBusy(true);
     const r = await api('/api/products/quick', {
       method: 'POST',
@@ -167,9 +174,13 @@ export default function App() {
     setBusy(false);
     if (!r.ok) return toast(r.error || '建档失败');
     toast('已建档 ' + r.data.sku + '，入库 ' + (r.data.qty || 0));
+    // 关键：保持这个款式选中，清空颜色/尺码/条码，方便接着加下一个规格
     setNewCode(null);
-    setNewName('');
-    applyQty(1);
+    setColor('');
+    setSize('');
+    setQtyText('1'); setQty(1);
+    setAdding(true);
+    loadSpus();
     loadRecent();
   }
 
@@ -247,6 +258,17 @@ export default function App() {
           <Text style={s.scanBtnTxt}>📷  扫 码 {out ? '出库' : '入库'}</Text>
         </TouchableOpacity>
 
+        <TouchableOpacity
+          style={[s.ghost, { marginTop: 10 }]}
+          onPress={() => {
+            setProduct(null); setNewCode(null); setAdding(true);
+            setSpuId(null); setColor(''); setSize(''); setNewName('');
+            applyQty(1); loadSpus();
+          }}
+        >
+          <Text style={s.ghostTxt}>＋ 给已有款式加规格（不扫码）</Text>
+        </TouchableOpacity>
+
         {/* 已识别商品 */}
         {product && (
           <View style={s.card}>
@@ -294,11 +316,16 @@ export default function App() {
         )}
 
         {/* 未建档 */}
-        {newCode && (
+        {(newCode || adding) && (
           <View style={[s.card, { borderColor: '#f0c9a8', backgroundColor: '#fffdfa' }]}>
             <Text style={s.newHead}>新商品，先建档</Text>
-            <Text style={s.meta}>条码 {newCode} 还没有登记，填名称即可建档并入库</Text>
-            <TextInput style={[s.input, { marginTop: 12 }]} value={newName} onChangeText={setNewName} placeholder="商品名称，例如：保鲜袋 30cm" />
+            <Text style={s.meta}>
+              {newCode ? '条码 ' + newCode + ' 还没有登记' : '不扫码也能加：给选中的款式补一个颜色/尺码'}
+              {spuId ? '' : ' · 不选款式就等于新建一个款式'}
+            </Text>
+            {!spuId && (
+              <TextInput style={[s.input, { marginTop: 12 }]} value={newName} onChangeText={setNewName} placeholder="款式名称，例如：基础纯棉短袖T恤" />
+            )}
             <View style={{ flexDirection: 'row', marginTop: 10 }}>
               <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={color} onChangeText={setColor} placeholder="颜色（可选）" />
               <TextInput style={[s.input, { flex: 1 }]} value={size} onChangeText={setSize} placeholder="尺码（可选）" />
@@ -309,7 +336,7 @@ export default function App() {
                 return (
                   <TouchableOpacity
                     key={sp ? sp.id : 'new'}
-                    onPress={() => { setSpuId(sp ? sp.id : null); if (sp) setNewName(sp.name); }}
+                    onPress={() => { setSpuId(sp ? sp.id : null); setAdding(true); if (sp) setNewName(sp.name); }}
                     style={[s.locChip, { marginRight: 8 }, on && { backgroundColor: C.teal, color: '#fff' }]}
                   >
                     <Text style={{ fontSize: 12, color: on ? '#fff' : C.sub }}>
@@ -336,12 +363,29 @@ export default function App() {
               </TouchableOpacity>
             </View>
             <TouchableOpacity style={s.primary} onPress={createProduct} disabled={busy}>
-              <Text style={s.primaryTxt}>建档并入库</Text>
+              <Text style={s.primaryTxt}>{spuId ? '新增该规格并入库' : '建档并入库'}</Text>
             </TouchableOpacity>
+            <View style={{ flexDirection: 'row', marginTop: 10 }}>
+              <TouchableOpacity
+                style={[s.ghost, { flex: 1, marginRight: 8 }]}
+                onPress={() => { setColor(''); setSize(''); setQtyText('1'); setQty(1); }}
+              >
+                <Text style={s.ghostTxt}>清空重填</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.ghost, { flex: 1 }]}
+                onPress={() => { setAdding(false); setNewCode(null); setSpuId(null); setColor(''); setSize(''); }}
+              >
+                <Text style={s.ghostTxt}>关闭</Text>
+              </TouchableOpacity>
+            </View>
+            {spuId ? (
+              <Text style={s.hintline}>当前款式已有 {spus.find((x) => x.id === spuId)?.variant_count || 0} 个规格，接着填下一个颜色/尺码即可继续加。</Text>
+            ) : null}
           </View>
         )}
 
-        {!product && !newCode && (
+        {!product && !newCode && !adding && (
           <Text style={s.empty}>点上面的按钮扫码；识别后会自动带出商品和库存</Text>
         )}
 
@@ -407,6 +451,9 @@ const s = StyleSheet.create({
   step: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#f7f9fa', borderWidth: 1, borderColor: '#dfe6ea', alignItems: 'center', justifyContent: 'center' },
   stepTxt: { fontSize: 22, color: C.ink, lineHeight: 26 },
   qtyNum: { fontSize: 30, fontWeight: '800', color: C.ink, minWidth: 74, textAlign: 'center' },
+  ghost: { paddingVertical: 11, borderRadius: 12, borderWidth: 1, borderColor: '#cfd8e3', backgroundColor: '#fff', alignItems: 'center' },
+  ghostTxt: { color: C.ink, fontSize: 14, fontWeight: '600' },
+  hintline: { marginTop: 10, fontSize: 12, color: C.sub, lineHeight: 18 },
   qtyInput: { borderBottomWidth: 2, borderBottomColor: '#cfd8e3', paddingVertical: 2, paddingHorizontal: 6 },
 
   newHead: { fontSize: 17, fontWeight: '800', color: '#a4470a' },

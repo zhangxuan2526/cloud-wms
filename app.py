@@ -183,53 +183,60 @@ def seed(conn):
                                 ("A-03", "A区 第3排", "Zone A · Row 3"), ("B-01", "B区 第1排", "Zone B · Row 1")):
         conn.execute("INSERT INTO locations(code,description,description_en) VALUES(?,?,?)", (code, desc, desc_en))
 
-    products = [
-        ("SKU-1001", "无线鼠标 Wireless Mouse", "电子产品", "件", 30),
-        ("SKU-1002", "机械键盘 Mechanical Keyboard", "电子产品", "件", 20),
-        ("SKU-1003", "USB-C 数据线 1m", "配件", "条", 50),
-        ("SKU-1004", "显示器支架 Monitor Arm", "配件", "件", 10),
-        ("SKU-1005", "无线充电器 Charger", "电子产品", "件", 25),
-        ("SKU-1006", "收纳箱 Storage Box", "仓储耗材", "个", 40),
+    # 服装品类种子数据：三个款式（SPU），每个款式多个颜色 × 尺码
+    demo_styles = [
+        {
+            "name": "基础纯棉短袖T恤 Basic Cotton Tee", "category": "服装", "brand": "WMS Basics",
+            "colors": ["黑 Black", "白 White", "蓝 Blue"], "sizes": ["S", "M", "L", "XL"],
+            "loc": "A-01", "safety": 8,
+            "stock": {("黑 Black", "S"): 24, ("黑 Black", "M"): 36, ("黑 Black", "L"): 12, ("黑 Black", "XL"): 6,
+                      ("白 White", "S"): 18, ("白 White", "M"): 30, ("白 White", "L"): 8, ("白 White", "XL"): 4,
+                      ("蓝 Blue", "S"): 14, ("蓝 Blue", "M"): 22, ("蓝 Blue", "L"): 0, ("蓝 Blue", "XL"): 5},
+            "barcodes": {("黑 Black", "M"): "6901236346853", ("白 White", "M"): "6901236346860"},
+        },
+        {
+            "name": "加绒连帽卫衣 Fleece Hoodie", "category": "服装", "brand": "WMS Basics",
+            "colors": ["灰 Grey", "黑 Black"], "sizes": ["M", "L", "XL", "XXL"],
+            "loc": "A-02", "safety": 5,
+            "stock": {("灰 Grey", "M"): 16, ("灰 Grey", "L"): 20, ("灰 Grey", "XL"): 9, ("灰 Grey", "XXL"): 3,
+                      ("黑 Black", "M"): 12, ("黑 Black", "L"): 18, ("黑 Black", "XL"): 7, ("黑 Black", "XXL"): 2},
+            "barcodes": {("灰 Grey", "L"): "6901236346877"},
+        },
+        {
+            "name": "直筒牛仔长裤 Straight Denim", "category": "服装", "brand": "WMS Basics",
+            "colors": ["深蓝 Dark Blue", "浅蓝 Light Blue"], "sizes": ["28", "29", "30", "31", "32"],
+            "loc": "A-03", "safety": 4,
+            "stock": {(c, n): q
+                      for c, qs in (("深蓝 Dark Blue", [8, 14, 20, 11, 6]),
+                                    ("浅蓝 Light Blue", [6, 9, 12, 5, 3]))
+                      for n, q in zip(["28", "29", "30", "31", "32"], qs)},
+            "barcodes": {},
+        },
     ]
-    DEMO_BARCODES = {"SKU-1001": "6901236346853", "SKU-1002": "6901236346860"}
-    for sku, name, cat, unit, safe in products:
-        conn.execute("INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at) VALUES(?,?,?,?,?,?,'active',?)",
-                     (sku, DEMO_BARCODES.get(sku), name, cat, unit, safe, t))
-
-    seed_stock = [("SKU-1001", "A-01", 120), ("SKU-1002", "A-01", 86), ("SKU-1003", "A-02", 240),
-                  ("SKU-1004", "B-01", 8), ("SKU-1005", "A-03", 15), ("SKU-1006", "B-01", 64)]
-    for sku, loc, qty in seed_stock:
-        pid = conn.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()["id"]
-        conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?,?)",
-                     (pid, loc, qty, t))
-        conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
-                        reference_no,remark,channel,created_at) VALUES('inbound',?,?,?,?,1,NULL,?, 'warehouse',?)""",
-                     (pid, loc, qty, "BATCH-0001", "初始库存盘点 Stock take",
-                      (datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S")))
-
-    # 服装示例：一个款式（SPU）下面挂 3 色 × 3 码 = 9 个规格（SKU）
-    spu_code = next_spu_code(conn)
-    cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
-                          VALUES(?,?,?,?,?,?)""",
-                       (spu_code, "经典圆领T恤 Classic Tee", "服装", "WMS Basics", "件", t))
-    spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
-    colors = ["黑 Black", "白 White", "藏青 Navy"]
-    sizes = ["S", "M", "L"]
-    demo_qty = {("黑 Black", "S"): 24, ("黑 Black", "M"): 36, ("黑 Black", "L"): 12,
-                ("白 White", "S"): 18, ("白 White", "M"): 30, ("白 White", "L"): 6,
-                ("藏青 Navy", "S"): 10, ("藏青 Navy", "M"): 22, ("藏青 Navy", "L"): 0}
-    for c in colors:
-        for z in sizes:
-            v = add_variant(conn, {"user_id": 1}, spu, c, z, "", 8, demo_qty[(c, z)], "B-01")
+    seed_scripts = []
+    for st in demo_styles:
+        code = next_spu_code(conn)
+        cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
+                              VALUES(?,?,?,?,?,?)""",
+                           (code, st["name"], st["category"], st["brand"], "件", t))
+        spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
+        for c in st["colors"]:
+            for z in st["sizes"]:
+                qty = st["stock"].get((c, z), 0)
+                made = add_variant(conn, {"user_id": 1}, spu, c, z,
+                                   st["barcodes"].get((c, z), ""), st["safety"], qty, st["loc"])
+                if qty > 0:
+                    seed_scripts.append((made["sku"], st["loc"], qty))
 
     # 造几笔近几天的出入库，让仪表盘有数据
-    pid3 = conn.execute("SELECT id FROM products WHERE sku='SKU-1003'").fetchone()["id"]
-    pid1 = conn.execute("SELECT id FROM products WHERE sku='SKU-1001'").fetchone()["id"]
-    for i, (p, loc, q, typ) in enumerate([(pid1, "A-01", 5, "outbound"), (pid3, "A-02", 20, "outbound"),
-                                          (pid1, "A-01", 30, "inbound")]):
+    demo_moves = []
+    for i, (sku, loc, q, typ) in enumerate(
+            [(seed_scripts[0][0], "A-01", 5, "outbound"), (seed_scripts[4][0], "A-01", 3, "outbound"),
+             (seed_scripts[1][0], "A-01", 12, "inbound")]):
+        pid = conn.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()["id"]
         conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
                         reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,2,?,?,'warehouse',?)""",
-                     (typ, p, loc, q, "BATCH-0002", "SO-1000%d" % i, "演示数据 Demo",
+                     (typ, pid, loc, q, "BATCH-0002", "SO-1000%d" % i, "演示数据 Demo",
                       (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d %H:%M:%S")))
 
 
@@ -264,6 +271,8 @@ MSG = {
         "product_archived": "商品 {sku} 已停用（有历史流水，流水记录已保留）",
         "product_created": "已建档 {sku} · {name}",
         "variants_created": "已生成 {n} 个规格",
+        "variants_skipped": "已生成 {n} 个规格，跳过 {k} 个重复（该款式下已有这个颜色+尺码）",
+        "variant_dup": "这款已经有「{color} / {size}」这个规格（{sku}），直接扫码入库就行",
         "matrix_too_big": "一次最多生成 300 个规格",
         "spu_missing": "款式不存在",
         "sku_name_required": "SKU 和商品名称必填",
@@ -298,6 +307,8 @@ MSG = {
         "product_archived": "Product {sku} has been disabled (movement history kept)",
         "product_created": "Created {sku} · {name}",
         "variants_created": "Created {n} variants",
+        "variants_skipped": "Created {n} variants, skipped {k} duplicates",
+        "variant_dup": "This style already has {color} / {size} ({sku}) — scan it to receive stock",
         "matrix_too_big": "At most 300 variants per batch",
         "spu_missing": "Style not found",
         "sku_name_required": "SKU and product name are required",
@@ -350,6 +361,11 @@ def next_variant_sku(conn, spu_code):
 def add_variant(conn, user, spu, color, size, barcode, safety, qty, location):
     """在款式下建一个规格（颜色/尺码），可选同时入库"""
     code = spu["code"]
+    dup = conn.execute("""SELECT sku FROM products WHERE spu_id=? AND status='active'
+                          AND COALESCE(color,'')=? AND COALESCE(size,'')=?""",
+                       (spu["id"], color or "", size or "")).fetchone()
+    if dup:
+        raise BizError("variant_dup", color=color or "-", size=size or "-", sku=dup["sku"])
     sku = next_variant_sku(conn, code)
     conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at,spu_id,color,size)
                     VALUES(?,?,?,?,?,?,'active',?,?,?,?)""",
@@ -802,6 +818,13 @@ class Handler(BaseHTTPRequestHandler):
             if not spu:
                 conn.close()
                 raise BizError("spu_missing")
+            dup = conn.execute("""SELECT sku FROM products WHERE spu_id=? AND status='active'
+                                  AND COALESCE(color,'')=? AND COALESCE(size,'')=?""",
+                               (spu["id"], color, size)).fetchone()
+            if dup:
+                conn.close()
+                raise BizError("variant_dup", color=color or "-", size=size or "-", sku=dup["sku"])
+            name = spu["name"]  # 挂到已有款式时，规格名统一用款式名，避免同一款出现多个名字
         else:
             code = next_spu_code(conn)
             cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
@@ -914,19 +937,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise BizError("barcode_exists", code=barcode)
             single = len(colors) == 1 and len(sizes) == 1
             made = []
+            skipped = 0
             for c in colors:
                 for z in sizes:
                     dup = conn.execute("""SELECT 1 FROM products WHERE spu_id=? AND status='active'
                                           AND COALESCE(color,'')=? AND COALESCE(size,'')=?""",
                                        (spu_id, c, z)).fetchone()
                     if dup:
+                        skipped += 1
                         continue
                     made.append(add_variant(conn, user, spu, c, z, barcode if single else "",
                                             b.get("safety_stock") or 0, b.get("qty") or 0,
                                             (b.get("location") or "").strip()))
             conn.close()
-            return self.send_json({"ok": True, "data": made,
-                                   "message": tr(self.lang(), "variants_created", n=len(made))})
+            msg = ("variants_skipped" if skipped else "variants_created")
+            return self.send_json({"ok": True, "data": made, "skipped": skipped,
+                                   "message": tr(self.lang(), msg, n=len(made), k=skipped)})
 
         if path == "/api/products/quick":
             user = self.require_login()
