@@ -43,14 +43,41 @@ if [ "$MODE" = "--check" ]; then
   code=$(curl -s -o /dev/null -w "%{http_code}" -m 8 http://localhost:8000/ || echo 000)
   if [ "$code" = "200" ]; then echo "  ✓ 本机 http://localhost:8000 正常"; else echo "  ✗ 后端没起，先在另一个终端 python3 app.py"; fi
 
+  echo "== 3.5 Codespaces 端口转发 =="
+  if [ -n "$CODESPACE_NAME" ]; then
+    echo "  ✓ 检测到 Codespaces：$CODESPACE_NAME"
+    echo "    请确认 PORTS 里 8000 和 8081 都是 Public，地址分别是："
+    echo "    https://${CODESPACE_NAME}-8000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+    echo "    https://${CODESPACE_NAME}-8081.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+  else
+    echo "  - 不在 Codespaces 里（普通电脑可忽略）"
+  fi
+
   echo "== 4. 外网出口（隧道要能连 ngrok）=="
-  for h in https://api.expo.dev/ https://connect.ngrok-agent.com/ https://tunnel.ngrok.com/; do
-    c=$(curl -s -o /dev/null -w "%{http_code}" -m 10 "$h" || echo 000)
-    echo "  $h → $c"
-  done
-  echo "  说明：ngrok 那两个地址要通（不是 503），隧道才建得起来；"
-  echo "        返回 503 说明当前网络/代理挡了隧道，换普通电脑或用手机热点给电脑即可。"
+  probe() {
+    local out
+    out=$(curl -s -o /dev/null -w "%{http_code}" -m 10 "$1" 2>/dev/null) || out=""
+    [ -z "$out" ] && out="000"
+    printf "  %-40s → %s\n" "$1" "$out"
+  }
+  probe https://api.expo.dev/
+  probe https://connect.ngrok-agent.com/
+  probe https://tunnel.ngrok.com/
+  echo "  说明：000 = 连不上（DNS/防火墙直接拦），503 = 被代理拦。这两种都建不了 ngrok 隧道，"
+  echo "        直接用 --codespace 模式（走 8081 端口转发，不需要 ngrok）。"
   exit 0
+fi
+
+# ---------- --codespace：走端口转发，不需要 ngrok ----------
+if [ "$MODE" = "--codespace" ]; then
+  if [ -z "$CODESPACE_NAME" ]; then
+    echo "✗ --codespace 只在 GitHub Codespaces 里用；普通电脑请用 --lan 或 --tunnel"
+    exit 1
+  fi
+  DOMAIN="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+  export EXPO_PACKAGER_PROXY_URL="https://${CODESPACE_NAME}-8081.${DOMAIN}"
+  echo "✔ Metro 对外地址：$EXPO_PACKAGER_PROXY_URL"
+  echo "  前提：PORTS 面板把 8081 设为 Public（一次即可）"
 fi
 
 # ---------- 首次创建工程 ----------
@@ -85,6 +112,11 @@ if [ "$MODE" = "--tunnel" ]; then
   echo "✔ token 已载入，ngrok 已就绪"
 fi
 
+RUN_MODE="$MODE"
+[ "$MODE" = "--codespace" ] && RUN_MODE="--lan"
+PORT_ARG=""
+[ "$MODE" = "--codespace" ] && PORT_ARG="--port 8081"
+
 echo ""
 echo "=================================================================="
 echo "  1) 手机装 Expo Go（App Store / Play 搜 Expo Go）"
@@ -99,4 +131,4 @@ echo "     「Enter URL manually」填 https://<codespace名>-8081.app.github.de
 echo "  模式：$MODE"
 echo "=================================================================="
 echo ""
-exec npx expo start "$MODE"
+exec npx expo start $RUN_MODE $PORT_ARG

@@ -301,6 +301,17 @@ cd mobile && bash start.sh
 | `@expo/ngrok` 依赖 | `The package @expo/ngrok@^4.1.0 is required to use tunnels` | `cd mobile/wmsapp && npm i -D @expo/ngrok@^4.1.0`（start.sh 会自动装） |
 | 网络能连 ngrok | `ngrok tunnel took too long to connect` | 出口被代理挡了就换网络；Codespaces 可改用 8081 端口 + Expo Go「Enter URL manually」 |
 
+### 隧道被挡时（ngrok 返回 000/503）：改用 Codespaces 端口转发
+
+```bash
+# PORTS 面板：8000 和 8081 都设为 Public
+cd mobile && bash start.sh --codespace
+```
+
+原理：不需要 ngrok，用 `EXPO_PACKAGER_PROXY_URL` 让 Metro 把对外地址写成
+`https://<codespace名>-8081.app.github.dev`，二维码里的地址直接指向公网端口，
+手机用 4G 也能扫。已实测：manifest 的 `bundleUrl` 与 `hostUri` 都会被正确改写。
+
 一次性体检：
 
 ```bash
