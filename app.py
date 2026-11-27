@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import secrets
+import socket
 import sqlite3
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -357,7 +358,8 @@ class Handler(BaseHTTPRequestHandler):
         return l if l in ("zh", "en") else "zh"
 
     def current_user(self):
-        sid = self._cookie().get("sid")
+        """浏览器用 Cookie；手机 App（Expo/RN）用 X-Session 头，两边共用一套会话表"""
+        sid = self._cookie().get("sid") or self.headers.get("X-Session")
         return SESSIONS.get(sid) if sid else None
 
     def _cookie(self):
@@ -663,7 +665,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise BizError("login_failed")
             sid = secrets.token_urlsafe(24)
             SESSIONS[sid] = {"user_id": u["id"], "username": u["username"], "role": u["role"], "name": u["name"]}
-            return self.send_json({"ok": True, "user": SESSIONS[sid]},
+            return self.send_json({"ok": True, "user": SESSIONS[sid], "sid": sid},
                                   extra_headers={"Set-Cookie": f"sid={sid}; Path=/; HttpOnly; SameSite=Lax"})
 
         if path == "/api/logout":
@@ -803,12 +805,34 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"ok": True, "message": tr(self.lang(), "product_deleted", sku=p["sku"])})
 
 
+def lan_ips():
+    """列出本机局域网 IP，方便手机访问"""
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ips.append(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except Exception:
+        pass
+    return ips
+
+
 def main():
     init_db()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("=" * 56)
     print("  云端仓库出入货管理系统 Demo 已启动")
     print(f"  打开浏览器： http://localhost:{PORT}")
+    for ip in lan_ips():
+        print(f"  手机访问：   http://{ip}:{PORT}   （同一 WiFi）")
     print("  管理员 admin / admin123     仓务员 keeper / keeper123")
     print("=" * 56)
     try:

@@ -5,3 +5,4 @@ data/
 *.zip
 .DS_Store
 certs/
+mobile/wmsapp/
