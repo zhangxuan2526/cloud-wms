@@ -48,6 +48,10 @@ function updateWhoami() {
   const m = document.getElementById('whoamiM');
   if (m) m.textContent = state.user.name;
 }
+function isAdmin() {
+  return !!(state.user && state.user.role === 'admin');
+}
+
 function showApp(user) {
   if (user && user.role !== 'admin') { location.href = '/w'; return; }
   state.user = user;
@@ -74,11 +78,17 @@ $('#logoutBtn').addEventListener('click', async () => {
 
 /* ---------------- 路由 ---------------- */
 const VIEWS = ['dashboard', 'products', 'inbound', 'outbound', 'movements', 'scan'];
+function syncAdminUI() {
+  const addBtn = $('#addProductBtn');
+  if (addBtn) addBtn.style.display = isAdmin() ? '' : 'none';
+}
+
 function currentView() {
   const v = location.hash.replace('#', '') || 'dashboard';
   return VIEWS.includes(v) ? v : 'dashboard';
 }
 function route() {
+  syncAdminUI();
   const view = currentView();
   VIEWS.forEach(n => $('#view-' + n).classList.toggle('hidden', n !== view));
   $$('.sidebar nav a').forEach(a => a.classList.toggle('active', a.dataset.view === view));
@@ -153,9 +163,10 @@ async function loadProducts() {
       <td data-label="${t('th.colorsizes')}">${desc}</td>
       <td data-label="${t('th.actions')}">
         <button class="btn ghost mini" onclick="toggleSpu(${sp.id})">${SPU_OPEN[sp.id] ? t('btn.collapse') : t('btn.variants')}</button>
+        ${isAdmin() ? `
         <button class="btn ghost mini" onclick="addVariants(${sp.id},'${esc(sp.name)}')">${t('btn.addVariant')}</button>
         <button class="btn ghost mini" onclick="editStyle(${sp.id})">${t('btn.edit')}</button>
-        <button class="btn ghost mini danger" onclick="deleteStyle(${sp.id},'${esc(sp.code)}')">${t('btn.del')}</button>
+        <button class="btn ghost mini danger" onclick="deleteStyle(${sp.id},'${esc(sp.code)}')">${t('btn.del')}</button>` : ''}
       </td>
     </tr>
     <tr class="var-wrap ${SPU_OPEN[sp.id] ? '' : 'hidden'}" data-wrap="${sp.id}"><td colspan="10"></td></tr>`;
@@ -186,8 +197,9 @@ async function renderVariants(spuId) {
             <td data-label="库位">${(p.locs || []).map(l => esc(l.location) + ':' + l.qty).join(' · ') || '-'}</td>
             <td data-label="操作">
               <button class="btn ghost mini" onclick="openQr('${esc(p.sku)}','${esc(p.name)}')">${t('btn.qr')}</button>
+              ${isAdmin() ? `
               <button class="btn ghost mini" onclick="editProduct(${p.id})">${t('btn.edit')}</button>
-              <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.delete')}</button>
+              <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>` : ''}
             </td>
           </tr>`).join('') || `<tr><td colspan="7" style="color:#6b7a89">${t('style.noVariants')}</td></tr>`}
         </tbody>
