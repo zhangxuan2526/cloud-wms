@@ -4,3 +4,4 @@ warehouse.db
 data/
 *.zip
 .DS_Store
+certs/

@@ -197,6 +197,7 @@ MSG = {
         "delete_has_stock": "商品 {sku} 还有 {qty} 库存，请先出库清零再删除",
         "product_deleted": "商品 {sku} 已删除",
         "product_archived": "商品 {sku} 已停用（有历史流水，流水记录已保留）",
+        "product_created": "已建档 {sku} · {name}",
         "sku_name_required": "SKU 和商品名称必填",
         "safety_number": "安全库存必须是数字",
         "sku_exists": "SKU {sku} 已存在",
@@ -227,6 +228,7 @@ MSG = {
         "delete_has_stock": "Product {sku} still has {qty} in stock — clear the stock before deleting",
         "product_deleted": "Product {sku} has been deleted",
         "product_archived": "Product {sku} has been disabled (movement history kept)",
+        "product_created": "Created {sku} · {name}",
         "sku_name_required": "SKU and product name are required",
         "safety_number": "Safety stock must be a number",
         "sku_exists": "SKU {sku} already exists",
@@ -602,6 +604,53 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_error(404, "Not Found")
 
     # ---------- POST ----------
+    def quick_create(self, user):
+        """工人扫到系统里没有的条码：现场建档并直接入库（不需要管理员权限）"""
+        b = self.body_json()
+        barcode = (b.get("barcode") or "").strip()
+        name = (b.get("name") or "").strip()
+        if not name:
+            raise BizError("sku_name_required")
+        try:
+            safety = int(b.get("safety_stock") or 0)
+        except (TypeError, ValueError):
+            safety = 0
+        try:
+            qty = int(b.get("qty") or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        location = (b.get("location") or "").strip()
+        conn = db()
+        if barcode:
+            row = conn.execute("SELECT id FROM products WHERE barcode=?", (barcode,)).fetchone()
+            if row:
+                conn.close()
+                raise BizError("barcode_exists", code=barcode)
+        nums = []
+        for r in conn.execute("SELECT sku FROM products WHERE sku LIKE 'SKU-%'"):
+            tail = r["sku"].split("-")[-1]
+            if tail.isdigit():
+                nums.append(int(tail))
+        nxt = (max(nums) + 1) if nums else 1001
+        sku = "SKU-%d" % nxt
+        while conn.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
+            nxt += 1
+            sku = "SKU-%d" % nxt
+        conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at)
+                        VALUES(?,?,?,?,?,?,'active',?)""",
+                     (sku, barcode or None, name, b.get("category") or "",
+                      b.get("unit") or "件", safety, now()))
+        conn.commit()
+        conn.close()
+        d = {"sku": sku, "name": name, "barcode": barcode, "qty": 0, "location": location}
+        if qty > 0:
+            if not location:
+                location = auto_location(sku, "inbound")
+            res = move_stock(user, "inbound", sku, location, qty, "", "扫码新建")
+            d.update({"qty": qty, "location": location, "before": res["before"], "after": res["after"]})
+        return self.send_json({"ok": True, "data": d,
+                               "message": tr(self.lang(), "product_created", sku=sku, name=name)})
+
     def route_post(self):
         path = urlparse(self.path).path
 
@@ -637,6 +686,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "data": res,
                                    "message": tr(self.lang(), key, name=res["name"], qty=res["qty"],
                                                  before=res["before"], after=res["after"])})
+
+        if path == "/api/products/quick":
+            user = self.require_login()
+            if not user:
+                return
+            return self.quick_create(user)
 
         if path == "/api/products":
             user = self.require_login()

@@ -1,13 +1,14 @@
-/* 仓库工人扫码 · 极简版：只有 入库 / 出库 两个动作 */
+/* 工人作业页：正常字号，入库/出库 + 扫码 + 未建档现场新建 */
 (function () {
   const $ = (id) => document.getElementById(id);
-  const S = { user: null, mode: null, product: null, qty: 1, scanner: null, busy: false };
+  const S = { user: null, mode: 'inbound', product: null, qty: 1, scanner: null, busy: false, locs: [] };
 
-  /* ---------- 小工具 ---------- */
-  function show(name) {
-    document.querySelectorAll('.screen').forEach((s) => s.classList.remove('show'));
-    const el = document.getElementById(name);
-    if (el) el.classList.add('show');
+  function toast(msg, kind) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(t._h);
+    t._h = setTimeout(() => { t.className = 'toast'; }, 2600);
   }
   async function api(path, opts = {}) {
     try {
@@ -17,207 +18,228 @@
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         credentials: 'same-origin',
       });
-      const j = await res.json().catch(() => ({}));
-      return j;
+      return await res.json().catch(() => ({ ok: false, error: '服务器没有返回内容' }));
     } catch (e) {
-      return { ok: false, error: '网络不好，请等几秒再试' };
+      return { ok: false, error: '网络不好，请稍后再试' };
     }
   }
-  function beep(freq = 880, dur = 0.12) {
+  function beep(freq) {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       const ctx = new AC();
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = freq; o.type = 'sine';
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = freq || 880; o.type = 'sine';
       o.connect(g); g.connect(ctx.destination);
-      g.gain.setValueAtTime(0.25, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-      o.start(); o.stop(ctx.currentTime + dur);
-      setTimeout(() => ctx.close(), (dur + 0.2) * 1000);
+      g.gain.setValueAtTime(.2, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + .12);
+      o.start(); o.stop(ctx.currentTime + .12);
+      setTimeout(() => ctx.close(), 400);
     } catch (e) {}
   }
-  function say(text) {
-    try {
-      if (!window.speechSynthesis) return;
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'zh-CN'; u.rate = 1; u.pitch = 1;
-      speechSynthesis.cancel();
-      speechSynthesis.speak(u);
-    } catch (e) {}
-  }
-  const modeText = () => (S.mode === 'outbound' ? '出库' : '入库');
 
   /* ---------- 登录 ---------- */
   async function boot() {
     const me = await api('/api/me');
-    if (me.ok && me.user) {
-      S.user = me.user;
-      $('uname').textContent = me.user.name || me.user.username;
-      show('home');
-    } else {
-      show('gate');
-    }
+    if (me.ok && me.user) { S.user = me.user; enter(); }
+    else { document.querySelectorAll('.screen').forEach(s => s.classList.remove('show')); $('gate').classList.add('show'); }
   }
   $('gateForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const r = await api('/api/login', {
-      method: 'POST',
-      body: { username: $('gu').value.trim(), password: $('gp').value },
-    });
-    if (!r.ok) {
-      $('gateErr').textContent = '账号或密码不对，请再试一次';
-      beep(220, 0.25);
-      return;
-    }
+    const r = await api('/api/login', { method: 'POST', body: { username: $('gu').value.trim(), password: $('gp').value } });
+    if (!r.ok) { $('gateErr').textContent = '账号或密码不正确'; return; }
     S.user = r.user;
-    $('uname').textContent = r.user.name || r.user.username;
     $('gateErr').textContent = '';
-    $('gp').value = '';
-    show('home');
+    enter();
   });
   $('btnLogout').addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST' });
-    S.user = null;
-    stopScan();
-    show('gate');
+    location.reload();
   });
 
-  /* ---------- 选 入库 / 出库 ---------- */
-  document.querySelectorAll('[data-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => startScan(btn.dataset.mode));
-  });
-
-  /* ---------- 摄像头 ---------- */
-  function startScan(mode) {
-    S.mode = mode;
-    S.product = null;
-    $('scanTitle').textContent = '正在' + modeText();
-    $('scanTitle').style.color = mode === 'outbound' ? '#c2410c' : '#16805a';
-    show('scan');
-    openCamera();
+  function enter() {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('show'));
+    $('main').classList.add('show');
+    $('uname').textContent = S.user.name || S.user.username;
+    loadLocs();
+    loadRecent();
+    setMode('inbound');
+    const q = new URLSearchParams(location.search).get('code');
+    if (q) { $('codeInput').value = q; lookup(q); }
   }
-  async function openCamera() {
-    await stopScan();
-    const el = $('reader');
-    el.innerHTML = '';
-    if (!window.Html5Qrcode) {
-      $('reader').innerHTML = '<div style="color:#fff;padding:22px;font-size:18px;text-align:center">相机程序没加载好，下面直接输入编号也可</div>';
-      return;
+
+  async function loadLocs() {
+    const r = await api('/api/locations');
+    if (r.ok) {
+      S.locs = r.data;
+      $('nLoc').innerHTML = r.data.map(l => `<option value="${l.code}">${l.code}${l.description ? ' · ' + l.description : ''}</option>`).join('');
     }
+  }
+
+  /* ---------- 模式 ---------- */
+  function setMode(mode) {
+    S.mode = mode;
+    document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+    const out = mode === 'outbound';
+    const btn = $('submit');
+    btn.textContent = out ? '确认出库' : '确认入库';
+    btn.classList.toggle('out', out);
+    $('qtyHint').textContent = S.product ? (S.product.unit || '') : '';
+    $('camTitle').textContent = out ? '扫码出库' : '扫码入库';
+    $('codeInput').placeholder = out ? '扫码，或输入要出库的 SKU / 条码' : '扫码，或输入 SKU / 条码';
+  }
+  document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click', () => {
+    setMode(b.dataset.mode);
+    clearSelection();
+  }));
+
+  /* ---------- 扫码 ---------- */
+  $('codeInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const v = e.target.value.trim(); if (v) lookup(v); }
+  });
+  $('camBtn').addEventListener('click', openCam);
+  $('camClose').addEventListener('click', closeCam);
+
+  async function openCam() {
+    $('camOverlay').classList.remove('hidden');
+    $('reader').innerHTML = '';
+    if (!window.Html5Qrcode) { toast('相机组件未加载，请手动输入', 'err'); return; }
     try {
       S.scanner = new Html5Qrcode('reader', { verbose: false });
-      await S.scanner.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 260, height: 260 }, aspectRatio: 1.0 },
-        onDecoded,
-        () => {}
-      );
+      await S.scanner.start({ facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 260, height: 260 }, aspectRatio: 1 },
+        onDecoded, () => {});
     } catch (e) {
-      $('reader').innerHTML =
-        '<div style="color:#fff;padding:22px;font-size:18px;text-align:center;line-height:1.6">打不开相机<br>请允许「使用相机」，或用下面的输入框</div>';
+      toast('相机打不开，请允许使用相机或用输入框', 'err');
     }
   }
-  async function stopScan() {
-    if (S.scanner) {
-      try { await S.scanner.stop(); S.scanner.clear(); } catch (e) {}
-      S.scanner = null;
-    }
+  async function closeCam() {
+    $('camOverlay').classList.add('hidden');
+    if (S.scanner) { try { await S.scanner.stop(); S.scanner.clear(); } catch (e) {} S.scanner = null; }
   }
-  $('scanBack').addEventListener('click', async () => {
-    await stopScan();
-    show('home');
-  });
-  $('scanReset').addEventListener('click', () => openCamera());
-
   async function onDecoded(text) {
     if (S.busy) return;
     S.busy = true;
-    beep(1000, 0.1);
-    await stopScan();
+    beep(1000);
+    await closeCam();
     await lookup(text);
     S.busy = false;
   }
-  $('manualGo').addEventListener('click', async () => {
-    const code = $('manualCode').value.trim();
-    if (!code) return;
-    $('manualCode').value = '';
-    await stopScan();
-    await lookup(code);
-  });
 
-  /* ---------- 查商品 ---------- */
+  /* ---------- 查商品 / 未建档 ---------- */
   async function lookup(code) {
+    $('codeInput').value = '';
     const r = await api('/api/product?sku=' + encodeURIComponent(code));
-    if (!r.ok) {
-      fail('这个编号没有登记', '请找办公室的同事');
+    if (r.ok) { showProduct(r.data); return; }
+    if (S.mode === 'outbound') {
+      clearSelection();
+      toast('没有这个商品，出库前要先建档（切到入库）', 'err');
+      beep(240);
       return;
     }
-    S.product = r.data;
-    S.qty = 1;
-    $('cName').textContent = r.data.name;
-    $('cStock').textContent = r.data.total_qty;
-    $('cUnit').textContent = r.data.unit || '';
-    $('cQty').textContent = 1;
-    $('confMode').textContent = modeText();
-    $('confMode').style.color = S.mode === 'outbound' ? '#c2410c' : '#16805a';
-    $('cOk').textContent = '确认' + modeText();
-    $('cOk').style.background = S.mode === 'outbound' ? '#c2410c' : '#16805a';
-    say(r.data.name);
-    show('confirm');
+    showNew(code);
   }
 
-  /* ---------- 数量 ---------- */
-  $('qMinus').addEventListener('click', () => {
-    S.qty = Math.max(1, S.qty - 1);
-    $('cQty').textContent = S.qty;
-  });
-  $('qPlus').addEventListener('click', () => {
-    S.qty = Math.min(9999, S.qty + 1);
-    $('cQty').textContent = S.qty;
-  });
-  $('cCancel').addEventListener('click', async () => {
-    show('scan');
-    await openCamera();
-  });
+  function showProduct(p) {
+    S.product = p;
+    S.qty = 1;
+    $('newCard').classList.add('hidden');
+    $('pcard').classList.remove('hidden');
+    $('pName').textContent = p.name;
+    $('pMeta').textContent = [p.sku, p.barcode, p.category].filter(Boolean).join(' · ');
+    $('pTotal').textContent = p.total_qty;
+    $('pUnit').textContent = p.unit || '';
+    $('pLocs').innerHTML = (p.locs && p.locs.length)
+      ? p.locs.map(l => `<span>${l.location} <b>${l.qty}</b></span>`).join('')
+      : '<span>暂无库存</span>';
+    $('qty').textContent = 1;
+    $('qtyHint').textContent = p.unit || '';
+    $('qtybar').classList.remove('hidden');
+    $('submit').classList.remove('hidden');
+    $('clear').classList.remove('hidden');
+    $('emptyTip').classList.add('hidden');
+    $('submit').disabled = false;
+  }
 
-  /* ---------- 提交 ---------- */
-  $('cOk').addEventListener('click', async () => {
+  function showNew(code) {
+    S.product = null;
+    $('pcard').classList.add('hidden');
+    $('qtybar').classList.add('hidden');
+    $('submit').classList.add('hidden');
+    $('clear').classList.add('hidden');
+    $('emptyTip').classList.add('hidden');
+    $('newCard').classList.remove('hidden');
+    $('nBarcode').value = code;
+    $('nName').value = '';
+    $('nName').focus();
+  }
+
+  function clearSelection() {
+    S.product = null;
+    S.qty = 1;
+    ['pcard', 'newCard', 'qtybar', 'submit', 'clear'].forEach(id => $(id).classList.add('hidden'));
+    $('emptyTip').classList.remove('hidden');
+  }
+  $('clear').addEventListener('click', clearSelection);
+
+  /* ---------- 数量 ---------- */
+  $('minus').addEventListener('click', () => { S.qty = Math.max(1, S.qty - 1); $('qty').textContent = S.qty; });
+  $('plus').addEventListener('click', () => { S.qty = Math.min(9999, S.qty + 1); $('qty').textContent = S.qty; });
+
+  /* ---------- 提交出入库 ---------- */
+  $('submit').addEventListener('click', async () => {
     if (!S.product) return;
-    $('cOk').disabled = true;
+    $('submit').disabled = true;
     const r = await api('/api/movements', {
       method: 'POST',
       body: { type: S.mode, sku: S.product.sku, qty: S.qty, auto: true },
     });
-    $('cOk').disabled = false;
-    if (!r.ok) {
-      fail(r.error || '提交失败', '请再试一次');
-      return;
-    }
-    const d = r.data || {};
-    beep(1320, 0.16);
-    $('doneMsg').textContent = modeText() + '成功 · ' + (d.name || '') + ' ' + (d.qty || S.qty);
-    $('doneSub').textContent = '现在库存 ' + (d.after != null ? d.after : '') + '，马上继续扫…';
-    say(modeText() + '成功');
-    show('done');
-    setTimeout(async () => {
-      show('scan');
-      await openCamera();
-    }, 2200);
+    $('submit').disabled = false;
+    if (!r.ok) { toast(r.error || '提交失败', 'err'); beep(240); return; }
+    beep(1320);
+    toast((S.mode === 'outbound' ? '出库成功 · ' : '入库成功 · ') + r.data.name + ' ' + r.data.qty + '，现库存 ' + r.data.after, 'ok');
+    clearSelection();
+    loadRecent();
   });
 
-  /* ---------- 错误 ---------- */
-  function fail(msg, sub) {
-    beep(200, 0.3);
-    $('errMsg').textContent = msg;
-    document.querySelector('#err .sub').textContent = sub || '';
-    say(msg);
-    show('err');
-  }
-  $('errBack').addEventListener('click', async () => {
-    show('scan');
-    await openCamera();
+  /* ---------- 新建并入库 ---------- */
+  $('createBtn').addEventListener('click', async () => {
+    const name = $('nName').value.trim();
+    if (!name) { toast('请填写商品名称', 'err'); $('nName').focus(); return; }
+    $('createBtn').disabled = true;
+    const r = await api('/api/products/quick', {
+      method: 'POST',
+      body: {
+        barcode: $('nBarcode').value.trim(),
+        name,
+        category: $('nCat').value.trim(),
+        unit: $('nUnit').value.trim() || '件',
+        safety_stock: Number($('nSafety').value || 0),
+        location: $('nLoc').value,
+        qty: S.qty,
+      },
+    });
+    $('createBtn').disabled = false;
+    if (!r.ok) { toast(r.error || '建档失败', 'err'); return; }
+    beep(1320);
+    toast('已建档 ' + r.data.sku + '，入库 ' + (r.data.qty || 0) + '，现库存 ' + (r.data.after != null ? r.data.after : 0), 'ok');
+    $('nCat').value = ''; $('nUnit').value = ''; $('nSafety').value = '0';
+    clearSelection();
+    loadRecent();
   });
+
+  /* ---------- 最近记录 ---------- */
+  async function loadRecent() {
+    const r = await api('/api/movements?limit=6');
+    if (!r.ok) return;
+    const ul = $('recentList');
+    if (!r.data.length) { ul.innerHTML = '<li class="muted">还没有记录</li>'; return; }
+    ul.innerHTML = r.data.map(m => `
+      <li>
+        <span><span class="tag ${m.type === 'outbound' ? 'out' : ''}">${m.type === 'inbound' ? '入库' : '出库'}</span>
+          <b>${m.name}</b> ${m.qty}${m.unit || ''}</span>
+        <span class="muted">${m.location} · ${(m.created_at || '').slice(11, 16)}</span>
+      </li>`).join('');
+  }
 
   boot();
 })();
