@@ -62,7 +62,7 @@ warehouse-demo/
 | 表 | 作用 | 关键字段 |
 |---|---|---|
 | `users` | 用户 | username, password_hash, role(admin/operator) |
-| `products` | 商品 | sku(唯一), name, unit, safety_stock, status |
+| `products` | 商品 | sku(唯一), **barcode(商品条码)**, name, unit, safety_stock, status |
 | `locations` | 库位 | code(A-01), description(中文), description_en(英文) |
 | `stock` | 当前库存 | product_id, location, qty（product_id+location 唯一） |
 | `movements` | 库存流水 | type(inbound/outbound), qty, batch, operator_id, reference_no, channel |
@@ -152,3 +152,23 @@ python3 app.py            # 打开 http://localhost:8000
 | 库存为 0，且从没有流水 | **物理删除**，连同 stock 记录一起删 |
 
 原因：`movements` 是库存账本的唯一凭证，物理删除有流水的商品会让历史报表断链，这在仓储系统里是不能接受的。演示数据里想"清干净重来"，用侧栏的「重置数据」或直接删 `warehouse.db`。
+
+---
+
+## 九、条码 / 二维码识别规则
+
+系统认两种码，**同一个输入框都能用**：
+
+| 码型 | 内容 | 来源 |
+|---|---|---|
+| 系统二维码 | `SKU-1001` | 系统为每个商品生成，打印贴货架 |
+| 商品条码（EAN-13 等） | `6901236346853` | 商品包装上印的零售条码，手机摄像头扫得到 |
+
+查商品时先比 `sku`，再比 `barcode`，命中任一即可；命中后输入框会自动纠正成真正的 SKU，再写入流水。
+
+**为什么扫包装条码会提示"找不到商品"**：条码本身只是 13 位数字，系统不可能自己知道这串数字对应你哪个 SKU，必须人工绑定一次。绑定后永久生效：
+
+- 新增商品时填「商品条码」
+- 或「商品管理」→ 编辑 → 填条码
+
+演示数据已把 `6901236346853` 绑到 `SKU-1001`、`6901236346860` 绑到 `SKU-1002`，扫这两个码可直接演示。

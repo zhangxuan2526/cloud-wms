@@ -124,6 +124,7 @@ async function loadProducts() {
   tb.innerHTML = r.data.map(p => `
     <tr>
       <td><b>${esc(p.sku)}</b></td>
+      <td>${esc(p.barcode || '-')}</td>
       <td>${esc(p.name)}</td>
       <td>${esc(p.category || '-')}</td>
       <td>${esc(p.unit)}</td>
@@ -132,7 +133,7 @@ async function loadProducts() {
       <td>${esc(p.locs || '-')}</td>
       <td>
         <a class="btn ghost mini" href="/qr/${encodeURIComponent(p.sku)}.png" target="_blank">${t('btn.qr')}</a>
-        <button class="btn ghost mini" onclick="editProduct(${p.id},'${esc(p.name)}',${p.safety_stock})">${t('btn.edit')}</button>
+        <button class="btn ghost mini" onclick="editProduct(${p.id},'${esc(p.name)}',${p.safety_stock},'${esc(p.barcode || '')}')">${t('btn.edit')}</button>
         <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>
       </td>
     </tr>`).join('') || `<tr><td colspan="8" style="color:#6b7a89">${t('empty.product')}</td></tr>`;
@@ -156,13 +157,15 @@ $('#productForm').addEventListener('submit', async (e) => {
   loadDashboard();
 });
 
-async function editProduct(id, name, safety) {
+async function editProduct(id, name, safety, barcode) {
   if (state.user.role !== 'admin') return toast(t('toast.adminOnlyEdit'), 'err');
   const newName = prompt(t('prompt.name'), name);
   if (newName === null) return;
   const newSafety = prompt(t('prompt.safety'), safety);
   if (newSafety === null) return;
-  const r = await api('/api/products/' + id, { method: 'PUT', body: { name: newName, safety_stock: newSafety } });
+  const newBarcode = prompt(t('prompt.barcode'), barcode || '');
+  if (newBarcode === null) return;
+  const r = await api('/api/products/' + id, { method: 'PUT', body: { name: newName, safety_stock: newSafety, barcode: newBarcode } });
   if (!r.ok) return toast(r.error, 'err');
   toast(t('toast.saved'));
   loadProducts();
@@ -200,19 +203,23 @@ function bindSkuLookup(inputSel, infoSel, locSel, type) {
   const input = $(inputSel);
   input.addEventListener('input', () => {
     clearTimeout(lookupTimer);
-    lookupTimer = setTimeout(() => lookupProduct(input.value.trim(), infoSel, locSel, type), 300);
+    lookupTimer = setTimeout(() => lookupProduct(input.value.trim(), infoSel, locSel, inputSel), 300);
   });
 }
-async function lookupProduct(sku, infoSel, locSel) {
+async function lookupProduct(sku, infoSel, locSel, inputSel) {
   const info = $(infoSel);
   if (!sku) { info.innerHTML = ''; info.hidden = true; return null; }
   const r = await api('/api/product?sku=' + encodeURIComponent(sku));
   if (!r.ok) {
+    const isBarcode = /^\d{8,14}$/.test(sku);
     info.hidden = false;
-    info.innerHTML = `<span style="color:#b91c1c">${esc(r.error)}</span>`;
+    info.innerHTML = `<span style="color:#b91c1c">${esc(r.error)}</span>` +
+      (isBarcode ? `<div style="color:#6b7a89;margin-top:6px">${esc(t('msg.barcodeHint', { code: sku }))}</div>` : '');
     return null;
   }
   const p = r.data;
+  const inp = inputSel ? $(inputSel) : null;
+  if (inp && inp.value.trim() !== p.sku) inp.value = p.sku;
   info.hidden = false;
   if (p.locs.length) {
     $(locSel).innerHTML = p.locs.map(l => `<option value="${esc(l.location)}">${esc(l.location)} (${l.qty})</option>`).join('');
@@ -252,7 +259,8 @@ async function submitMove(form, type) {
   form.querySelector('[name=qty]').value = type === 'inbound' ? 10 : 1;
   if (remarkEl) remarkEl.value = '';
   lookupProduct(sku, type === 'inbound' ? '#inProductInfo' : '#outProductInfo',
-    type === 'inbound' ? '#inLoc' : '#outLoc');
+    type === 'inbound' ? '#inLoc' : '#outLoc',
+    type === 'inbound' ? '#inSku' : '#outSku');
   loadRecent(type);
   loadDashboard();
 }
@@ -338,7 +346,8 @@ $$('[data-scan]').forEach(btn => {
       toast(t('toast.scanned') + text);
       const type = btn.dataset.scan === 'inSku' ? 'inbound' : 'outbound';
       lookupProduct(text.trim(), type === 'inbound' ? '#inProductInfo' : '#outProductInfo',
-        type === 'inbound' ? '#inLoc' : '#outLoc');
+        type === 'inbound' ? '#inLoc' : '#outLoc',
+        type === 'inbound' ? '#inSku' : '#outSku');
     }).then(s => { scanner = s; }).catch(err => {
       overlay.remove();
       toast(t('toast.camFail') + (err && err.message ? err.message : err), 'err');
@@ -398,11 +407,11 @@ function goMove(type, sku) {
   if (type === 'inbound') {
     location.hash = '#inbound';
     $('#inSku').value = sku;
-    lookupProduct(sku, '#inProductInfo', '#inLoc');
+    lookupProduct(sku, '#inProductInfo', '#inLoc', '#inSku');
   } else {
     location.hash = '#outbound';
     $('#outSku').value = sku;
-    lookupProduct(sku, '#outProductInfo', '#outLoc');
+    lookupProduct(sku, '#outProductInfo', '#outLoc', '#outSku');
   }
 }
 

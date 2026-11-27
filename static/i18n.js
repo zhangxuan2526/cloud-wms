@@ -51,6 +51,7 @@ window.I18N = {
     'th.unit': '单位',
     'th.total': '总库存',
     'th.locs': '库位分布',
+    'th.barcode': '条码',
     'th.actions': '操作',
     'btn.qr': '二维码',
     'btn.edit': '编辑',
@@ -118,6 +119,8 @@ window.I18N = {
     'form.category': '分类',
     'form.category.ph': '电子产品',
     'form.unit': '单位',
+    'form.barcode': '商品条码（可选，可扫码录入）',
+    'form.barcode.ph': '6901234567890',
     'form.safety': '安全库存',
     'btn.cancel': '取消',
     'btn.save': '保存',
@@ -131,6 +134,8 @@ window.I18N = {
     'toast.needLogin': '请先登录',
     'toast.loginFail': '登录失败',
     'prompt.name': '商品名称：',
+    'prompt.barcode': '商品条码（留空表示不绑定）：',
+    'msg.barcodeHint': '这是商品条码（{code}），系统里还没有绑定。到「商品管理」→ 编辑 → 填条码，或在新增商品时填上，之后扫码就能直接认出来。',
     'prompt.safety': '安全库存：',
     'lang.switch': 'EN'
   },
@@ -186,6 +191,7 @@ window.I18N = {
     'th.unit': 'Unit',
     'th.total': 'Total Qty',
     'th.locs': 'Locations',
+    'th.barcode': 'Barcode',
     'th.actions': 'Actions',
     'btn.qr': 'QR Code',
     'btn.edit': 'Edit',
@@ -266,7 +272,8 @@ window.I18N = {
     'toast.needLogin': 'Please sign in',
     'toast.loginFail': 'Sign-in failed',
     'prompt.name': 'Product name: ',
-    'prompt.safety': 'Safety stock: ',
+    'prompt.barcode': 'Barcode (leave blank for none): ',
+    'msg.barcodeHint': 'This is a retail barcode ({code}) that is not bound yet. Go to Products → Edit → Barcode (or fill it when adding a product) and scanning will resolve it.',
     'lang.switch': '中文'
   }
 };

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sku TEXT UNIQUE NOT NULL,
+    barcode TEXT,
     name TEXT NOT NULL,
     category TEXT,
     unit TEXT DEFAULT '件',
@@ -102,11 +103,20 @@ def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def migrate(conn):
+    # old db upgrade: add missing column, keep data
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(products)")]
+    if "barcode" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN barcode TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
+
+
 def init_db(force=False):
     if force and os.path.exists(DB_PATH):
         os.remove(DB_PATH)
     conn = db()
     conn.executescript(SCHEMA)
+    migrate(conn)
     if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] == 0:
         seed(conn)
     conn.close()
@@ -131,9 +141,10 @@ def seed(conn):
         ("SKU-1005", "无线充电器 Charger", "电子产品", "件", 25),
         ("SKU-1006", "收纳箱 Storage Box", "仓储耗材", "个", 40),
     ]
+    DEMO_BARCODES = {"SKU-1001": "6901236346853", "SKU-1002": "6901236346860"}
     for sku, name, cat, unit, safe in products:
-        conn.execute("INSERT INTO products(sku,name,category,unit,safety_stock,status,created_at) VALUES(?,?,?,?,?,'active',?)",
-                     (sku, name, cat, unit, safe, t))
+        conn.execute("INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at) VALUES(?,?,?,?,?,?,'active',?)",
+                     (sku, DEMO_BARCODES.get(sku), name, cat, unit, safe, t))
 
     seed_stock = [("SKU-1001", "A-01", 120), ("SKU-1002", "A-01", 86), ("SKU-1003", "A-02", 240),
                   ("SKU-1004", "B-01", 8), ("SKU-1005", "A-03", 15), ("SKU-1006", "B-01", 64)]
@@ -189,6 +200,8 @@ MSG = {
         "sku_name_required": "SKU 和商品名称必填",
         "safety_number": "安全库存必须是数字",
         "sku_exists": "SKU {sku} 已存在",
+        "barcode_exists": "条码 {code} 已绑定到其他商品",
+        "barcode_digits": "这是商品条码（{code}），请先在商品管理里把它绑定到某个 SKU",
         "product_added": "商品 {sku} 已新增",
         "product_absent": "商品不存在",
         "product_not_found": "找不到商品 {sku}",
@@ -217,6 +230,8 @@ MSG = {
         "sku_name_required": "SKU and product name are required",
         "safety_number": "Safety stock must be a number",
         "sku_exists": "SKU {sku} already exists",
+        "barcode_exists": "Barcode {code} is already bound to another product",
+        "barcode_digits": "This looks like a retail barcode ({code}). Bind it to a SKU in Products first",
         "product_added": "Product {sku} has been added",
         "product_absent": "Product not found",
         "product_not_found": "Product {sku} not found",
@@ -260,7 +275,9 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="", reference_n
     conn = db()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        p = conn.execute("SELECT * FROM products WHERE sku=? AND status='active'", (sku,)).fetchone()
+        p = conn.execute("""SELECT * FROM products
+                          WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                         (sku, sku)).fetchone()
         if not p:
             conn.execute("ROLLBACK")
             raise BizError("product_missing", sku=sku)
@@ -286,7 +303,7 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="", reference_n
                         reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                      (mtype, p["id"], location, qty, batch, user["user_id"], reference_no, remark, channel, now()))
         conn.execute("COMMIT")
-        return {"sku": sku, "name": p["name"], "location": location,
+        return {"sku": p["sku"], "name": p["name"], "location": location,
                 "before": current, "after": new_qty, "qty": qty, "type": mtype}
     except BizError:
         raise
@@ -514,7 +531,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sku = (qs.get("sku", [""])[0] or "").strip()
             conn = db()
-            p = conn.execute("SELECT * FROM products WHERE sku=? AND status='active'", (sku,)).fetchone()
+            p = conn.execute("""SELECT * FROM products
+                          WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                         (sku, sku)).fetchone()
             if not p:
                 conn.close()
                 return self.send_json({"ok": False, "error": tr(self.lang(), "product_not_found", sku=sku)}, 404)
@@ -606,11 +625,15 @@ class Handler(BaseHTTPRequestHandler):
                 safety = int(b.get("safety_stock") or 0)
             except ValueError:
                 raise BizError("safety_number")
+            barcode = (b.get("barcode") or "").strip() or None
             conn = db()
+            if barcode and conn.execute("SELECT id FROM products WHERE barcode=?", (barcode,)).fetchone():
+                conn.close()
+                raise BizError("barcode_exists", code=barcode)
             try:
-                conn.execute("""INSERT INTO products(sku,name,category,unit,safety_stock,status,created_at)
-                                VALUES(?,?,?,?,?,'active',?)""",
-                             (sku, name, b.get("category") or "", b.get("unit") or "件", safety, now()))
+                conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at)
+                                VALUES(?,?,?,?,?,?,'active',?)""",
+                             (sku, barcode, name, b.get("category") or "", b.get("unit") or "件", safety, now()))
             except sqlite3.IntegrityError:
                 conn.close()
                 raise BizError("sku_exists", sku=sku)
@@ -635,9 +658,18 @@ class Handler(BaseHTTPRequestHandler):
             if not p:
                 conn.close()
                 raise BizError("product_absent")
-            conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=? WHERE id=?""",
+            barcode = p["barcode"]
+            if "barcode" in b:
+                barcode = (b.get("barcode") or "").strip() or None
+                if barcode:
+                    dup = conn.execute("SELECT id FROM products WHERE barcode=? AND id<>?",
+                                       (barcode, pid)).fetchone()
+                    if dup:
+                        conn.close()
+                        raise BizError("barcode_exists", code=barcode)
+            conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=?, barcode=? WHERE id=?""",
                          (b.get("name") or p["name"], b.get("category") or p["category"],
-                          b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]), pid))
+                          b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]), barcode, pid))
             conn.close()
             return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
         return self.send_error(404, "Not Found")
