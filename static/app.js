@@ -798,7 +798,8 @@ async function startInlineScanner(elId, onText) {
     { facingMode: 'environment' },
     {
       fps: 15,
-      // 不裁框，整帧扫；1280 宽对 EAN-13 已足够（约 6px/模块），比 1080P 快一倍多
+      // 宽扁取景框：宽度留 92%，高度只留中间一条 → 解码面小、速度快，一维码就是横条
+      qrbox: (w, h) => ({ width: Math.round(w * 0.92), height: Math.round(Math.min(h * 0.32, 220)) }),
       videoConstraints: {
         facingMode: 'environment',
         width: { ideal: 1280 },
@@ -1080,11 +1081,11 @@ async function openInNew(code, lockedSpu) {
   fillSizeList();
   IN_ROWS = [{ color: '', size: '', qty: 10 }];
   renderInRows();
-  $('#inNewBarcode').value = /^[0-9]{8,14}$/.test(code || '') ? code : '';
+  // 原样留住用户输入的码（6 位短码也要留），只有明显是 SKU/款号时才留空
+  $('#inNewBarcode').value = code && !/^(SPU|SKU)/i.test(code) ? code : '';
   $('#inNewBarcode').closest('label').classList.toggle('hidden', !!IN_LOCK_SPU);
   $('#inNewTitle').textContent = IN_LOCK_SPU ? t('new.titleAdd') : t('new.title', { code: code || '-' });
   inShow('new');
-  setTimeout(() => { const el = document.querySelector('#inRows .r-color'); if (el) el.focus(); }, 60);
 }
 
 /* 外箱清单：一箱多色码，数量各自不同 */
@@ -1152,10 +1153,11 @@ async function inLookup(sku) {
   inShow('stock');
 }
 
-$('#inSku')?.addEventListener('input', e => {
-  const v = e.target.value;
-  clearTimeout(inLookupTimer);
-  inLookupTimer = setTimeout(() => inLookup(v), 320);
+// 打字时只出候选（下方建议条），不自动展开建档，免得还没输完就跳走
+$('#inQueryBtn')?.addEventListener('click', () => {
+  const v = $('#inSku').value.trim();
+  if (!v) return toast(t('toast.needCode'), 'err');
+  inLookup(v);
 });
 $('#inSku')?.addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); clearTimeout(inLookupTimer); inLookup(e.target.value); }
