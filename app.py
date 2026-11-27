@@ -182,6 +182,10 @@ MSG = {
         "login_failed": "账号或密码错误",
         "admin_add": "只有管理员可以新增商品",
         "admin_edit": "只有管理员可以修改商品",
+        "admin_del": "只有管理员可以删除商品",
+        "delete_has_stock": "商品 {sku} 还有 {qty} 库存，请先出库清零再删除",
+        "product_deleted": "商品 {sku} 已删除",
+        "product_archived": "商品 {sku} 已停用（有历史流水，流水记录已保留）",
         "sku_name_required": "SKU 和商品名称必填",
         "safety_number": "安全库存必须是数字",
         "sku_exists": "SKU {sku} 已存在",
@@ -206,6 +210,10 @@ MSG = {
         "login_failed": "Incorrect username or password",
         "admin_add": "Only an admin can add products",
         "admin_edit": "Only an admin can edit products",
+        "admin_del": "Only an admin can delete products",
+        "delete_has_stock": "Product {sku} still has {qty} in stock — clear the stock before deleting",
+        "product_deleted": "Product {sku} has been deleted",
+        "product_archived": "Product {sku} has been disabled (movement history kept)",
         "sku_name_required": "SKU and product name are required",
         "safety_number": "Safety stock must be a number",
         "sku_exists": "SKU {sku} already exists",
@@ -377,6 +385,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self.route_post()
+        except BizError as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
+        except Exception as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+
+    def do_DELETE(self):
+        try:
+            self.route_delete()
         except BizError as e:
             self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
         except Exception as e:
@@ -625,6 +641,51 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
             return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
         return self.send_error(404, "Not Found")
+
+
+    # ---------- DELETE ----------
+    def route_delete(self):
+        path = urlparse(self.path).path
+        if not path.startswith("/api/products/"):
+            return self.send_error(404, "Not Found")
+        user = self.require_login()
+        if not user:
+            return
+        if user["role"] != "admin":
+            raise BizError("admin_del")
+        try:
+            pid = int(path.rsplit("/", 1)[-1])
+        except ValueError:
+            raise BizError("product_absent")
+        conn = db()
+        p = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        if not p:
+            conn.close()
+            raise BizError("product_absent")
+        have = conn.execute("SELECT COALESCE(SUM(qty),0) q FROM stock WHERE product_id=?",
+                            (pid,)).fetchone()["q"]
+        if have > 0:
+            conn.close()
+            raise BizError("delete_has_stock", sku=p["sku"], qty=have)
+        used = conn.execute("SELECT COUNT(*) c FROM movements WHERE product_id=?",
+                            (pid,)).fetchone()["c"]
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DELETE FROM stock WHERE product_id=?", (pid,))
+            if used:
+                conn.execute("UPDATE products SET status='archived' WHERE id=?", (pid,))
+            else:
+                conn.execute("DELETE FROM products WHERE id=?", (pid,))
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            conn.close()
+            raise
+        conn.close()
+        if used:
+            return self.send_json({"ok": True, "archived": True,
+                                   "message": tr(self.lang(), "product_archived", sku=p["sku"])})
+        return self.send_json({"ok": True, "message": tr(self.lang(), "product_deleted", sku=p["sku"])})
 
 
 def main():

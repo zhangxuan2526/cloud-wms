@@ -54,6 +54,8 @@ window.I18N = {
     'th.actions': '操作',
     'btn.qr': '二维码',
     'btn.edit': '编辑',
+    'btn.del': '删除',
+    'confirm.del': '确定删除/停用商品 {sku}？有库存时会要求先出库清零。',
     'empty.product': '还没有商品',
 
     'in.title': '入库登记',
@@ -187,6 +189,8 @@ window.I18N = {
     'th.actions': 'Actions',
     'btn.qr': 'QR Code',
     'btn.edit': 'Edit',
+    'btn.del': 'Delete',
+    'confirm.del': 'Delete product {sku}? Stock must be cleared to zero first.',
     'empty.product': 'No products yet',
 
     'in.title': 'Inbound',

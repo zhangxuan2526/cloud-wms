@@ -133,6 +133,7 @@ async function loadProducts() {
       <td>
         <a class="btn ghost mini" href="/qr/${encodeURIComponent(p.sku)}.png" target="_blank">${t('btn.qr')}</a>
         <button class="btn ghost mini" onclick="editProduct(${p.id},'${esc(p.name)}',${p.safety_stock})">${t('btn.edit')}</button>
+        <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>
       </td>
     </tr>`).join('') || `<tr><td colspan="8" style="color:#6b7a89">${t('empty.product')}</td></tr>`;
 }
@@ -164,6 +165,16 @@ async function editProduct(id, name, safety) {
   const r = await api('/api/products/' + id, { method: 'PUT', body: { name: newName, safety_stock: newSafety } });
   if (!r.ok) return toast(r.error, 'err');
   toast(t('toast.saved'));
+  loadProducts();
+  loadDashboard();
+}
+
+async function deleteProduct(id, sku) {
+  if (state.user.role !== 'admin') return toast(t('toast.adminOnly'), 'err');
+  if (!confirm(t('confirm.del').replace('{sku}', sku))) return;
+  const r = await api('/api/products/' + id, { method: 'DELETE' });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message);
   loadProducts();
   loadDashboard();
 }

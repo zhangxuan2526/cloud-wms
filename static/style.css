@@ -119,6 +119,8 @@ td.num{font-weight:600}
 .btn.block{width:100%;margin-top:6px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.mini{padding:5px 9px;font-size:12px}
+.btn.mini.danger{color:var(--danger);border-color:#f3c9c9}
+.btn.mini.danger:hover{background:var(--danger-bg);border-color:#e9a8a8}
 
 /* ---------- 搜索 & 筛选 ---------- */
 .search{
