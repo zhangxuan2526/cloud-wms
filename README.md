@@ -209,9 +209,22 @@ PORT=9443 python3 run_https.py
 # 1) 后端（会打印「手机访问：http://192.168.x.x:8000」）
 python3 app.py
 
-# 2) 另开一个终端，启动 App
-bash mobile/start.sh
+# 2) 另开一个终端，启动 App（默认走 Expo 官方隧道）
+cd mobile && bash start.sh
+#    同一 WiFi 想更快：bash start.sh --lan
 ```
+
+> 注意：不要在 `mobile/` 目录直接敲 `npx expo start`，
+> 那里没有 package.json。`start.sh` 会先建 `mobile/wmsapp` 再把 App.js 拷进去。
+
+### 在 GitHub Codespaces / 云主机上跑
+
+手机连不到 codespace 的 127.0.0.1，要走端口转发：
+
+1. 终端跑 `python3 app.py`；
+2. 打开 Codespaces 的 **PORTS** 面板 → 找到 8000 → 右键 **Port Visibility → Public**；
+3. 复制生成的 `https://xxxx-8000.app.github.dev`；
+4. Expo 启动后，在 App 登录页把「后端地址」粘贴成这个 https 地址（输入框可改）。
 
 脚本会自动：创建 Expo 项目 → 安装 `expo-camera` → 拷入 `mobile/App.js` → `expo start` 出二维码。
 手机装 **Expo Go**，和电脑连同一个 WiFi，扫终端二维码即可。

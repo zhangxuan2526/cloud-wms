@@ -53,7 +53,7 @@ export default function App() {
   const api = useCallback(
     async (path, opts = {}) => {
       try {
-        const res = await fetch(apiBase + path, {
+        const res = await fetch(String(apiBase).replace(/\/$/, '') + path, {
           method: opts.method || 'GET',
           headers: { 'Content-Type': 'application/json', ...(sid ? { 'X-Session': sid } : {}) },
           body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -171,10 +171,15 @@ export default function App() {
           <TouchableOpacity style={[s.primary, busy && s.disabled]} onPress={login} disabled={busy}>
             {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryTxt}>登录</Text>}
           </TouchableOpacity>
-          <Text style={s.hint}>后端地址：{apiBase}</Text>
-          <TouchableOpacity onPress={() => Alert.prompt?.('后端地址', '例如 http://192.168.1.8:8000', (v) => v && setApiBase(v))}>
-            <Text style={s.hintLink}>连不上？手动改地址</Text>
-          </TouchableOpacity>
+          <Text style={s.hint}>后端地址（手机能直接打开的地址）</Text>
+          <TextInput
+            style={s.input}
+            value={apiBase}
+            onChangeText={setApiBase}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="http://192.168.1.8:8000"
+          />
         </KeyboardAvoidingView>
       </SafeAreaView>
     );
