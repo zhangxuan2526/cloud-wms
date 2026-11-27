@@ -437,7 +437,8 @@ class Handler(BaseHTTPRequestHandler):
             if not full.startswith(os.path.join(BASE_DIR, "static")):
                 return self.send_error(403)
             ctype = {"css": "text/css", "js": "application/javascript", "png": "image/png",
-                     "svg": "image/svg+xml", "ico": "image/x-icon"}.get(full.rsplit(".", 1)[-1], "application/octet-stream")
+                     "svg": "image/svg+xml", "ico": "image/x-icon",
+                     "webmanifest": "application/manifest+json"}.get(full.rsplit(".", 1)[-1], "application/octet-stream")
             return self.send_file(full, ctype + ("; charset=utf-8" if "text" in ctype or "javascript" in ctype else ""))
 
         if path.startswith("/qr/"):

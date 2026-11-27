@@ -2,8 +2,16 @@
 <html lang="zh-HK">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>云端仓库出入货管理系统</title>
+<meta name="theme-color" content="#0d1f2d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="仓库系统">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -31,6 +39,13 @@
 
 <!-- ================= 主应用 ================= -->
 <div id="app" class="app hidden">
+  <div class="mhead">
+    <div><span class="dot">W</span><b data-i18n="app.title">仓库系统</b><span id="whoamiM" style="color:#8fa3b4;font-size:11px;margin-left:8px"></span></div>
+    <div class="m-actions">
+      <button data-lang-toggle onclick="setLang(WMS_LANG==='en'?'zh':'en')">EN</button>
+      <button onclick="doLogout()" data-i18n="logout">退出</button>
+    </div>
+  </div>
   <aside class="sidebar">
     <div class="brand small">
       <div class="brand-logo">W</div>

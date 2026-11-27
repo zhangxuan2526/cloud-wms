@@ -41,9 +41,12 @@ function showLogin() {
 function updateWhoami() {
   if (!state.user) return;
   const roleKey = state.user.role === 'admin' ? 'login.admin' : 'login.operator';
-  $('#whoami').textContent = window.WMS_LANG === 'en'
+  const label = window.WMS_LANG === 'en'
     ? `${state.user.username} · ${t(roleKey)}`
     : `${state.user.name} · ${t(roleKey)}`;
+  $('#whoami').textContent = label;
+  const m = document.getElementById('whoamiM');
+  if (m) m.textContent = state.user.name;
 }
 function showApp(user) {
   state.user = user;
@@ -106,14 +109,14 @@ async function loadDashboard() {
   if (!st.ok) { tb.innerHTML = ''; return; }
   tb.innerHTML = st.data.map(r => `
     <tr>
-      <td><b>${esc(r.sku)}</b></td>
-      <td>${esc(r.name)}</td>
-      <td>${esc(r.location)}</td>
-      <td class="num">${r.qty} ${esc(unitLabel(r.unit))}</td>
-      <td class="num">${r.safety_stock}</td>
-      <td>${r.low ? `<span class="badge low">${t('badge.low')}</span>` : `<span class="badge ok">${t('badge.normal')}</span>`}</td>
-      <td>${esc((r.updated_at || '').slice(0, 16))}</td>
-      <td><a href="/qr/${encodeURIComponent(r.sku)}.png" target="_blank"><img src="/qr/${encodeURIComponent(r.sku)}.png" width="34" height="34" alt="QR"></a></td>
+      <td data-label="SKU"><b>${esc(r.sku)}</b></td>
+      <td data-label="${t('th.product')}">${esc(r.name)}</td>
+      <td data-label="${t('th.location')}">${esc(r.location)}</td>
+      <td class="num" data-label="${t('th.qty')}">${r.qty} ${esc(unitLabel(r.unit))}</td>
+      <td class="num" data-label="${t('th.safety')}">${r.safety_stock}</td>
+      <td data-label="${t('th.status')}">${r.low ? `<span class="badge low">${t('badge.low')}</span>` : `<span class="badge ok">${t('badge.normal')}</span>`}</td>
+      <td data-label="${t('th.updated')}">${esc((r.updated_at || '').slice(0, 16))}</td>
+      <td data-label="QR"><a href="/qr/${encodeURIComponent(r.sku)}.png" target="_blank"><img src="/qr/${encodeURIComponent(r.sku)}.png" width="34" height="34" alt="QR"></a></td>
     </tr>`).join('') || `<tr><td colspan="8" style="color:#6b7a89">${t('empty.stock')}</td></tr>`;
 }
 $('#stockSearch')?.addEventListener('input', debounce(loadDashboard, 250));
@@ -125,15 +128,15 @@ async function loadProducts() {
   if (!r.ok) { tb.innerHTML = ''; return; }
   tb.innerHTML = r.data.map(p => `
     <tr>
-      <td><b>${esc(p.sku)}</b></td>
-      <td>${esc(p.name)}</td>
-      <td>${esc(p.barcode || '-')}</td>
-      <td>${esc(p.category || '-')}</td>
-      <td>${esc(p.unit)}</td>
-      <td class="num">${p.total_qty}</td>
-      <td class="num">${p.safety_stock}</td>
-      <td>${esc(p.locs || '-')}</td>
-      <td>
+      <td data-label="SKU"><b>${esc(p.sku)}</b></td>
+      <td data-label="${t('th.product')}">${esc(p.name)}</td>
+      <td data-label="${t('th.barcode')}">${esc(p.barcode || '-')}</td>
+      <td data-label="${t('th.category')}">${esc(p.category || '-')}</td>
+      <td data-label="${t('th.unit')}">${esc(p.unit)}</td>
+      <td class="num" data-label="${t('th.total')}">${p.total_qty}</td>
+      <td class="num" data-label="${t('th.safety')}">${p.safety_stock}</td>
+      <td data-label="${t('th.locs')}">${esc(p.locs || '-')}</td>
+      <td data-label="${t('th.actions')}">
         <a class="btn ghost mini" href="/qr/${encodeURIComponent(p.sku)}.png" target="_blank">${t('btn.qr')}</a>
         <button class="btn ghost mini" onclick="editProduct(${p.id})">${t('btn.edit')}</button>
         <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>
@@ -262,8 +265,8 @@ function loadRecent(type) {
   api('/api/movements?type=' + type + '&limit=8').then(r => {
     if (!r.ok) return;
     tbody.innerHTML = r.data.map(m => `
-      <tr><td>${esc(m.created_at.slice(5, 16))}</td><td><b>${esc(m.sku)}</b> ${esc(m.name)}</td>
-      <td class="num">${m.type === 'inbound' ? '+' : '-'}${m.qty}</td><td>${esc(m.location)}</td></tr>`).join('')
+      <tr><td data-label="${t('th.time')}">${esc(m.created_at.slice(5, 16))}</td><td data-label="SKU"><b>${esc(m.sku)}</b> ${esc(m.name)}</td>
+      <td class="num" data-label="${t('th.qty')}">${m.type === 'inbound' ? '+' : '-'}${m.qty}</td><td data-label="${t('th.location')}">${esc(m.location)}</td></tr>`).join('')
       || `<tr><td colspan="4" style="color:#6b7a89">${t('empty.recent')}</td></tr>`;
   });
 }
@@ -308,17 +311,17 @@ async function loadMovements() {
   if (!r.ok) { tb.innerHTML = ''; return; }
   tb.innerHTML = r.data.map(m => `
     <tr>
-      <td>${esc(m.created_at)}</td>
-      <td>${m.type === 'inbound'
+      <td data-label="${t('th.time')}">${esc(m.created_at)}</td>
+      <td data-label="${t('th.type')}">${m.type === 'inbound'
         ? `<span class="badge in">${t('mv.in')}</span>`
         : `<span class="badge out">${t('mv.out')}</span>`}</td>
-      <td><b>${esc(m.sku)}</b></td>
-      <td>${esc(m.name)}</td>
-      <td>${esc(m.location)}</td>
-      <td class="num">${m.type === 'inbound' ? '+' : '-'}${m.qty}</td>
-      <td>${esc(m.batch || '-')}</td>
-      <td>${esc(m.operator || '-')}</td>
-      <td>${esc(m.remark || '-')}</td>
+      <td data-label="SKU"><b>${esc(m.sku)}</b></td>
+      <td data-label="${t('th.product')}">${esc(m.name)}</td>
+      <td data-label="${t('th.location')}">${esc(m.location)}</td>
+      <td class="num" data-label="${t('th.qty')}">${m.type === 'inbound' ? '+' : '-'}${m.qty}</td>
+      <td data-label="${t('th.batch')}">${esc(m.batch || '-')}</td>
+      <td data-label="${t('th.operator')}">${esc(m.operator || '-')}</td>
+      <td data-label="${t('th.remark')}">${esc(m.remark || '-')}</td>
     </tr>`).join('') || `<tr><td colspan="9" style="color:#6b7a89">${t('empty.mv')}</td></tr>`;
 }
 $('#mvType').addEventListener('change', loadMovements);

@@ -177,3 +177,122 @@ td.num{font-weight:600}
 .sidebar nav a em{font-style:normal}
 .sidebar .btn.ghost{background:transparent;border-color:#24384a;color:#9db0c1}
 .sidebar .btn.ghost:hover{border-color:#3a5266;color:#fff}
+
+/* ================= 移动端（手机浏览器） ================= */
+.mhead{display:none}
+@media(max-width:768px){
+  html,body{height:auto}
+  body{font-size:14px}
+  .app{flex-direction:column;min-height:100dvh}
+
+  /* 顶部条：品牌 + 语言 + 退出 */
+  .mhead{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    position:sticky; top:0; z-index:45;
+    background:#0d1f2d; color:#fff; padding:10px 14px;
+    padding-top:calc(10px + env(safe-area-inset-top));
+  }
+  .mhead b{font-size:13.5px;font-weight:600;letter-spacing:.2px;white-space:nowrap}
+  .mhead .dot{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,#0f766e,#14b8a6);
+    display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;margin-right:8px}
+  .mhead button{background:#16293a;border:1px solid #24384a;color:#d6e2ec;padding:7px 12px;font-size:12.5px;border-radius:9px}
+  .mhead .m-actions{display:flex;gap:8px;flex:none}
+  .mhead .m-actions button{flex:none;white-space:nowrap}
+  .mhead > div:first-child{display:flex;align-items:center;min-width:0;overflow:hidden}
+  .mhead #whoamiM{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* 侧栏 → 底部标签栏 */
+  .sidebar{
+    position:fixed; left:0; right:0; bottom:0; top:auto; z-index:50;
+    width:100%; height:auto; padding:6px 6px calc(6px + env(safe-area-inset-bottom));
+    flex-direction:row; gap:0; background:#0d1f2d; border-top:1px solid #1c2f40;
+  }
+  .sidebar .brand, .sidebar > .btn.block{display:none}
+  .sidebar nav{flex-direction:row; gap:2px; width:100%; flex:1}
+  .sidebar nav a{
+    flex:1; flex-direction:column; gap:3px; padding:7px 2px; font-size:10.5px;
+    text-align:center; justify-content:center; border-radius:9px; line-height:1.1;
+  }
+  .sidebar nav a span{width:auto; font-size:17px}
+  .sidebar nav a{min-width:0}
+  .sidebar nav a em{font-size:10px; white-space:normal; line-height:1.15; word-break:keep-all}
+
+  .main{padding:14px 12px calc(78px + env(safe-area-inset-bottom))}
+
+  /* 标题区 */
+  .view-head{margin-bottom:14px; align-items:flex-start; gap:10px}
+  .view-head h2{font-size:19px}
+  .view-head p{font-size:12px}
+  .view-head .btn{padding:9px 14px;font-size:13px}
+
+  html,body{max-width:100%;overflow-x:hidden}
+  .app,.main{max-width:100%;min-width:0;overflow-x:clip}
+
+  /* KPI 两列 */
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:14px}
+  .kpi{padding:13px 14px; border-radius:12px}
+  .kpi b{font-size:22px}
+
+  .grid2{grid-template-columns:minmax(0,1fr); gap:14px}
+  .card{padding:14px; border-radius:12px}
+  .card h3{font-size:14px}
+
+  /* 搜索框全宽 */
+  .card-head{flex-direction:column; align-items:stretch; gap:8px}
+  .card-head .search, .card-head input, .card-head select{width:100% !important; max-width:none}
+  .filters{flex-wrap:wrap; gap:8px}
+  .filters > *{flex:1 1 40%}
+
+  /* 表格 → 卡片 */
+  .table-wrap{border:none; overflow:visible; border-radius:0}
+  table{display:block; font-size:13.5px}
+  thead{display:none}
+  tbody{display:block}
+  table tr{
+    display:block; background:#fff; border:1px solid var(--line); border-radius:12px;
+    padding:10px 12px; margin-bottom:10px;
+  }
+  table td{
+    display:flex; justify-content:space-between; align-items:center; gap:12px;
+    border:none; padding:5px 0; white-space:normal; text-align:right;
+  }
+  table td::before{
+    content:attr(data-label); color:var(--muted); font-size:12px; font-weight:400;
+    text-align:left; flex:none;
+  }
+  table td:first-child{padding-top:0; padding-bottom:8px; border-bottom:1px dashed var(--line); margin-bottom:4px}
+  table td:first-child::before{display:none}
+  table td:first-child b{font-size:15.5px}
+  table td:last-child{padding-bottom:0}
+  table td > *{min-width:0; overflow-wrap:anywhere}
+  table td{overflow-wrap:anywhere}
+  table td[data-label=""]{display:none}
+  table td img{width:44px;height:44px}
+
+  /* 表单：大触控目标，避免 iOS 聚焦缩放 */
+  label{font-size:13px}
+  input,select,textarea{font-size:16px; padding:12px 13px; border-radius:11px}
+  .btn{padding:12px 16px; font-size:14px; border-radius:11px; min-height:44px}
+  .btn.mini{padding:8px 12px; font-size:12.5px; min-height:36px}
+  .btn.block{width:100%}
+  .form .row{flex-direction:column; gap:10px}
+  .form .row .btn{width:100%}
+  .checkline{font-size:13px}
+
+  /* 弹层：接近全屏 */
+  .modal{padding:0; align-items:flex-end}
+  .modal-card{
+    width:100%; max-width:none; border-radius:16px 16px 0 0; padding:20px 16px calc(20px + env(safe-area-inset-bottom));
+    max-height:92dvh; overflow:auto;
+  }
+  .modal-card h3{font-size:16px}
+
+  /* 登录页 */
+  .login-card{padding:26px 20px; border-radius:16px}
+  .login-card input{font-size:16px}
+
+  /* 扫码页 */
+  #reader, #ovReader{border-radius:12px}
+  .scan-wrap{min-height:300px}
+  .toast{left:12px; right:12px; bottom:calc(84px + env(safe-area-inset-bottom)); text-align:center}
+}
