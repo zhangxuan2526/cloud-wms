@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS spus (
     name TEXT NOT NULL,
     category TEXT,
     brand TEXT,
+    supplier_name TEXT,
+    supplier_contact TEXT,
     unit TEXT DEFAULT '件',
     status TEXT DEFAULT 'active',
     created_at TEXT NOT NULL
@@ -131,10 +133,17 @@ def migrate(conn):
         name TEXT NOT NULL,
         category TEXT,
         brand TEXT,
+        supplier_name TEXT,
+        supplier_contact TEXT,
         unit TEXT DEFAULT '件',
         status TEXT DEFAULT 'active',
         created_at TEXT NOT NULL
     )""")
+    spu_cols = [r["name"] for r in conn.execute("PRAGMA table_info(spus)")]
+    if "supplier_name" not in spu_cols:
+        conn.execute("ALTER TABLE spus ADD COLUMN supplier_name TEXT")
+    if "supplier_contact" not in spu_cols:
+        conn.execute("ALTER TABLE spus ADD COLUMN supplier_contact TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_spu ON products(spu_id)")
     # 历史数据：每个没有 SPU 的商品，生成一个同名单规格 SPU
@@ -189,6 +198,7 @@ def seed(conn):
             "name": "基础纯棉短袖T恤 Basic Cotton Tee", "category": "服装", "brand": "WMS Basics",
             "colors": ["黑 Black", "白 White", "蓝 Blue"], "sizes": ["S", "M", "L", "XL"],
             "loc": "A-01", "safety": 8,
+            "supplier_name": "恒隆制衣厂 Hang Lung Garment", "supplier_contact": "+852 2345 6789 · sales@hanglung.example",
             "stock": {("黑 Black", "S"): 24, ("黑 Black", "M"): 36, ("黑 Black", "L"): 12, ("黑 Black", "XL"): 6,
                       ("白 White", "S"): 18, ("白 White", "M"): 30, ("白 White", "L"): 8, ("白 White", "XL"): 4,
                       ("蓝 Blue", "S"): 14, ("蓝 Blue", "M"): 22, ("蓝 Blue", "L"): 0, ("蓝 Blue", "XL"): 5},
@@ -198,6 +208,7 @@ def seed(conn):
             "name": "加绒连帽卫衣 Fleece Hoodie", "category": "服装", "brand": "WMS Basics",
             "colors": ["灰 Grey", "黑 Black"], "sizes": ["M", "L", "XL", "XXL"],
             "loc": "A-02", "safety": 5,
+            "supplier_name": "永泰针织 Yung Tai Knitting", "supplier_contact": "+852 2766 1234",
             "stock": {("灰 Grey", "M"): 16, ("灰 Grey", "L"): 20, ("灰 Grey", "XL"): 9, ("灰 Grey", "XXL"): 3,
                       ("黑 Black", "M"): 12, ("黑 Black", "L"): 18, ("黑 Black", "XL"): 7, ("黑 Black", "XXL"): 2},
             "barcodes": {("灰 Grey", "L"): "6901236346877"},
@@ -206,6 +217,7 @@ def seed(conn):
             "name": "直筒牛仔长裤 Straight Denim", "category": "服装", "brand": "WMS Basics",
             "colors": ["深蓝 Dark Blue", "浅蓝 Light Blue"], "sizes": ["28", "29", "30", "31", "32"],
             "loc": "A-03", "safety": 4,
+            "supplier_name": "新界牛仔 New Territories Denim", "supplier_contact": "+86 138 0000 4321",
             "stock": {(c, n): q
                       for c, qs in (("深蓝 Dark Blue", [8, 14, 20, 11, 6]),
                                     ("浅蓝 Light Blue", [6, 9, 12, 5, 3]))
@@ -216,9 +228,10 @@ def seed(conn):
     seed_scripts = []
     for st in demo_styles:
         code = next_spu_code(conn)
-        cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
-                              VALUES(?,?,?,?,?,?)""",
-                           (code, st["name"], st["category"], st["brand"], "件", t))
+        cur = conn.execute("""INSERT INTO spus(code,name,category,brand,supplier_name,supplier_contact,unit,created_at)
+                              VALUES(?,?,?,?,?,?,?,?)""",
+                           (code, st["name"], st["category"], st["brand"],
+                            st.get("supplier_name", ""), st.get("supplier_contact", ""), "件", t))
         spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
         for c in st["colors"]:
             for z in st["sizes"]:
@@ -689,8 +702,9 @@ class Handler(BaseHTTPRequestHandler):
                      WHERE sp.status='active'"""
             args = []
             if q:
-                sql += " AND (sp.name LIKE ? OR sp.code LIKE ? OR sp.brand LIKE ?)"
-                args += [f"%{q}%"] * 3
+                sql += """ AND (sp.name LIKE ? OR sp.code LIKE ? OR sp.brand LIKE ?
+                              OR sp.supplier_name LIKE ? OR sp.supplier_contact LIKE ?)"""
+                args += [f"%{q}%"] * 5
             sql += " GROUP BY sp.id ORDER BY sp.id DESC"
             rows = [dict(r) for r in conn.execute(sql, args)]
             conn.close()
@@ -827,9 +841,10 @@ class Handler(BaseHTTPRequestHandler):
             name = spu["name"]  # 挂到已有款式时，规格名统一用款式名，避免同一款出现多个名字
         else:
             code = next_spu_code(conn)
-            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
-                                  VALUES(?,?,?,?,?,?)""",
+            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,supplier_name,supplier_contact,unit,created_at)
+                                  VALUES(?,?,?,?,?,?,?,?)""",
                                (code, name, b.get("category") or "", b.get("brand") or "",
+                                b.get("supplier_name") or "", b.get("supplier_contact") or "",
                                 b.get("unit") or "件", now()))
             spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
         sku = next_variant_sku(conn, spu["code"])
@@ -995,6 +1010,46 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- PUT ----------
     def route_put(self):
         path = urlparse(self.path).path
+
+        if path.startswith("/api/spus/") and path.count("/") == 3:
+            # 改款式主数据（名称 / 分类 / 品牌 / 货品来源公司 / 联系方式）
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_edit")
+            try:
+                spu_id = int(path.split("/")[3])
+            except (ValueError, IndexError):
+                return self.send_error(404, "Not Found")
+            b = self.body_json()
+            conn = db()
+            spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu_id,)).fetchone()
+            if not spu:
+                conn.close()
+                return self.send_error(404, "Not Found")
+            name = (b.get("name") or spu["name"]).strip()
+            if not name:
+                conn.close()
+                raise BizError("sku_name_required")
+            conn.execute("""UPDATE spus SET name=?, category=?, brand=?, supplier_name=?,
+                                   supplier_contact=?, unit=? WHERE id=?""",
+                         (name,
+                          (b.get("category") if "category" in b else spu["category"]) or "",
+                          (b.get("brand") if "brand" in b else spu["brand"]) or "",
+                          (b.get("supplier_name") if "supplier_name" in b else spu["supplier_name"]) or "",
+                          (b.get("supplier_contact") if "supplier_contact" in b else spu["supplier_contact"]) or "",
+                          (b.get("unit") if "unit" in b else spu["unit"]) or "件",
+                          spu_id))
+            # 规格上的名称跟随款式名（规格名 = 款式名）
+            conn.execute("UPDATE products SET name=? WHERE spu_id=?", (name, spu_id))
+            # 分类/单位也同步到规格，报表才一致
+            conn.execute("UPDATE products SET category=?, unit=? WHERE spu_id=?",
+                         ((b.get("category") if "category" in b else spu["category"]) or "",
+                          (b.get("unit") if "unit" in b else spu["unit"]) or "件", spu_id))
+            conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
+
         if path.startswith("/api/products/"):
             user = self.require_login()
             if not user:

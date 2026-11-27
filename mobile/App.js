@@ -46,6 +46,8 @@ export default function App() {
   const [spuId, setSpuId] = useState(null);
   const [color, setColor] = useState('');
   const [size, setSize] = useState('');
+  const [sizeOther, setSizeOther] = useState(false);
+  const STD_SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
   const [scanning, setScanning] = useState(false);
   const [newCode, setNewCode] = useState(null);
   const [adding, setAdding] = useState(false);   // 不开扫码，直接给已有款式加规格
@@ -178,6 +180,7 @@ export default function App() {
     setNewCode(null);
     setColor('');
     setSize('');
+    setSizeOther(false);
     setQtyText('1'); setQty(1);
     setAdding(true);
     loadSpus();
@@ -262,7 +265,7 @@ export default function App() {
           style={[s.ghost, { marginTop: 10 }]}
           onPress={() => {
             setProduct(null); setNewCode(null); setAdding(true);
-            setSpuId(null); setColor(''); setSize(''); setNewName('');
+            setSpuId(null); setColor(''); setSize(''); setSizeOther(false); setNewName('');
             applyQty(1); loadSpus();
           }}
         >
@@ -326,10 +329,28 @@ export default function App() {
             {!spuId && (
               <TextInput style={[s.input, { marginTop: 12 }]} value={newName} onChangeText={setNewName} placeholder="款式名称，例如：基础纯棉短袖T恤" />
             )}
-            <View style={{ flexDirection: 'row', marginTop: 10 }}>
-              <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={color} onChangeText={setColor} placeholder="颜色（可选）" />
-              <TextInput style={[s.input, { flex: 1 }]} value={size} onChangeText={setSize} placeholder="尺码（可选）" />
-            </View>
+            <TextInput style={[s.input, { marginTop: 10 }]} value={color} onChangeText={setColor} placeholder="颜色（可选），例如 蓝 Blue" />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+              {STD_SIZES.map((z) => (
+                <TouchableOpacity
+                  key={z}
+                  onPress={() => { setSize(size === z ? '' : z); setSizeOther(false); }}
+                  style={[s.locChip, { marginRight: 6 }, size === z && { backgroundColor: C.teal }]}
+                >
+                  <Text style={{ fontSize: 12, color: size === z ? '#fff' : C.sub }}>{z}</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity
+                onPress={() => { setSizeOther(!sizeOther); if (!sizeOther) setSize(''); }}
+                style={[s.locChip, { marginRight: 6 }, sizeOther && { backgroundColor: C.teal }]}
+              >
+                <Text style={{ fontSize: 12, color: sizeOther ? '#fff' : C.sub }}>Other</Text>
+              </TouchableOpacity>
+            </ScrollView>
+            {sizeOther && (
+              <TextInput style={[s.input, { marginTop: 8 }]} value={size} onChangeText={setSize}
+                placeholder="自定义尺码，例如 38 / 均码 / 5XL" autoFocus />
+            )}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
               {[null, ...spus].map((sp) => {
                 const on = (sp ? sp.id : null) === spuId;
@@ -368,7 +389,7 @@ export default function App() {
             <View style={{ flexDirection: 'row', marginTop: 10 }}>
               <TouchableOpacity
                 style={[s.ghost, { flex: 1, marginRight: 8 }]}
-                onPress={() => { setColor(''); setSize(''); setQtyText('1'); setQty(1); }}
+                onPress={() => { setColor(''); setSize(''); setSizeOther(false); setQtyText('1'); setQty(1); }}
               >
                 <Text style={s.ghostTxt}>清空重填</Text>
               </TouchableOpacity>

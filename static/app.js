@@ -18,7 +18,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, cfg);
   let data = {};
   try { data = await res.json(); } catch (e) { data = { ok: false, error: 'Server error' }; }
-  if (res.status === 401) { showLogin(); throw new Error('unauthorized'); }
+  if (res.status === 401) { showLogin(); return { ok: false, error: 'unauthorized' }; }
   return data;
 }
 
@@ -134,26 +134,31 @@ async function loadProducts() {
     const colors = (sp.colors || '').split(',').filter(Boolean).length;
     const sizes = (sp.sizes || '').split(',').filter(Boolean).length;
     const desc = (colors || sizes)
-      ? `${colors ? colors + ' 色' : ''}${colors && sizes ? ' · ' : ''}${sizes ? sizes + ' 码' : ''}`
-      : '单一规格';
+      ? `${colors ? colors + t('style.colorUnit') : ''}${colors && sizes ? ' · ' : ''}${sizes ? sizes + t('style.sizeUnit') : ''}`
+      : t('style.single');
     const low = sp.low_count ? `<span class="badge low">${sp.low_count}</span>` : '<span class="badge ok">0</span>';
+    const supplier = sp.supplier_name
+      ? `<span title="${esc(sp.supplier_contact || '')}">${esc(sp.supplier_name)}${sp.supplier_contact ? '<br><small style="color:#6b7a89">' + esc(sp.supplier_contact) + '</small>' : ''}</span>`
+      : '<span style="color:#98a6b5">-</span>';
     return `
     <tr class="spu-row" data-spu="${sp.id}">
       <td data-label="SPU"><b>${esc(sp.code)}</b></td>
-      <td data-label="款式">${esc(sp.name)}</td>
-      <td data-label="分类">${esc(sp.category || '-')}</td>
-      <td data-label="品牌">${esc(sp.brand || '-')}</td>
-      <td class="num" data-label="规格数">${sp.variant_count}</td>
-      <td class="num" data-label="总库存">${sp.total_qty}</td>
-      <td class="num" data-label="低库存">${low}</td>
-      <td data-label="颜色/尺码">${desc}</td>
-      <td data-label="操作">
-        <button class="btn ghost mini" onclick="toggleSpu(${sp.id})">${SPU_OPEN[sp.id] ? '收起' : '规格'}</button>
-        <button class="btn ghost mini" onclick="addVariants(${sp.id},'${esc(sp.name)}')">＋规格</button>
+      <td data-label="${t('th.product')}">${esc(sp.name)}</td>
+      <td data-label="${t('th.category')}">${esc(sp.category || '-')}</td>
+      <td data-label="${t('th.brand')}">${esc(sp.brand || '-')}</td>
+      <td data-label="${t('th.supplier')}">${supplier}</td>
+      <td class="num" data-label="${t('th.variants')}">${sp.variant_count}</td>
+      <td class="num" data-label="${t('th.total')}">${sp.total_qty}</td>
+      <td class="num" data-label="${t('th.low')}">${low}</td>
+      <td data-label="${t('th.colorsizes')}">${desc}</td>
+      <td data-label="${t('th.actions')}">
+        <button class="btn ghost mini" onclick="toggleSpu(${sp.id})">${SPU_OPEN[sp.id] ? t('btn.collapse') : t('btn.variants')}</button>
+        <button class="btn ghost mini" onclick="addVariants(${sp.id},'${esc(sp.name)}')">${t('btn.addVariant')}</button>
+        <button class="btn ghost mini" onclick="editStyle(${sp.id})">${t('btn.edit')}</button>
       </td>
     </tr>
-    <tr class="var-wrap ${SPU_OPEN[sp.id] ? '' : 'hidden'}" data-wrap="${sp.id}"><td colspan="9"></td></tr>`;
-  }).join('') || `<tr><td colspan="9" style="color:#6b7a89">还没有款式，点右上角「+ 新增款式」</td></tr>`;
+    <tr class="var-wrap ${SPU_OPEN[sp.id] ? '' : 'hidden'}" data-wrap="${sp.id}"><td colspan="10"></td></tr>`;
+  }).join('') || `<tr><td colspan="10" style="color:#6b7a89">${t('style.empty')}</td></tr>`;
 
   Object.keys(SPU_OPEN).forEach(id => { if (SPU_OPEN[id]) toggleSpu(Number(id), true); });
 }
@@ -168,22 +173,22 @@ async function renderVariants(spuId) {
   wrap.innerHTML = `
     <div class="var-box">
       <table class="var-table">
-        <thead><tr><th>SKU</th><th>颜色</th><th>尺码</th><th>条码</th>
-          <th class="num">库存</th><th>库位</th><th>操作</th></tr></thead>
+        <thead><tr><th>SKU</th><th>${t('th.color')}</th><th>${t('th.size')}</th><th>${t('th.barcode')}</th>
+          <th class="num">${t('th.stock')}</th><th>${t('th.locs')}</th><th>${t('th.actions')}</th></tr></thead>
         <tbody>${v.map(p => `
           <tr>
             <td data-label="SKU"><b>${esc(p.sku)}</b></td>
-            <td data-label="颜色">${esc(p.color || '-')}</td>
-            <td data-label="尺码">${esc(p.size || '-')}</td>
+            <td data-label="${t('th.color')}">${esc(p.color || '-')}</td>
+            <td data-label="${t('th.size')}">${esc(p.size || '-')}</td>
             <td data-label="条码">${esc(p.barcode || '-')}</td>
             <td class="num" data-label="库存">${p.total_qty}</td>
             <td data-label="库位">${(p.locs || []).map(l => esc(l.location) + ':' + l.qty).join(' · ') || '-'}</td>
             <td data-label="操作">
-              <button class="btn ghost mini" onclick="openQr('${esc(p.sku)}','${esc(p.name)}')">二维码</button>
-              <button class="btn ghost mini" onclick="editProduct(${p.id})">编辑</button>
-              <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">删除</button>
+              <button class="btn ghost mini" onclick="openQr('${esc(p.sku)}','${esc(p.name)}')">${t('btn.qr')}</button>
+              <button class="btn ghost mini" onclick="editProduct(${p.id})">${t('btn.edit')}</button>
+              <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.delete')}</button>
             </td>
-          </tr>`).join('') || '<tr><td colspan="7" style="color:#6b7a89">这一款还没有规格</td></tr>'}
+          </tr>`).join('') || `<tr><td colspan="7" style="color:#6b7a89">${t('style.noVariants')}</td></tr>`}
         </tbody>
       </table>
     </div>`;
@@ -202,6 +207,96 @@ function toggleSpu(id, silent) {
   if (btn) btn.textContent = open ? '收起' : '规格';
 }
 
+/* ---------- 标准尺码快捷选择 ---------- */
+const STD_SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
+let SIZE_OTHER = false;      // 是否启用了 Other 自定义尺码
+
+function sizeList() {
+  return String($('#styleForm').elements.sizes.value || '')
+    .split(/[,，]/).map(x => x.trim()).filter(Boolean);
+}
+function setSizes(list) {
+  $('#styleForm').elements.sizes.value = [...new Set(list.filter(Boolean))].join(',');
+  paintSizeChips();
+  updateMatrixTip();
+}
+function paintSizeChips() {
+  const cur = sizeList();
+  document.querySelectorAll('#sizeChips .chip[data-size]').forEach(el => {
+    if (el.dataset.size === '__other') el.classList.toggle('on', SIZE_OTHER);
+    else el.classList.toggle('on', cur.includes(el.dataset.size));
+  });
+  $('#sizeOtherWrap').classList.toggle('hidden', !SIZE_OTHER);
+}
+function renderSizeChips() {
+  SIZE_OTHER = false;
+  const box = $('#sizeChips');
+  box.innerHTML = STD_SIZES.map(z => `<button type="button" class="chip" data-size="${z}">${z}</button>`).join('')
+    + `<button type="button" class="chip" data-size="__other">${t('size.other')}</button>`
+    + `<span class="chip-label" style="margin-left:6px">${t('size.pickHint')}</span>`;
+  box.onclick = (e) => {
+    const el = e.target.closest('.chip[data-size]');
+    if (!el) return;
+    const v = el.dataset.size;
+    const cur = sizeList();
+    if (v === '__other') {
+      SIZE_OTHER = !SIZE_OTHER;
+      if (!SIZE_OTHER) {
+        // 关掉 Other：把它之前填的自定义尺码一起清掉
+        $('#styleForm').elements.size_other.value = '';
+        setSizes(cur.filter(x => STD_SIZES.includes(x)));
+        return;
+      }
+      paintSizeChips();
+      $('#styleForm').elements.size_other.focus();
+      return;
+    }
+    setSizes(cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v]);
+  };
+  $('#styleForm').elements.size_other.oninput = () => {
+    const custom = String($('#styleForm').elements.size_other.value || '')
+      .split(/[,，]/).map(x => x.trim()).filter(Boolean);
+    setSizes([...sizeList().filter(x => STD_SIZES.includes(x)), ...custom]);
+  };
+  paintSizeChips();
+}
+
+/* ---------- 编辑款式（名称/分类/品牌/供应商） ---------- */
+async function editStyle(spuId) {
+  if (state.user.role !== 'admin') return toast(t('toast.adminOnlyEdit'), 'err');
+  const r = await api('/api/spus/' + spuId);
+  if (!r.ok) return toast(r.error || t('toast.loading'), 'err');
+  const sp = r.data.spu || r.data;
+  const f = $('#editStyleForm');
+  f.reset();
+  f.elements.id.value = spuId;
+  f.elements.name.value = sp.name || '';
+  f.elements.category.value = sp.category || '';
+  f.elements.brand.value = sp.brand || '';
+  f.elements.supplier_name.value = sp.supplier_name || '';
+  f.elements.supplier_contact.value = sp.supplier_contact || '';
+  f.elements.unit.value = sp.unit || '件';
+  $('#editStyleTitle').textContent = t('modal.editStyle') + ' · ' + sp.code;
+  $('#editStyleModal').classList.remove('hidden');
+}
+$('#editStyleCancel').addEventListener('click', () => $('#editStyleModal').classList.add('hidden'));
+$('#editStyleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('/api/spus/' + f.elements.id.value, { method: 'PUT', body: {
+    name: f.elements.name.value.trim(),
+    category: f.elements.category.value.trim(),
+    brand: f.elements.brand.value.trim(),
+    supplier_name: f.elements.supplier_name.value.trim(),
+    supplier_contact: f.elements.supplier_contact.value.trim(),
+    unit: f.elements.unit.value.trim(),
+  } });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message || t('toast.saved'));
+  $('#editStyleModal').classList.add('hidden');
+  loadProducts();
+});
+
 /* ---------- 新增/追加规格 ---------- */
 async function openStyleModal(spuId, spuName) {
   const f = $('#styleForm');
@@ -209,8 +304,9 @@ async function openStyleModal(spuId, spuName) {
   f.elements.spu_id.value = spuId || '';
   f.elements.name.value = spuName || '';
   f.elements.name.readOnly = !!spuId;
-  $('#styleModalTitle').textContent = spuId ? `为「${spuName}」新增规格` : '新增款式';
+  $('#styleModalTitle').textContent = spuId ? `${spuName} · ${t('btn.addVariant')}` : t('modal.newStyle');
   fillLocations('#styleForm select[name="location"]');
+  renderSizeChips();
   const chips = $('#vChips');
   chips.innerHTML = '';
   updateMatrixTip();
@@ -224,11 +320,11 @@ async function openStyleModal(spuId, spuName) {
   const sizes = [...new Set(v.map(x => x.size).filter(Boolean))];
   const has = new Set(v.map(x => (x.color || '') + '|' + (x.size || '')));
   chips.innerHTML =
-    `<span class="chip-label">已有颜色：</span>` +
+    `<span class="chip-label">${t('style.haveColors')}</span>` +
     (colors.map(c => `<button type="button" class="chip" data-kind="color" data-val="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="chip-label">无</span>') +
-    `<span class="chip-label" style="margin-left:10px">已有尺码：</span>` +
+    `<span class="chip-label" style="margin-left:10px">${t('style.haveSizes')}</span>` +
     (sizes.map(z => `<button type="button" class="chip" data-kind="size" data-val="${esc(z)}">${esc(z)}</button>`).join('') || '<span class="chip-label">无</span>') +
-    `<span class="chip-label" style="width:100%;margin-top:6px">点上面的标签快速填入；该款式已有 ${v.length} 个规格，重复的颜色+尺码会自动跳过</span>`;
+    `<span class="chip-label" style="width:100%;margin-top:6px">${t('style.chipHint').replace('{n}', v.length)}</span>`;
   chips.onclick = (e) => {
     const el = e.target.closest('.chip[data-kind]');
     if (!el) return;
@@ -250,7 +346,7 @@ function updateMatrixTip() {
   const split = (v) => String(v || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
   const c = Math.max(1, split(f.elements.colors.value).length);
   const z = Math.max(1, split(f.elements.sizes.value).length);
-  $('#matrixTip').textContent = `将生成 ${c * z} 个规格（${c} 个颜色 × ${z} 个尺码）`;
+  $('#matrixTip').textContent = t('style.willCreate').replace('{n}', c * z).replace('{c}', c).replace('{z}', z);
 }
 $('#productSearch')?.addEventListener('input', debounce(loadProducts, 250));
 
