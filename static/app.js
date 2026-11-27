@@ -258,6 +258,7 @@ function addSpecRow(color = '', size = '', qty = 0) {
   box.appendChild(row);
   row.querySelector('.v-size').oninput = updateMatrixTip;
   row.querySelector('.v-color').oninput = updateMatrixTip;
+  row.querySelector('.v-qty').oninput = updateMatrixTip;
   row.querySelector('.v-del').onclick = () => {
     row.remove();
     if (!$('#vRows').children.length) addSpecRow();
@@ -268,27 +269,50 @@ function addSpecRow(color = '', size = '', qty = 0) {
 }
 
 /** 当前清单里有效的规格（去重） */
+function splitMulti(v) {
+  return String(v || '')
+    .split(/[,，、\/;；]+/)
+    .map(x => x.trim())
+    .filter(Boolean);
+}
+
+/** 一行 = 一组颜色 × 一组尺码 × 每个组合的数量；多个用逗号分隔 */
 function specPairs() {
   const out = [];
   const seen = new Set();
   document.querySelectorAll('#vRows .vrow').forEach(row => {
-    const color = row.querySelector('.v-color').value.trim();
-    const size = row.querySelector('.v-size').value.trim();
+    const colors = splitMulti(row.querySelector('.v-color').value);
+    const sizes = splitMulti(row.querySelector('.v-size').value);
     const qty = Math.max(0, parseInt(row.querySelector('.v-qty').value || '0', 10) || 0);
-    if (!color && !size) return;          // 空行忽略
-    const key = color + '|' + size;
-    if (seen.has(key)) return;            // 同表内重复只算一次
-    seen.add(key);
-    out.push({ color, size, qty });
+    if (!colors.length && !sizes.length) return;
+    // 只填了颜色没填尺码 → 当成单一规格（尺码留空）
+    const cs = colors.length ? colors : [''];
+    const zs = sizes.length ? sizes : [''];
+    cs.forEach(c => zs.forEach(z => {
+      const key = c + '|' + z;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ color: c, size: z, qty });
+    }));
   });
   return out;
 }
 
 function updateMatrixTip() {
-  const n = specPairs().length;
-  $('#matrixTip').textContent = n
-    ? t('style.willCreate').replace('{n}', n)
-    : t('style.willEmpty');
+  const pairs = specPairs();
+  const n = pairs.length;
+  if (!n) { $('#matrixTip').textContent = t('style.willEmpty'); return; }
+  const qs = [...new Set(pairs.map(p => p.qty))];
+  const label = (p) => [p.color, p.size].filter(Boolean).join('/');
+  if (qs.length === 1) {
+    const sample = pairs.slice(0, 3).map(label).join('、');
+    $('#matrixTip').textContent = t('style.willCreateN', {
+      n, qty: qs[0], sample, more: n > 3 ? '…' : '',
+    });
+  } else {
+    const sample = pairs.slice(0, 4).map(p => `${label(p)} ${p.qty}`).join('、');
+    $('#matrixTip').textContent = t('style.willCreateMix', { n, sample, more: n > 4 ? '…' : '' });
+  }
 }
 function resetSpecRows() {
   $('#vRows').innerHTML = '';
@@ -373,8 +397,15 @@ async function openStyleModal(spuId, spuName) {
     // 点已有颜色 → 往当前最后一行填色（没有就新开一行）
     const rows = document.querySelectorAll('#vRows .vrow');
     const last = rows[rows.length - 1];
-    if (last && !last.querySelector('.v-color').value.trim()) last.querySelector('.v-color').value = el.dataset.color;
-    else addSpecRow(el.dataset.color);
+    const box = last ? last.querySelector('.v-color') : null;
+    if (box) {
+      const cur = box.value.trim();
+      const has = splitMulti(cur).includes(el.dataset.color);
+      if (!has) box.value = cur ? cur + ', ' + el.dataset.color : el.dataset.color;
+      box.dispatchEvent(new Event('input'));
+    } else {
+      addSpecRow(el.dataset.color);
+    }
   };
 }
 
