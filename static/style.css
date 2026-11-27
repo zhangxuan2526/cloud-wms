@@ -296,3 +296,15 @@ td.num{font-weight:600}
   .scan-wrap{min-height:300px}
   .toast{left:12px; right:12px; bottom:calc(84px + env(safe-area-inset-bottom)); text-align:center}
 }
+
+/* 二维码放大弹层 */
+.qr-card{max-width:340px; text-align:center}
+.qr-big{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin:6px 0 10px;
+  display:flex;align-items:center;justify-content:center}
+.qr-big img{width:100%;max-width:260px;height:auto;image-rendering:pixelated}
+.qr-sku{font-size:13px;color:var(--muted);margin-bottom:6px;word-break:break-all}
+.qr-thumb{cursor:zoom-in;border-radius:6px}
+
+/* 工人扫码版入口 */
+.worker-entry{background:#16805a;color:#fff;border:0;text-align:center;margin-bottom:8px;font-weight:600}
+.worker-entry:hover{background:#0f6b4a}

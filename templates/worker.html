@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<title>仓库扫码 · 简单版</title>
+<meta name="theme-color" content="#0b3d2e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="仓库扫码">
+<link rel="manifest" href="/static/worker.webmanifest">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/worker.css">
+</head>
+<body>
+
+<!-- 登录 -->
+<section id="gate" class="screen show">
+  <div class="gate-inner">
+    <div class="gate-logo">W</div>
+    <h1>仓库扫码</h1>
+    <p class="gate-sub">请输入你的账号</p>
+    <form id="gateForm" autocomplete="off">
+      <input id="gu" placeholder="账号" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <input id="gp" type="password" placeholder="密码">
+      <button type="submit" class="mega green">进入</button>
+    </form>
+    <div id="gateErr" class="gate-err"></div>
+  </div>
+</section>
+
+<!-- 首页：只有两个大按钮 -->
+<section id="home" class="screen">
+  <div class="topbar">
+    <span class="who">你好，<b id="uname">—</b></span>
+    <button id="btnLogout" class="ghost">退出</button>
+  </div>
+  <div class="home-body">
+    <p class="home-tip">今天要做什么？点下面的大按钮</p>
+    <button class="mega inbound" data-mode="inbound">
+      <span class="ic">📥</span>
+      <span class="tx">入库</span>
+      <span class="sub">货进来 · 扫一下</span>
+    </button>
+    <button class="mega outbound" data-mode="outbound">
+      <span class="ic">📤</span>
+      <span class="tx">出库</span>
+      <span class="sub">货拿走 · 扫一下</span>
+    </button>
+  </div>
+</section>
+
+<!-- 扫码 -->
+<section id="scan" class="screen">
+  <div class="topbar">
+    <button id="scanBack" class="ghost">‹ 返回</button>
+    <span class="scan-title" id="scanTitle">正在入库</span>
+    <button id="scanReset" class="ghost">重启相机</button>
+  </div>
+  <div class="reader-wrap"><div id="reader"></div></div>
+  <div class="scan-tip">把<b>条码</b>放进框里，听到「滴」一声就好了</div>
+  <div class="manual">
+    <input id="manualCode" placeholder="看不清？手动输入编号/条码">
+    <button id="manualGo" class="mega small dark">确定</button>
+  </div>
+</section>
+
+<!-- 确认 -->
+<section id="confirm" class="screen">
+  <div class="topbar"><span class="scan-title" id="confMode">入库</span></div>
+  <div class="conf-body">
+    <div class="pname" id="cName">—</div>
+    <div class="pstock">现在库存 <b id="cStock">0</b> <span id="cUnit">件</span></div>
+    <div class="qtyrow">
+      <button id="qMinus" class="qbtn">−</button>
+      <div class="qty" id="cQty">1</div>
+      <button id="qPlus" class="qbtn">＋</button>
+    </div>
+    <button id="cOk" class="mega green">确认入库</button>
+    <button id="cCancel" class="mega plain">取消，重新扫</button>
+  </div>
+</section>
+
+<!-- 成功 -->
+<section id="done" class="screen flash-ok">
+  <div class="mark">✓</div>
+  <div class="msg" id="doneMsg">入库成功</div>
+  <div class="sub" id="doneSub">马上继续扫…</div>
+</section>
+
+<!-- 出错 -->
+<section id="err" class="screen flash-err">
+  <div class="mark">!</div>
+  <div class="msg" id="errMsg">找不到这个商品</div>
+  <div class="sub">请找办公室的同事帮忙</div>
+  <button id="errBack" class="mega plain">重新扫</button>
+</section>
+
+<script src="/static/vendor/html5-qrcode.min.js"></script>
+<script src="/static/worker.js"></script>
+</body>
+</html>

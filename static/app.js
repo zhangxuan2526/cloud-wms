@@ -49,6 +49,7 @@ function updateWhoami() {
   if (m) m.textContent = state.user.name;
 }
 function showApp(user) {
+  if (user && user.role !== 'admin') { location.href = '/w'; return; }
   state.user = user;
   updateWhoami();
   $('#loginScreen').classList.add('hidden');
@@ -61,6 +62,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const r = await api('/api/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
   if (!r.ok) return toast(r.error || t('toast.loginFail'), 'err');
+  if (r.user.role !== 'admin') { location.href = '/w'; return; }
   showApp(r.user);
 });
 
@@ -116,7 +118,7 @@ async function loadDashboard() {
       <td class="num" data-label="${t('th.safety')}">${r.safety_stock}</td>
       <td data-label="${t('th.status')}">${r.low ? `<span class="badge low">${t('badge.low')}</span>` : `<span class="badge ok">${t('badge.normal')}</span>`}</td>
       <td data-label="${t('th.updated')}">${esc((r.updated_at || '').slice(0, 16))}</td>
-      <td data-label="QR"><a href="/qr/${encodeURIComponent(r.sku)}.png" target="_blank"><img src="/qr/${encodeURIComponent(r.sku)}.png" width="34" height="34" alt="QR"></a></td>
+      <td data-label="QR"><img class="qr-thumb" src="/qr/${encodeURIComponent(r.sku)}.png" width="34" height="34" alt="QR" onclick="openQr('${esc(r.sku)}','${esc(r.name)}')"></td>
     </tr>`).join('') || `<tr><td colspan="8" style="color:#6b7a89">${t('empty.stock')}</td></tr>`;
 }
 $('#stockSearch')?.addEventListener('input', debounce(loadDashboard, 250));
@@ -137,7 +139,7 @@ async function loadProducts() {
       <td class="num" data-label="${t('th.safety')}">${p.safety_stock}</td>
       <td data-label="${t('th.locs')}">${esc(p.locs || '-')}</td>
       <td data-label="${t('th.actions')}">
-        <a class="btn ghost mini" href="/qr/${encodeURIComponent(p.sku)}.png" target="_blank">${t('btn.qr')}</a>
+        <button class="btn ghost mini" onclick="openQr('${esc(p.sku)}','${esc(p.name)}')">${t('btn.qr')}</button>
         <button class="btn ghost mini" onclick="editProduct(${p.id})">${t('btn.edit')}</button>
         <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>
       </td>
@@ -451,3 +453,23 @@ function debounce(fn, ms) { let t2; return (...a) => { clearTimeout(t2); t2 = se
   const me = await api('/api/me');
   if (me.ok) showApp(me.user); else showLogin();
 })();
+
+
+/* ---------------- 二维码：原页放大 ---------------- */
+window.openQr = function (sku, name) {
+  const m = document.getElementById('qrModal');
+  if (!m) return;
+  const src = '/qr/' + encodeURIComponent(sku) + '.png';
+  document.getElementById('qrImg').src = src;
+  document.getElementById('qrSku').textContent = sku + (name ? ' · ' + name : '');
+  const d = document.getElementById('qrDown');
+  d.setAttribute('href', src + '?download=1');
+  d.setAttribute('download', sku + '.png');
+  m.classList.remove('hidden');
+};
+document.getElementById('qrClose')?.addEventListener('click', () => {
+  document.getElementById('qrModal').classList.add('hidden');
+});
+document.getElementById('qrModal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'qrModal') e.target.classList.add('hidden');
+});

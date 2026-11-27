@@ -41,6 +41,8 @@ window.I18N = {
     'scan.modalTitle': '扫码识别商品',
     'scan.modalTip': '把商品二维码对准摄像头，识别成功后自动带出商品信息。',
     'btn.close': '关闭',
+    'modal.qr': '商品二维码',
+    'btn.downloadCode': '下载图片',
 
     'prod.title': '商品管理',
     'prod.sub': '商品主数据与二维码标签',
@@ -183,6 +185,8 @@ window.I18N = {
     'scan.modalTitle': 'Scan Product QR',
     'scan.modalTip': 'Point the camera at the product QR code; details will be filled in automatically.',
     'btn.close': 'Close',
+    'modal.qr': 'Product QR code',
+    'btn.downloadCode': 'Download',
 
     'prod.title': 'Product Management',
     'prod.sub': 'Product master data and QR labels',

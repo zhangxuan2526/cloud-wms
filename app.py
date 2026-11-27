@@ -259,6 +259,26 @@ def tr(lang, key, **params):
 
 
 
+def auto_location(sku, mtype):
+    """工人版免选库位：出库取库存最多的库位；入库沿用已有库位，没有就落第一个库位"""
+    conn = db()
+    try:
+        if mtype == "outbound":
+            r = conn.execute("""SELECT s.location FROM stock s JOIN products p ON p.id=s.product_id
+                                WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?) AND s.qty>0
+                                ORDER BY s.qty DESC LIMIT 1""", (sku, sku)).fetchone()
+        else:
+            r = conn.execute("""SELECT s.location FROM stock s JOIN products p ON p.id=s.product_id
+                                WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?)
+                                ORDER BY s.qty DESC LIMIT 1""", (sku, sku)).fetchone()
+        if r:
+            return r["location"]
+        r = conn.execute("SELECT code FROM locations ORDER BY code LIMIT 1").fetchone()
+        return r["code"] if r else ""
+    finally:
+        conn.close()
+
+
 def move_stock(user, mtype, sku, location, qty, batch="", remark="", reference_no=None, channel="warehouse"):
     """入库/出库统一入口：写入流水 + 更新库存，全程一个事务"""
     if mtype not in ("inbound", "outbound"):
@@ -430,6 +450,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/" or path == "/index.html":
             return self.send_file(os.path.join(BASE_DIR, "templates", "index.html"), "text/html; charset=utf-8")
+
+        if path in ("/w", "/worker", "/worker.html"):
+            return self.send_file(os.path.join(BASE_DIR, "templates", "worker.html"), "text/html; charset=utf-8")
 
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
@@ -604,7 +627,11 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return
             b = self.body_json()
-            res = move_stock(user, b.get("type"), (b.get("sku") or "").strip(), b.get("location"),
+            sku = (b.get("sku") or "").strip()
+            loc = (b.get("location") or "").strip()
+            if not loc and b.get("auto"):
+                loc = auto_location(sku, b.get("type"))
+            res = move_stock(user, b.get("type"), sku, loc,
                              b.get("qty"), b.get("batch") or "", b.get("remark") or "")
             key = "inbound_ok" if res["type"] == "inbound" else "outbound_ok"
             return self.send_json({"ok": True, "data": res,
