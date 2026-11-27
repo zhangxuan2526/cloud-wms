@@ -77,10 +77,12 @@ $('#logoutBtn').addEventListener('click', async () => {
 });
 
 /* ---------------- 路由 ---------------- */
-const VIEWS = ['dashboard', 'products', 'inbound', 'outbound', 'movements', 'scan'];
+const VIEWS = ['dashboard', 'products', 'inbound', 'outbound', 'movements', 'users', 'scan'];
 function syncAdminUI() {
   const addBtn = $('#addProductBtn');
   if (addBtn) addBtn.style.display = isAdmin() ? '' : 'none';
+  const navUsers = $('#navUsers');
+  if (navUsers) navUsers.classList.toggle('hidden', !isAdmin());
   const shipBox = $('#outExpressBox');
   if (shipBox) {
     const on = isAdmin();
@@ -103,6 +105,7 @@ function route() {
   $$('.sidebar nav a').forEach(a => a.classList.toggle('active', a.dataset.view === view));
   if (view === 'dashboard') loadDashboard();
   if (view === 'products') loadProducts();
+  if (view === 'users') loadUsers();
   if (view === 'inbound') { fillLocations('#inLoc'); loadRecent('inbound'); }
   if (view === 'outbound') { fillLocations('#outLoc'); loadRecent('outbound'); }
   if (view === 'movements') loadMovements();
@@ -645,6 +648,107 @@ $('#mvType').addEventListener('change', loadMovements);
 $('#mvDate').addEventListener('change', loadMovements);
 $('#mvSearch').addEventListener('input', debounce(loadMovements, 300));
 
+/* ---------------- 用户管理 ---------------- */
+const ROLE_LABEL = (r) => (r === 'admin' ? t('users.roleAdmin') : t('users.roleOperator'));
+
+async function loadUsers() {
+  if (!isAdmin()) return;
+  const tb = document.querySelector('#userTable tbody');
+  if (!tb) return;
+  const r = await api('/api/users');
+  if (!r.ok) { tb.innerHTML = ''; return; }
+  tb.innerHTML = r.data.map(u => {
+    const on = (u.status || 'active') === 'active';
+    return `<tr>
+      <td data-label="${t('users.colAccount')}"><b>${esc(u.username)}</b></td>
+      <td data-label="${t('users.colName')}">${esc(u.name || '-')}</td>
+      <td data-label="${t('users.colRole')}">${esc(ROLE_LABEL(u.role))}</td>
+      <td data-label="${t('users.colStatus')}">${on
+        ? `<span class="badge in">${t('users.statusActive')}</span>`
+        : `<span class="badge out">${t('users.statusDisabled')}</span>`}</td>
+      <td data-label="${t('users.colCreated')}">${esc(u.created_at || '-')}</td>
+      <td data-label="${t('th.actions')}">
+        <button class="btn ghost mini" onclick="openUserModal(${u.id})">${t('btn.edit')}</button>
+        <button class="btn ghost mini" onclick="resetUserPw(${u.id},'${esc(u.username)}')">${t('users.resetPw')}</button>
+        <button class="btn ghost mini ${on ? 'danger' : ''}" onclick="toggleUser(${u.id},'${on ? 'disabled' : 'active'}')">
+          ${on ? t('users.disable') : t('users.enable')}</button>
+      </td></tr>`;
+  }).join('') || `<tr><td colspan="6" style="color:#6b7a89">-</td></tr>`;
+}
+
+let USERS_CACHE = [];
+async function ensureUsers() {
+  const r = await api('/api/users');
+  USERS_CACHE = r.ok ? r.data : [];
+  return USERS_CACHE;
+}
+
+window.openUserModal = async function (id) {
+  await ensureUsers();
+  const u = id ? USERS_CACHE.find(x => x.id === id) : null;
+  $('#userEditId').value = u ? u.id : '';
+  $('#userModalTitle').textContent = u ? `${t('btn.edit')} · ${u.username}` : t('users.add');
+  $('#uUsername').value = u ? u.username : '';
+  $('#uUsername').disabled = !!u;
+  $('#uName').value = u ? (u.name || '') : '';
+  $('#uRole').value = u ? u.role : 'operator';
+  $('#uPassword').value = '';
+  $('#uPwLabel').textContent = u ? t('users.initPw') : t('users.initPw');
+  $('#userModal').classList.remove('hidden');
+};
+
+$('#addUserBtn')?.addEventListener('click', () => openUserModal(null));
+
+$('#userSave')?.addEventListener('click', async () => {
+  const id = $('#userEditId').value;
+  const body = {
+    username: $('#uUsername').value.trim(),
+    name: $('#uName').value.trim(),
+    role: $('#uRole').value,
+    password: $('#uPassword').value,
+  };
+  let r;
+  if (id) {
+    if (!body.password) delete body.password;
+    r = await api('/api/users/' + id, { method: 'PUT', body });
+  } else {
+    r = await api('/api/users', { method: 'POST', body });
+  }
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message);
+  $('#userModal').classList.add('hidden');
+  loadUsers();
+});
+
+window.toggleUser = async function (id, status) {
+  const r = await api('/api/users/' + id, { method: 'PUT', body: { status } });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message);
+  loadUsers();
+};
+
+window.resetUserPw = async function (id, username) {
+  const pw = window.prompt(`${username} 的新密码（至少 6 位）`);
+  if (!pw) return;
+  const r = await api('/api/users/' + id, { method: 'PUT', body: { password: pw } });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message);
+};
+
+$('#myPwdBtn')?.addEventListener('click', () => {
+  $('#pwdOld').value = ''; $('#pwdNew').value = ''; $('#pwdNew2').value = '';
+  $('#myPwdModal').classList.remove('hidden');
+});
+
+$('#pwdSave')?.addEventListener('click', async () => {
+  const oldPw = $('#pwdOld').value, n1 = $('#pwdNew').value, n2 = $('#pwdNew2').value;
+  if (n1 !== n2) return toast(t('users.pwDiff'), 'err');
+  const r = await api('/api/me/password', { method: 'POST', body: { old: oldPw, new: n1 } });
+  if (!r.ok) return toast(r.error, 'err');
+  $('#myPwdModal').classList.add('hidden');
+  toast(r.message);
+});
+
 /* ---------------- 扫码 ---------------- */
 function secureCtxOk() {
   return window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -807,6 +911,11 @@ function debounce(fn, ms) { let t2; return (...a) => { clearTimeout(t2); t2 = se
 (async function boot() {
   document.cookie = 'lang=' + window.WMS_LANG + ';path=/;max-age=31536000';
   applyI18n();
+  api('/api/setup').then(r => {
+    const box = document.getElementById('demoHint');
+    if (box && r.ok && !r.demo) box.classList.add('hidden');
+    if (box && r.ok && r.demo) box.classList.remove('hidden');
+  });
   const me = await api('/api/me');
   if (me.ok) showApp(me.user); else showLogin();
 })();

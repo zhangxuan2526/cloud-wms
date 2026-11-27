@@ -144,6 +144,11 @@ def migrate(conn):
         conn.execute("ALTER TABLE spus ADD COLUMN supplier_name TEXT")
     if "supplier_contact" not in spu_cols:
         conn.execute("ALTER TABLE spus ADD COLUMN supplier_contact TEXT")
+    u_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
+    if "status" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'active'")
+    if "must_change_password" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0")
     mv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(movements)")]
     if "courier" not in mv_cols:
         conn.execute("ALTER TABLE movements ADD COLUMN courier TEXT")
@@ -281,6 +286,20 @@ MSG = {
         "login_required": "请先登录",
         "server_error": "服务器错误：{err}",
         "login_failed": "账号或密码错误",
+        "user_disabled": "这个账号已被停用，请找管理员",
+        "user_exists": "账号 {username} 已存在",
+        "user_pw_weak": "密码至少 6 位",
+        "user_need_name": "请填姓名",
+        "user_need_username": "请填登录账号（字母/数字，3 位以上）",
+        "user_bad_role": "角色只能是管理员或仓务员",
+        "user_last_admin": "至少要留一个启用中的管理员，不能停用/降级最后一个",
+        "user_self": "不能停用或降级自己的账号",
+        "user_created": "已创建账号 {username}（首次登录请让他自己改密码）",
+        "user_updated": "账号 {username} 已更新",
+        "user_pw_reset": "已重置 {username} 的密码",
+        "user_pw_changed": "密码已修改，请用新密码重新登录",
+        "user_pw_wrong": "原密码不对",
+        "user_missing": "找不到这个账号",
         "admin_add": "只有管理员可以新增商品",
         "adjust_admin": "只有管理员可以调整库存",
         "adjust_ok": "库存已调整：{name} {before} → {after}（{diff}）",
@@ -325,6 +344,20 @@ MSG = {
         "login_required": "Please sign in first",
         "server_error": "Server error: {err}",
         "login_failed": "Incorrect username or password",
+        "user_disabled": "This account is disabled, contact your admin",
+        "user_exists": "Username {username} already exists",
+        "user_pw_weak": "Password must be at least 6 characters",
+        "user_need_name": "Name is required",
+        "user_need_username": "Username is required (letters/digits, 3+)",
+        "user_bad_role": "Role must be admin or operator",
+        "user_last_admin": "At least one active admin must remain",
+        "user_self": "You cannot disable or downgrade your own account",
+        "user_created": "Account {username} created",
+        "user_updated": "Account {username} updated",
+        "user_pw_reset": "Password of {username} reset",
+        "user_pw_changed": "Password changed, please sign in again",
+        "user_pw_wrong": "Old password is incorrect",
+        "user_missing": "Account not found",
         "admin_add": "Only an admin can add products",
         "adjust_admin": "Only an admin can adjust stock",
         "adjust_ok": "Stock adjusted: {name} {before} → {after} ({diff})",
@@ -654,6 +687,27 @@ class Handler(BaseHTTPRequestHandler):
             user = self.current_user()
             return self.send_json({"ok": True, "user": user} if user else {"ok": False})
 
+        if path == "/api/setup":
+            """登录页用：是否还是出厂默认密码（是则提示演示账号，部署后应改掉）"""
+            conn = db()
+            row = conn.execute("SELECT password_hash FROM users WHERE username='admin'").fetchone()
+            conn.close()
+            demo = bool(row and check_pw("admin123", row["password_hash"]))
+            return self.send_json({"ok": True, "demo": demo})
+
+        if path == "/api/users":
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            conn = db()
+            rows = [dict(r) for r in conn.execute(
+                """SELECT id, username, name, role, COALESCE(status,'active') AS status, created_at
+                   FROM users ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, id""")]
+            conn.close()
+            return self.send_json({"ok": True, "data": rows})
+
         if path == "/api/products":
             if not self.require_login():
                 return
@@ -907,6 +961,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
             if not u or not check_pw(b.get("password") or "", u["password_hash"]):
                 raise BizError("login_failed")
+            if (u["status"] or "active") != "active":
+                raise BizError("user_disabled")
             sid = secrets.token_urlsafe(24)
             SESSIONS[sid] = {"user_id": u["id"], "username": u["username"], "role": u["role"], "name": u["name"]}
             return self.send_json({"ok": True, "user": SESSIONS[sid], "sid": sid},
@@ -916,6 +972,55 @@ class Handler(BaseHTTPRequestHandler):
             sid = self._cookie().get("sid")
             SESSIONS.pop(sid, None)
             return self.send_json({"ok": True}, extra_headers={"Set-Cookie": "sid=; Path=/; Max-Age=0"})
+
+        if path == "/api/users":
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            b = self.body_json()
+            username = (b.get("username") or "").strip()
+            name = (b.get("name") or "").strip()
+            pw = b.get("password") or ""
+            role = (b.get("role") or "operator").strip()
+            if not username or len(username) < 3:
+                raise BizError("user_need_username")
+            if not name:
+                raise BizError("user_need_name")
+            if len(pw) < 6:
+                raise BizError("user_pw_weak")
+            if role not in ("admin", "operator"):
+                raise BizError("user_bad_role")
+            conn = db()
+            if conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                conn.close()
+                raise BizError("user_exists", username=username)
+            conn.execute("""INSERT INTO users(username,password_hash,role,name,created_at,status,must_change_password)
+                            VALUES(?,?,?,?,?,'active',1)""",
+                         (username, hash_pw(pw), role, name, now()))
+            conn.commit()
+            conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "user_created", username=username)})
+
+        if path == "/api/me/password":
+            user = self.require_login()
+            if not user:
+                return
+            b = self.body_json()
+            old, new = b.get("old") or "", b.get("new") or ""
+            if len(new) < 6:
+                raise BizError("user_pw_weak")
+            conn = db()
+            row = conn.execute("SELECT * FROM users WHERE id=?", (user["user_id"],)).fetchone()
+            if not row or not check_pw(old, row["password_hash"]):
+                conn.close()
+                raise BizError("user_pw_wrong")
+            conn.execute("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?",
+                         (hash_pw(new), user["user_id"]))
+            conn.commit()
+            conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "user_pw_changed")})
 
         if path == "/api/movements":
             user = self.require_login()
@@ -1147,6 +1252,60 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- PUT ----------
     def route_put(self):
         path = urlparse(self.path).path
+
+        if path.startswith("/api/users/"):
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            try:
+                uid = int(path.rsplit("/", 1)[-1])
+            except ValueError:
+                return self.send_error(404, "Not Found")
+            b = self.body_json()
+            conn = db()
+            row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            if not row:
+                conn.close()
+                raise BizError("user_missing")
+            name = (b.get("name") or row["name"] or "").strip()
+            role = (b.get("role") or row["role"]).strip()
+            status = (b.get("status") or (row["status"] or "active")).strip()
+            if role not in ("admin", "operator"):
+                conn.close()
+                raise BizError("user_bad_role")
+            # 护栏：不能把自己停用/降级
+            if uid == user["user_id"] and (status != "active" or role != row["role"]):
+                conn.close()
+                raise BizError("user_self")
+            # 护栏：系统里至少要留一个启用中的管理员
+            active_admins = conn.execute(
+                "SELECT COUNT(*) c FROM users WHERE role='admin' AND COALESCE(status,'active')='active'").fetchone()["c"]
+            losing_admin = (row["role"] == "admin" and (row["status"] or "active") == "active") \
+                           and (role != "admin" or status != "active")
+            if losing_admin and active_admins <= 1:
+                conn.close()
+                raise BizError("user_last_admin")
+            conn.execute("UPDATE users SET name=?, role=?, status=? WHERE id=?", (name, role, status, uid))
+            msg = tr(self.lang(), "user_updated", username=row["username"])
+            pw = b.get("password") or ""
+            if pw:
+                if len(pw) < 6:
+                    conn.close()
+                    raise BizError("user_pw_weak")
+                conn.execute("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?",
+                             (hash_pw(pw), uid))
+                msg = tr(self.lang(), "user_pw_reset", username=row["username"])
+            conn.commit()
+            conn.close()
+            # 角色/状态变了就让他现有会话失效
+            for sid, sess in list(SESSIONS.items()):
+                if sess.get("user_id") == uid:
+                    sess["role"] = role
+                    if status != "active":
+                        SESSIONS.pop(sid, None)
+            return self.send_json({"ok": True, "message": msg})
 
         if path.startswith("/api/spus/") and path.count("/") == 3:
             # 改款式主数据（名称 / 分类 / 品牌 / 货品来源公司 / 联系方式）

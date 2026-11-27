@@ -27,12 +27,13 @@
         <p data-i18n="app.sub">Cloud Warehouse Management · Demo</p>
       </div>
     </div>
-    <label><span data-i18n="login.account">账号</span><input id="username" value="admin" required></label>
-    <label><span data-i18n="login.password">密码</span><input id="password" type="password" value="admin123" required></label>
+    <label><span data-i18n="login.account">账号</span><input id="username" autocomplete="username" required></label>
+    <label><span data-i18n="login.password">密码</span><input id="password" type="password" autocomplete="current-password" required></label>
     <button class="btn primary block" type="submit" data-i18n="login.btn">登 录</button>
-    <div class="hint">
+    <div class="hint hidden" id="demoHint">
       <span data-i18n="login.admin">管理员</span> <b>admin / admin123</b><br>
-      <span data-i18n="login.operator">仓务员</span> <b>keeper / keeper123</b>
+      <span data-i18n="login.operator">仓务员</span> <b>keeper / keeper123</b><br>
+      <span data-i18n="login.demoWarn">这是出厂默认密码，部署后请立刻在「用户管理」里改掉</span>
     </div>
   </form>
 </div>
@@ -57,6 +58,7 @@
       <a href="#inbound" data-view="inbound"><span>↓</span><em data-i18n="nav.inbound">入库登记</em></a>
       <a href="#outbound" data-view="outbound"><span>↑</span><em data-i18n="nav.outbound">出库登记</em></a>
       <a href="#movements" data-view="movements"><span>≡</span><em data-i18n="nav.movements">库存流水</em></a>
+      <a href="#users" data-view="users" id="navUsers" class="hidden"><span>◍</span><em data-i18n="nav.users">用户管理</em></a>
       <a href="#scan" data-view="scan"><span>▣</span><em data-i18n="nav.scan">扫码作业</em></a>
     </nav>
     <button class="btn ghost block" data-lang-toggle onclick="setLang(WMS_LANG==='en'?'zh':'en')">EN</button>
@@ -231,6 +233,31 @@
     </section>
 
     <!-- 扫码 -->
+    <!-- 用户管理 -->
+    <section id="view-users" class="view hidden">
+      <header class="view-head">
+        <div><h2 data-i18n="users.title">用户管理</h2><p data-i18n="users.sub">给同事开账号、改角色、停用离职人员；只有管理员能进这一页</p></div>
+        <div class="filters">
+          <button class="btn ghost" id="myPwdBtn" data-i18n="users.myPwd">修改我的密码</button>
+          <button class="btn primary" id="addUserBtn" data-i18n="users.add">＋ 新增用户</button>
+        </div>
+      </header>
+      <div class="card">
+        <div class="table-wrap"><table id="userTable">
+          <thead><tr>
+            <th data-i18n="users.colAccount">登录账号</th>
+            <th data-i18n="users.colName">姓名</th>
+            <th data-i18n="users.colRole">角色</th>
+            <th data-i18n="users.colStatus">状态</th>
+            <th data-i18n="users.colCreated">创建时间</th>
+            <th data-i18n="th.actions">操作</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <p class="table-hint" data-i18n="users.hint">管理员可删改所有数据；仓务员只能用扫码页做出入库，看不到金额与删除按钮。</p>
+      </div>
+    </section>
+
     <section id="view-scan" class="view hidden">
       <header class="view-head"><div><h2 data-i18n="scan.title">扫码作业</h2><p data-i18n="scan.sub">调用摄像头识别商品二维码，自动带出商品信息</p></div></header>
       <div class="grid2">
@@ -299,6 +326,42 @@
 </div>
 
 <!-- 扫到未建档条码：现场建档 -->
+<!-- 新增 / 编辑用户 -->
+<div class="modal hidden" id="userModal">
+  <div class="modal-card form">
+    <h3 id="userModalTitle" data-i18n="users.add">新增用户</h3>
+    <input type="hidden" id="userEditId">
+    <label><span data-i18n="users.colAccount">登录账号</span><input id="uUsername" autocomplete="off" placeholder="例如 sara"></label>
+    <label><span data-i18n="users.colName">姓名</span><input id="uName" placeholder="例如 Sara Chan"></label>
+    <label><span data-i18n="users.colRole">角色</span>
+      <select id="uRole">
+        <option value="operator" data-i18n="users.roleOperator">仓务员（只能扫码出入库）</option>
+        <option value="admin" data-i18n="users.roleAdmin">管理员（全部权限）</option>
+      </select>
+    </label>
+    <label><span id="uPwLabel" data-i18n="users.initPw">初始密码（至少 6 位）</span><input id="uPassword" type="text" autocomplete="new-password" placeholder="至少 6 位"></label>
+    <p class="muted" style="color:#6b7a89;font-size:12px;margin:-4px 0 10px" data-i18n="users.pwTip">建好后把账号和密码给同事，让他第一次登录后自己改密码。</p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="userModal" data-i18n="btn.cancel">取消</button>
+      <button type="button" class="btn primary" id="userSave" data-i18n="btn.save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 修改我的密码 -->
+<div class="modal hidden" id="myPwdModal">
+  <div class="modal-card form">
+    <h3 data-i18n="users.myPwd">修改我的密码</h3>
+    <label><span data-i18n="users.oldPw">原密码</span><input id="pwdOld" type="password" autocomplete="current-password"></label>
+    <label><span data-i18n="users.newPw">新密码（至少 6 位）</span><input id="pwdNew" type="password" autocomplete="new-password"></label>
+    <label><span data-i18n="users.newPw2">再输一次</span><input id="pwdNew2" type="password" autocomplete="new-password"></label>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="myPwdModal" data-i18n="btn.cancel">取消</button>
+      <button type="button" class="btn primary" id="pwdSave" data-i18n="btn.save">保存</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal hidden" id="quickModal">
   <div class="modal-card form">
     <h3 data-i18n="quick.title">用这个条码建档</h3>
