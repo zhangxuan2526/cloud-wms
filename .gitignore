@@ -11,3 +11,4 @@ mobile/wmsapp/
 # 本地数据库备份/临时库
 warehouse.db.bak-*
 *.db.bak-*
+wms.log
