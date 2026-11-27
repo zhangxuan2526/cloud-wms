@@ -304,7 +304,3 @@ td.num{font-weight:600}
 .qr-big img{width:100%;max-width:260px;height:auto;image-rendering:pixelated}
 .qr-sku{font-size:13px;color:var(--muted);margin-bottom:6px;word-break:break-all}
 .qr-thumb{cursor:zoom-in;border-radius:6px}
-
-/* 工人扫码版入口 */
-.worker-entry{background:#16805a;color:#fff;border:0;text-align:center;margin-bottom:8px;font-weight:600}
-.worker-entry:hover{background:#0f6b4a}

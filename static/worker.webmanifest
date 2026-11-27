@@ -1,6 +1,6 @@
 {
-  "name": "仓库扫码（简单版）",
-  "short_name": "仓库扫码",
+  "name": "出入库扫码",
+  "short_name": "出入库扫码",
   "start_url": "/w",
   "display": "standalone",
   "orientation": "portrait",
