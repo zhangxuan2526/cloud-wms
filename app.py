@@ -158,6 +158,20 @@ def migrate(conn):
         conn.execute("ALTER TABLE movements ADD COLUMN courier TEXT")
     if "tracking_no" not in mv_cols:
         conn.execute("ALTER TABLE movements ADD COLUMN tracking_no TEXT")
+    conn.execute("""CREATE TABLE IF NOT EXISTS cartons (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        barcode TEXT UNIQUE NOT NULL,
+        spu_id INTEGER,
+        name TEXT,
+        created_at TEXT NOT NULL
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS carton_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        carton_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        qty INTEGER DEFAULT 0
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_carton_items ON carton_items(carton_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_spu ON products(spu_id)")
     # 历史数据：每个没有 SPU 的商品，生成一个同名单规格 SPU
@@ -317,6 +331,8 @@ MSG = {
         "product_archived": "商品 {sku} 已停用（有历史流水，流水记录已保留）",
         "product_created": "已建档 {sku} · {name}",
         "variants_created": "已生成 {n} 个规格",
+        "carton_saved": "外箱条码已绑定 {n} 个规格",
+        "carton_inbound": "已按外箱清单入库 {n} 个规格，共 {total} 件",
         "variants_skipped": "已生成 {n} 个规格，跳过 {k} 个重复（该款式下已有这个颜色+尺码）",
         "variant_dup": "这款已经有「{color} / {size}」这个规格（{sku}），直接扫码入库就行",
         "matrix_too_big": "一次最多生成 300 个规格",
@@ -375,6 +391,8 @@ MSG = {
         "product_archived": "Product {sku} has been disabled (movement history kept)",
         "product_created": "Created {sku} · {name}",
         "variants_created": "Created {n} variants",
+        "carton_saved": "Carton barcode bound to {n} variants",
+        "carton_inbound": "Booked in {n} variant(s) from the carton, {total} pcs",
         "variants_skipped": "Created {n} variants, skipped {k} duplicates",
         "variant_dup": "This style already has {color} / {size} ({sku}) — scan it to receive stock",
         "matrix_too_big": "At most 300 variants per batch",
@@ -448,7 +466,8 @@ def add_variant(conn, user, spu, color, size, barcode, safety, qty, location, ne
         loc = location or conn.execute("SELECT code FROM locations ORDER BY code LIMIT 1").fetchone()["code"]
         res = move_stock(user, "inbound", sku, loc, int(qty), "", "新规格建档")
     return {"id": pid, "sku": sku, "barcode": barcode or "", "color": color or "",
-            "size": size or "", "location": location or "", "after": (res or {}).get("after")}
+            "size": size or "", "qty": int(qty or 0), "location": location or "",
+            "after": (res or {}).get("after")}
 
 
 def auto_location(sku, mtype):
@@ -836,6 +855,30 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
             return self.send_json({"ok": True, "data": rows})
 
+        if path == "/api/carton":
+            if not self.require_login():
+                return
+            code = (qs.get("barcode", [""])[0] or "").strip()
+            conn = db()
+            c = conn.execute("""SELECT c.*, sp.code AS spu_code, sp.name AS spu_name
+                                FROM cartons c LEFT JOIN spus sp ON sp.id=c.spu_id
+                                WHERE c.barcode=?""", (code,)).fetchone()
+            if not c:
+                conn.close()
+                return self.send_error(404, "Not Found")
+            items = []
+            for r in conn.execute("""SELECT p.sku, p.name, p.color, p.size, p.unit,
+                                            ci.qty AS carton_qty,
+                                            COALESCE((SELECT SUM(s.qty) FROM stock s WHERE s.product_id=p.id),0) AS total_qty
+                                     FROM carton_items ci JOIN products p ON p.id=ci.product_id
+                                     WHERE ci.carton_id=? ORDER BY p.color, p.size, p.sku""", (c["id"],)):
+                items.append(dict(r))
+            conn.close()
+            return self.send_json({"ok": True, "data": {
+                "barcode": c["barcode"], "name": c["name"] or "", "spu_id": c["spu_id"],
+                "spu_code": c["spu_code"] or "", "spu_name": c["spu_name"] or "",
+                "items": items, "total_qty": sum(i["carton_qty"] or 0 for i in items)}})
+
         if path == "/api/product":
             if not self.require_login():
                 return
@@ -1130,6 +1173,64 @@ class Handler(BaseHTTPRequestHandler):
             spu_id = cur.lastrowid
             conn.close()
             return self.send_json({"ok": True, "data": {"id": spu_id, "code": code, "name": name}})
+
+        if path == "/api/carton":
+            user = self.require_login()
+            if not user:
+                return
+            b = self.body_json()
+            code = (b.get("barcode") or "").strip()
+            if not code:
+                raise BizError("sku_name_required")
+            items = b.get("items") or []
+            if not items:
+                raise BizError("ias.needAny")
+            conn = db()
+            rows = []
+            for it in items:
+                sku = (it.get("sku") or "").strip()
+                p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'", (sku,)).fetchone()
+                if not p:
+                    conn.close()
+                    raise BizError("product_not_found", sku=sku)
+                rows.append((p["id"], int(it.get("qty") or 0), p["spu_id"]))
+            spu_id = b.get("spu_id") or (rows[0][2] if rows else None)
+            cur = conn.execute("SELECT id FROM cartons WHERE barcode=?", (code,)).fetchone()
+            if cur:
+                cid = cur["id"]
+                conn.execute("UPDATE cartons SET spu_id=?, name=?, created_at=? WHERE id=?",
+                             (spu_id, b.get("name") or "", now(), cid))
+                conn.execute("DELETE FROM carton_items WHERE carton_id=?", (cid,))
+            else:
+                cur = conn.execute("INSERT INTO cartons(barcode,spu_id,name,created_at) VALUES(?,?,?,?)",
+                                   (code, spu_id, b.get("name") or "", now()))
+                cid = cur.lastrowid
+            for pid, q, _ in rows:
+                conn.execute("INSERT INTO carton_items(carton_id,product_id,qty) VALUES(?,?,?)", (cid, pid, q))
+            conn.commit()
+            conn.close()
+            return self.send_json({"ok": True, "data": {"barcode": code, "count": len(rows)},
+                                   "message": tr(self.lang(), "carton_saved", n=len(rows))})
+
+        if path == "/api/carton/inbound":
+            user = self.require_login()
+            if not user:
+                return
+            b = self.body_json()
+            code = (b.get("barcode") or "").strip()
+            loc = (b.get("location") or "").strip()
+            items = [it for it in (b.get("items") or []) if int(it.get("qty") or 0) > 0]
+            if not items:
+                raise BizError("ias.needAny")
+            done, total = [], 0
+            for it in items:
+                sku = (it.get("sku") or "").strip()
+                q = int(it.get("qty") or 0)
+                res = move_stock(user, "inbound", sku, loc or auto_location(sku, "inbound"), q, "", ("外箱 " + code) if code else "整箱入库")
+                done.append({"sku": sku, "qty": q, "after": res.get("after")})
+                total += q
+            return self.send_json({"ok": True, "data": done, "total": total,
+                                   "message": tr(self.lang(), "carton_inbound", n=len(done), total=total)})
 
         if path.startswith("/api/spus/") and path.endswith("/variants"):
             user = self.require_login()

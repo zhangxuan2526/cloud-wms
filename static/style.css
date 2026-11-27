@@ -415,6 +415,7 @@ table.var-table th { color: #6b7a89; font-weight: 600; background: #f1f5f9; }
 .newbox-title { margin:2px 0 10px; font-size:14px; color:#0f3d33; font-weight:600; }
 #inNewBox { border-top:1px dashed #d8e2ea; padding-top:12px; margin-top:4px; }
 .linkbtn { background:none; border:0; color:#0f766e; font-size:13px; cursor:pointer; padding:8px 0 0; text-decoration:underline; }
+#inAddRow { display:block; margin:6px 0 12px; }
 .hint { font-size:12px; color:#6b7a89; margin-top:8px; line-height:1.5; }
 
 /* 扫码取景：宽框示意（不裁剪，整帧都给解码器） */
@@ -424,3 +425,12 @@ table.var-table th { color: #6b7a89; font-weight: 600; background: #f1f5f9; }
   transform: translateY(-50%); border: 2px solid rgba(255,255,255,.85);
   border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.18); pointer-events: none;
 }
+
+/* 明细清单：颜色 / 尺码 / 数量 一行一个色码 */
+.spec-head { display:grid; grid-template-columns:1fr 1fr 96px 28px; gap:8px;
+  font-size:12px; color:#6b7a89; margin:6px 0 4px; padding:0 2px; }
+#inCartonRows .crow { display:grid; grid-template-columns:1fr 1fr 96px 76px; gap:8px;
+  align-items:center; padding:6px 2px; border-bottom:1px dashed #e6edf3; font-size:14px; }
+#inCartonRows .c-qty { width:100%; }
+#inNewBox .vrow { grid-template-columns:1fr 1fr 96px 28px; }
+#inCartonInfo { margin-bottom:8px; }

@@ -251,8 +251,8 @@ function addSpecRow(color = '', size = '', qty = 0) {
   const row = document.createElement('div');
   row.className = 'vrow';
   row.innerHTML = `
-    <input class="v-color" list="colorList" value="${esc(color)}" placeholder="${t('form.colorPh')}">
-    <input class="v-size" list="sizeList" value="${esc(size)}" placeholder="${t('form.sizePh')}">
+    <input class="v-color" list="colorList" value="${esc(color)}" placeholder="${t('form.colorPh1')}">
+    <input class="v-size" list="sizeList" value="${esc(size)}" placeholder="${t('form.sizePh1')}">
     <input class="v-qty" type="number" min="0" step="1" value="${Number(qty) || 0}">
     <button type="button" class="v-del" title="${t('btn.del')}">✕</button>`;
   box.appendChild(row);
@@ -281,19 +281,14 @@ function specPairs() {
   const out = [];
   const seen = new Set();
   document.querySelectorAll('#vRows .vrow').forEach(row => {
-    const colors = splitMulti(row.querySelector('.v-color').value);
-    const sizes = splitMulti(row.querySelector('.v-size').value);
+    const c = row.querySelector('.v-color').value.trim();
+    const zs = row.querySelector('.v-size').value.trim();
     const qty = Math.max(0, parseInt(row.querySelector('.v-qty').value || '0', 10) || 0);
-    if (!colors.length && !sizes.length) return;
-    // 只填了颜色没填尺码 → 当成单一规格（尺码留空）
-    const cs = colors.length ? colors : [''];
-    const zs = sizes.length ? sizes : [''];
-    cs.forEach(c => zs.forEach(z => {
-      const key = c + '|' + z;
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push({ color: c, size: z, qty });
-    }));
+    if (!c && !zs) return;
+    const key = c + '|' + zs;
+    if (seen.has(key)) return;      // 同一款里同一个色码只建一次
+    seen.add(key);
+    out.push({ color: c, size: zs, qty });
   });
   return out;
 }
@@ -802,12 +797,12 @@ async function startInlineScanner(elId, onText) {
   await scanner.start(
     { facingMode: 'environment' },
     {
-      fps: 10,
-      // 不用 qrbox 裁框：一维码要整帧 + 高分辨率才认得出（裁成小框等于降分辨率）
+      fps: 15,
+      // 不裁框，整帧扫；1280 宽对 EAN-13 已足够（约 6px/模块），比 1080P 快一倍多
       videoConstraints: {
         facingMode: 'environment',
-        width: { ideal: 1920 },
-        height: { ideal: 1080 },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
         advanced: [{ focusMode: 'continuous' }],
       },
       disableFlip: true,
@@ -996,35 +991,66 @@ function debounce(fn, ms) { let t2; return (...a) => { clearTimeout(t2); t2 = se
 })();
 
 
-/* ---------------- 入库：一个输入框，两种结果（有货/没货都在这张卡里完成） ---------------- */
-let IN_MODE = 'none';       // none | stock | new
+/* ---------------- 入库：一个输入框 → 外箱清单 / 单品填数量 / 现场建档 ---------------- */
+let IN_MODE = 'none';       // none | stock | carton | new
 let IN_STYLES = [];
-let IN_LOCK_SPU = null;     // 命中商品后点「加规格」时锁定的款式
+let IN_LOCK_SPU = null;
 let inLookupTimer = null;
+let IN_ROWS = [];          // 建档明细：[{color,size,qty}]
+
+function inRowHtml(r, i) {
+  return `<div class="vrow" data-i="${i}">
+    <input class="r-color" list="colorList" value="${esc(r.color)}" placeholder="${t('form.colorPh1')}">
+    <input class="r-size" list="sizeList" value="${esc(r.size)}" placeholder="${t('form.sizePh1')}">
+    <input class="r-qty" type="number" min="0" step="1" value="${Number(r.qty) || 0}">
+    <button type="button" class="v-del" title="${t('btn.del')}">✕</button>
+  </div>`;
+}
+
+function renderInRows() {
+  const box = $('#inRows');
+  box.innerHTML = IN_ROWS.map((r, i) => inRowHtml(r, i)).join('');
+  box.querySelectorAll('.vrow').forEach((el, i) => {
+    el.querySelector('.r-color').addEventListener('input', e => { IN_ROWS[i].color = e.target.value; inNewTip(); });
+    el.querySelector('.r-size').addEventListener('input', e => { IN_ROWS[i].size = e.target.value; inNewTip(); });
+    el.querySelector('.r-qty').addEventListener('input', e => { IN_ROWS[i].qty = parseInt(e.target.value || '0', 10) || 0; inNewTip(); });
+    el.querySelector('.v-del').addEventListener('click', () => {
+      IN_ROWS.splice(i, 1);
+      if (!IN_ROWS.length) IN_ROWS.push({ color: '', size: '', qty: 0 });
+      renderInRows();
+      inNewTip();
+    });
+  });
+  inNewTip();
+}
 
 function inPairs() {
-  const colors = splitMulti($('#inNewColor').value);
-  const sizes = splitMulti($('#inNewSize').value);
-  const qty = Math.max(1, parseInt($('#inNewQty').value || '10', 10) || 10);
-  const cs = colors.length ? colors : [''];
-  const zs = sizes.length ? sizes : [''];
-  const out = [];
-  cs.forEach(c => zs.forEach(z => out.push({ color: c, size: z, qty })));
-  return out;
+  const seen = new Set();
+  return IN_ROWS.map(r => ({
+    color: (r.color || '').trim(), size: (r.size || '').trim(), qty: Math.max(0, Number(r.qty) || 0),
+  })).filter(p => {
+    if (!p.color && !p.size) return false;
+    const k = p.color + '|' + p.size;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 function inNewTip() {
-  const pairs = inPairs();
+  const pairs = inPairs().filter(p => p.qty > 0);
   const tip = $('#inNewTip');
-  if (!pairs.length) { tip.textContent = ''; return; }
-  const n = pairs.length, qty = pairs[0].qty;
-  const sample = pairs.slice(0, 3).map(p => [p.color, p.size].filter(Boolean).join('/')).join('、');
-  tip.textContent = t('ias.preview', { n, qty: n * qty }) + '：' + sample + (n > 3 ? '…' : '');
+  if (!pairs.length) { tip.textContent = t('style.willEmpty'); return; }
+  const n = pairs.length;
+  const total = pairs.reduce((a, p) => a + p.qty, 0);
+  const sample = pairs.slice(0, 4).map(p => [p.color, p.size].filter(Boolean).join('/') + ' ' + p.qty).join('、');
+  tip.textContent = t('ias.preview', { n, qty: total }) + '：' + sample + (n > 4 ? '…' : '');
 }
 
 function inShow(mode) {
   IN_MODE = mode;
   $('#inStockBox').classList.toggle('hidden', mode !== 'stock');
+  $('#inCartonBox').classList.toggle('hidden', mode !== 'carton');
   $('#inNewBox').classList.toggle('hidden', mode !== 'new');
 }
 
@@ -1035,8 +1061,8 @@ async function loadStyleOptions() {
   }
   const sel = $('#inStyleSel');
   if (IN_LOCK_SPU) {
-    const s = IN_STYLES.find(x => x.id === IN_LOCK_SPU);
-    sel.innerHTML = `<option value="${IN_LOCK_SPU}">${esc(s ? s.code + ' · ' + s.name : IN_LOCK_SPU)}</option>`;
+    const x = IN_STYLES.find(v => v.id === IN_LOCK_SPU);
+    sel.innerHTML = `<option value="${IN_LOCK_SPU}">${esc(x ? x.code + ' · ' + x.name : IN_LOCK_SPU)}</option>`;
     sel.disabled = true;
     $('#inStyleNameWrap').classList.add('hidden');
   } else {
@@ -1051,29 +1077,67 @@ async function openInNew(code, lockedSpu) {
   IN_LOCK_SPU = lockedSpu || null;
   await fillLocations('#inNewLoc');
   await loadStyleOptions();
-  $('#inNewColor').value = '';
-  $('#inNewSize').value = '';
-  $('#inNewQty').value = 10;
-  $('#inNewBarcode').value = /^[0-9]{8,14}$/.test(code || '') ? code : '';
-  $('#inBarcodeWrap').classList.toggle('hidden', !!IN_LOCK_SPU);
-  $('#inNewTitle').textContent = IN_LOCK_SPU
-    ? t('new.titleAdd')
-    : t('new.title', { code: code || '-' });
   fillSizeList();
+  IN_ROWS = [{ color: '', size: '', qty: 10 }];
+  renderInRows();
+  $('#inNewBarcode').value = /^[0-9]{8,14}$/.test(code || '') ? code : '';
+  $('#inNewBarcode').closest('label').classList.toggle('hidden', !!IN_LOCK_SPU);
+  $('#inNewTitle').textContent = IN_LOCK_SPU ? t('new.titleAdd') : t('new.title', { code: code || '-' });
   inShow('new');
-  inNewTip();
-  setTimeout(() => $('#inNewColor').focus(), 60);
+  setTimeout(() => { const el = document.querySelector('#inRows .r-color'); if (el) el.focus(); }, 60);
 }
+
+/* 外箱清单：一箱多色码，数量各自不同 */
+async function openInCarton(d) {
+  $('#inCartonInfo').dataset.barcode = d.barcode;
+  $('#inCartonInfo').innerHTML = `
+    <div class="checkline"><span>${t('in.carton')}</span><b>${esc(d.barcode)}</b></div>
+    <div class="checkline"><span>${t('th.product')}</span><b>${esc(d.spu_name || d.name || '-')}</b></div>
+    <div class="checkline"><span>${t('in.cartonTotal')}</span><b>${d.total_qty} ${t('in.pcs')}</b></div>`;
+  await fillLocations('#inCartonLoc');
+  $('#inCartonRows').innerHTML = d.items.map((it, i) => `
+    <div class="crow" data-i="${i}" data-sku="${esc(it.sku)}">
+      <span>${esc(it.color || '-')}</span>
+      <span>${esc(it.size || '-')}</span>
+      <input class="c-qty" type="number" min="0" step="1" value="${it.carton_qty || 0}">
+      <span class="muted">${it.total_qty}</span>
+    </div>`).join('');
+  inShow('carton');
+}
+
+$('#inCartonSave')?.addEventListener('click', async () => {
+  const items = [...document.querySelectorAll('#inCartonRows .crow')].map(el => ({
+    sku: el.dataset.sku, qty: parseInt(el.querySelector('.c-qty').value || '0', 10) || 0,
+  })).filter(x => x.qty > 0);
+  if (!items.length) return toast(t('ias.needAny'), 'err');
+  const btn = $('#inCartonSave');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/carton/inbound', {
+      method: 'POST',
+      body: { barcode: $('#inCartonInfo').dataset.barcode || '', location: $('#inCartonLoc').value, items },
+    });
+    if (!r.ok) return toast(r.error, 'err');
+    toast(r.message);
+    $('#inSku').value = '';
+    inShow('none');
+    loadRecent('inbound');
+    loadDashboard();
+    loadProducts();
+  } finally { btn.disabled = false; }
+});
 
 async function inLookup(sku) {
   sku = (sku || '').trim();
   if (!sku) { inShow('none'); IN_LOCK_SPU = null; return; }
+  // 先当外箱条码查（一个码对应一箱多个色码）
+  const c = await api('/api/carton?barcode=' + encodeURIComponent(sku));
+  if (c.ok && c.data.items.length) { IN_LOCK_SPU = null; openInCarton(c.data); return; }
   const r = await api('/api/product?sku=' + encodeURIComponent(sku));
   if (!r.ok) { openInNew(sku, null); return; }
   const p = r.data;
   IN_LOCK_SPU = null;
-  const info = $('#inProductInfo');
-  info.innerHTML = `
+  $('#inProductInfo').innerHTML = `
     <div class="checkline"><span>${t('check.product')}</span><b>${esc(p.name)}${p.color || p.size ? ' · ' + esc([p.color, p.size].filter(Boolean).join(' / ')) : ''}</b></div>
     <div class="checkline"><span>SKU</span><b>${esc(p.sku)}</b></div>
     <div class="checkline"><span>${t('check.total')}</span><b>${p.total_qty} ${esc(unitLabel(p.unit))}</b>${p.low ? ` <span class="badge low">${t('badge.low')}</span>` : ''}</div>
@@ -1096,6 +1160,12 @@ $('#inSku')?.addEventListener('input', e => {
 $('#inSku')?.addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); clearTimeout(inLookupTimer); inLookup(e.target.value); }
 });
+$('#inAddRow')?.addEventListener('click', () => {
+  IN_ROWS.push({ color: '', size: '', qty: 0 });
+  renderInRows();
+  const rows = document.querySelectorAll('#inRows .r-color');
+  if (rows.length) rows[rows.length - 1].focus();
+});
 $('#inAddVariantBtn')?.addEventListener('click', async () => {
   const r = await api('/api/product?sku=' + encodeURIComponent($('#inSku').value.trim()));
   if (!r.ok) return toast(r.error, 'err');
@@ -1105,15 +1175,15 @@ $('#inAddVariantBtn')?.addEventListener('click', async () => {
 $('#inStyleSel')?.addEventListener('change', () => {
   $('#inStyleNameWrap').classList.toggle('hidden', !!$('#inStyleSel').value);
 });
-['#inNewColor', '#inNewSize', '#inNewQty'].forEach(s => $(s)?.addEventListener('input', inNewTip));
 $('#inNewCancel')?.addEventListener('click', () => { inShow('none'); IN_LOCK_SPU = null; });
 
 $('#inNewSave')?.addEventListener('click', async () => {
-  const pairs = inPairs();
+  const pairs = inPairs().filter(p => p.qty > 0);
   const selVal = $('#inStyleSel').value;
   const name = $('#inStyleName').value.trim();
+  const barcode = $('#inNewBarcode').value.trim();
   if (!selVal && !name) return toast(t('ias.needStyle'), 'err');
-  if (!pairs.length || (!pairs[0].color && !pairs[0].size)) return toast(t('ias.needAny'), 'err');
+  if (!pairs.length) return toast(t('ias.needAny'), 'err');
   const btn = $('#inNewSave');
   btn.disabled = true;
   try {
@@ -1123,11 +1193,23 @@ $('#inNewSave')?.addEventListener('click', async () => {
       if (!cr.ok) return toast(cr.error, 'err');
       sid = cr.data.id;
     }
+    // 多个色码 + 外箱条码 = 箱规；单个色码时条码直接绑在商品上
+    const isCarton = !IN_LOCK_SPU && barcode && pairs.length > 1;
     const r = await api('/api/spus/' + sid + '/variants', {
       method: 'POST',
-      body: { pairs, location: $('#inNewLoc').value, barcode: $('#inNewBarcode').value.trim(), safety_stock: 0 },
+      body: { pairs, location: $('#inNewLoc').value, safety_stock: 0,
+              barcode: isCarton ? '' : barcode },
     });
     if (!r.ok) return toast(r.error, 'err');
+    if (isCarton) {
+      const made = (r.data || []).filter(x => x.qty > 0);
+      if (made.length) {
+        await api('/api/carton', { method: 'POST', body: {
+          barcode, spu_id: sid, name,
+          items: made.map(x => ({ sku: x.sku, qty: x.qty })),
+        }});
+      }
+    }
     toast(r.message);
     IN_STYLES = [];
     IN_LOCK_SPU = null;

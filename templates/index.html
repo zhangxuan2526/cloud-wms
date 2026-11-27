@@ -154,6 +154,20 @@
             <button type="button" class="linkbtn" id="inAddVariantBtn" data-i18n="in.addVariant">这款有新颜色 / 新尺码？＋ 加规格并入库</button>
           </div>
 
+          <!-- 外箱条码：一箱多个色码，数量各不同 -->
+          <div id="inCartonBox" class="hidden">
+            <div class="scan-result" id="inCartonInfo"></div>
+            <div class="spec-head"><span data-i18n="th.color">颜色</span><span data-i18n="th.size">尺码</span><span data-i18n="in.cartonQty">本箱件数</span><span data-i18n="in.stockNow">现有</span></div>
+            <div id="inCartonRows"></div>
+            <label><span data-i18n="loc.label">库位</span><select id="inCartonLoc"></select></label>
+            <div class="row2">
+              <label><span data-i18n="batch">批次号（可选）</span><input id="inCartonBatch" placeholder="BATCH-0003"></label>
+              <label><span data-i18n="remark">备注（可选）</span><input id="inCartonRemark" data-i18n-ph="in.remark.ph" placeholder="例如：供应商送货"></label>
+            </div>
+            <button type="button" class="btn primary block" id="inCartonSave" data-i18n="in.cartonSave">按清单整箱入库</button>
+            <p class="hint" data-i18n="in.cartonHint">数量可以逐个改，实际收到多少就填多少；填 0 的那行不入库。</p>
+          </div>
+
           <!-- 没建档：就地建档；也可给已选款式加新规格 -->
           <div id="inNewBox" class="hidden">
             <p class="newbox-title" id="inNewTitle" data-i18n="new.title">这台库里还没有这条码 —— 填最少信息，直接建档入库</p>
@@ -161,21 +175,17 @@
               <label><span data-i18n="ias.style">款式</span><select id="inStyleSel"></select></label>
               <label id="inStyleNameWrap" class="hidden"><span data-i18n="form.styleName">款式名称</span><input id="inStyleName" placeholder="例如 针织长袖"></label>
             </div>
-            <div class="row2">
-              <label><span data-i18n="th.color">颜色</span><input id="inNewColor" data-i18n-ph="form.colorPh" placeholder="黑，多个用逗号"></label>
-              <label><span data-i18n="th.size">尺码</span><input id="inNewSize" list="sizeList" data-i18n-ph="form.sizePh" placeholder="M，多个用逗号"></label>
-            </div>
-            <div class="row2">
-              <label><span data-i18n="ias.qty">每个组合数量</span><input id="inNewQty" type="number" min="1" value="10"></label>
-              <label><span data-i18n="loc.label">库位</span><select id="inNewLoc"></select></label>
-            </div>
-            <label id="inBarcodeWrap"><span data-i18n="new.barcode">条码（选填，默认用你扫到的号）</span><input id="inNewBarcode" placeholder="6901234567890"></label>
+            <div class="spec-head"><span data-i18n="th.color">颜色</span><span data-i18n="th.size">尺码</span><span data-i18n="th.qty">数量</span><span></span></div>
+            <div id="inRows"></div>
+            <button type="button" class="linkbtn" id="inAddRow" data-i18n="in.addRow">＋ 再加一个颜色 / 尺码</button>
+            <label><span data-i18n="new.barcode">外箱条码 / 单品条码（选填，默认用你扫到的号）</span><input id="inNewBarcode" placeholder="6901234567890"></label>
+            <label><span data-i18n="loc.label">库位</span><select id="inNewLoc"></select></label>
             <p class="matrix-tip" id="inNewTip"></p>
             <div class="row end">
               <button type="button" class="btn ghost" id="inNewCancel" data-i18n="btn.cancel">取消</button>
               <button type="button" class="btn primary" id="inNewSave" data-i18n="new.save">建档并入库</button>
             </div>
-            <p class="hint" data-i18n="new.hint">仓务员也能建，建完标记「待完善」，商务信息由管理员在商品管理里补。</p>
+            <p class="hint" data-i18n="new.hint">一行 = 一个颜色 + 一个尺码 + 自己的数量。填了条码且多行，就记成这个外箱的箱规，以后扫这个外箱码直接调出整箱清单。</p>
           </div>
         </form>
         <div class="card">
