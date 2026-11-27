@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS spus (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE,
+    name TEXT NOT NULL,
+    category TEXT,
+    brand TEXT,
+    unit TEXT DEFAULT '件',
+    status TEXT DEFAULT 'active',
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sku TEXT UNIQUE NOT NULL,
@@ -105,11 +115,49 @@ def now():
 
 
 def migrate(conn):
-    # old db upgrade: add missing column, keep data
+    """老库无损升级：补列、建 SPU 表、把历史单品挂到它自己的 SPU 上"""
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(products)")]
     if "barcode" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN barcode TEXT")
+    if "spu_id" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN spu_id INTEGER")
+    if "color" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN color TEXT")
+    if "size" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN size TEXT")
+    conn.execute("""CREATE TABLE IF NOT EXISTS spus (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT UNIQUE,
+        name TEXT NOT NULL,
+        category TEXT,
+        brand TEXT,
+        unit TEXT DEFAULT '件',
+        status TEXT DEFAULT 'active',
+        created_at TEXT NOT NULL
+    )""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_products_spu ON products(spu_id)")
+    # 历史数据：每个没有 SPU 的商品，生成一个同名单规格 SPU
+    rows = conn.execute("SELECT * FROM products WHERE spu_id IS NULL").fetchall()
+    for r in rows:
+        code = next_spu_code(conn)
+        cur = conn.execute("INSERT INTO spus(code,name,category,brand,unit,created_at) VALUES(?,?,?,?,?,?)",
+                           (code, r["name"], r["category"], None, r["unit"] or "件", r["created_at"] or now()))
+        conn.execute("UPDATE products SET spu_id=? WHERE id=?", (cur.lastrowid, r["id"]))
+
+
+def next_spu_code(conn):
+    nums = []
+    for r in conn.execute("SELECT code FROM spus WHERE code LIKE 'SPU-%'"):
+        tail = (r["code"] or "").split("-")[-1]
+        if tail.isdigit():
+            nums.append(int(tail))
+    nxt = (max(nums) + 1) if nums else 1001
+    code = "SPU-%d" % nxt
+    while conn.execute("SELECT 1 FROM spus WHERE code=?", (code,)).fetchone():
+        nxt += 1
+        code = "SPU-%d" % nxt
+    return code
 
 
 def init_db(force=False):
@@ -120,6 +168,7 @@ def init_db(force=False):
     migrate(conn)
     if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] == 0:
         seed(conn)
+        migrate(conn)   # 种子里的老式单品也补上 SPU
     conn.close()
 
 
@@ -157,6 +206,21 @@ def seed(conn):
                         reference_no,remark,channel,created_at) VALUES('inbound',?,?,?,?,1,NULL,?, 'warehouse',?)""",
                      (pid, loc, qty, "BATCH-0001", "初始库存盘点 Stock take",
                       (datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S")))
+
+    # 服装示例：一个款式（SPU）下面挂 3 色 × 3 码 = 9 个规格（SKU）
+    spu_code = next_spu_code(conn)
+    cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
+                          VALUES(?,?,?,?,?,?)""",
+                       (spu_code, "经典圆领T恤 Classic Tee", "服装", "WMS Basics", "件", t))
+    spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
+    colors = ["黑 Black", "白 White", "藏青 Navy"]
+    sizes = ["S", "M", "L"]
+    demo_qty = {("黑 Black", "S"): 24, ("黑 Black", "M"): 36, ("黑 Black", "L"): 12,
+                ("白 White", "S"): 18, ("白 White", "M"): 30, ("白 White", "L"): 6,
+                ("藏青 Navy", "S"): 10, ("藏青 Navy", "M"): 22, ("藏青 Navy", "L"): 0}
+    for c in colors:
+        for z in sizes:
+            v = add_variant(conn, {"user_id": 1}, spu, c, z, "", 8, demo_qty[(c, z)], "B-01")
 
     # 造几笔近几天的出入库，让仪表盘有数据
     pid3 = conn.execute("SELECT id FROM products WHERE sku='SKU-1003'").fetchone()["id"]
@@ -199,6 +263,9 @@ MSG = {
         "product_deleted": "商品 {sku} 已删除",
         "product_archived": "商品 {sku} 已停用（有历史流水，流水记录已保留）",
         "product_created": "已建档 {sku} · {name}",
+        "variants_created": "已生成 {n} 个规格",
+        "matrix_too_big": "一次最多生成 300 个规格",
+        "spu_missing": "款式不存在",
         "sku_name_required": "SKU 和商品名称必填",
         "safety_number": "安全库存必须是数字",
         "sku_exists": "SKU {sku} 已存在",
@@ -230,6 +297,9 @@ MSG = {
         "product_deleted": "Product {sku} has been deleted",
         "product_archived": "Product {sku} has been disabled (movement history kept)",
         "product_created": "Created {sku} · {name}",
+        "variants_created": "Created {n} variants",
+        "matrix_too_big": "At most 300 variants per batch",
+        "spu_missing": "Style not found",
         "sku_name_required": "SKU and product name are required",
         "safety_number": "Safety stock must be a number",
         "sku_exists": "SKU {sku} already exists",
@@ -260,6 +330,38 @@ def tr(lang, key, **params):
         return table.get(key, key)
 
 
+
+
+def next_variant_sku(conn, spu_code):
+    base = (spu_code or "SKU") + "-"
+    nums = []
+    for r in conn.execute("SELECT sku FROM products WHERE sku LIKE ?", (base + "%",)):
+        tail = r["sku"][len(base):]
+        if tail.isdigit():
+            nums.append(int(tail))
+    nxt = (max(nums) + 1) if nums else 1
+    sku = "%s%02d" % (base, nxt)
+    while conn.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
+        nxt += 1
+        sku = "%s%02d" % (base, nxt)
+    return sku
+
+
+def add_variant(conn, user, spu, color, size, barcode, safety, qty, location):
+    """在款式下建一个规格（颜色/尺码），可选同时入库"""
+    code = spu["code"]
+    sku = next_variant_sku(conn, code)
+    conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at,spu_id,color,size)
+                    VALUES(?,?,?,?,?,?,'active',?,?,?,?)""",
+                 (sku, barcode or None, spu["name"], spu["category"], spu["unit"] or "件",
+                  int(safety or 0), now(), spu["id"], color or None, size or None))
+    pid = conn.execute("SELECT last_insert_rowid() AS i").fetchone()["i"]
+    res = None
+    if qty and int(qty) > 0:
+        loc = location or conn.execute("SELECT code FROM locations ORDER BY code LIMIT 1").fetchone()["code"]
+        res = move_stock(user, "inbound", sku, loc, int(qty), "", "新规格建档")
+    return {"id": pid, "sku": sku, "barcode": barcode or "", "color": color or "",
+            "size": size or "", "location": location or "", "after": (res or {}).get("after")}
 
 
 def auto_location(sku, mtype):
@@ -498,15 +600,22 @@ class Handler(BaseHTTPRequestHandler):
                 return
             q = (qs.get("q", [""])[0] or "").strip()
             conn = db()
+            spu_id = (qs.get("spu_id", [""])[0] or "").strip()
             sql = """SELECT p.*, COALESCE(SUM(s.qty),0) AS total_qty,
-                            COALESCE(GROUP_CONCAT(s.location || ':' || s.qty), '') AS locs
-                     FROM products p LEFT JOIN stock s ON s.product_id = p.id
+                            COALESCE(GROUP_CONCAT(s.location || ':' || s.qty), '') AS locs,
+                            sp.code AS spu_code, sp.name AS spu_name
+                     FROM products p
+                     LEFT JOIN stock s ON s.product_id = p.id
+                     LEFT JOIN spus sp ON sp.id = p.spu_id
                      WHERE p.status='active'"""
             args = []
+            if spu_id:
+                sql += " AND p.spu_id=?"
+                args.append(spu_id)
             if q:
-                sql += " AND (p.sku LIKE ? OR p.name LIKE ?)"
-                args += [f"%{q}%", f"%{q}%"]
-            sql += " GROUP BY p.id ORDER BY p.sku"
+                sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR p.barcode LIKE ? OR sp.code LIKE ? OR sp.name LIKE ?)"
+                args += [f"%{q}%"] * 5
+            sql += " GROUP BY p.id ORDER BY p.spu_id, p.color, p.size, p.sku"
             rows = [dict(r) for r in conn.execute(sql, args)]
             conn.close()
             return self.send_json({"ok": True, "data": rows})
@@ -546,6 +655,60 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "data": {"products": products, "total_qty": total,
                                                         "low_stock": low, "today_in": tin, "today_out": tout}})
 
+        if path == "/api/spus":
+            if not self.require_login():
+                return
+            q = (qs.get("q", [""])[0] or "").strip()
+            conn = db()
+            sql = """SELECT sp.*,
+                            COUNT(p.id) AS variant_count,
+                            COALESCE(SUM(st.qty), 0) AS total_qty,
+                            SUM(CASE WHEN COALESCE(st.qty,0) < p.safety_stock THEN 1 ELSE 0 END) AS low_count,
+                            COALESCE(GROUP_CONCAT(DISTINCT p.color), '') AS colors,
+                            COALESCE(GROUP_CONCAT(DISTINCT p.size), '') AS sizes
+                     FROM spus sp
+                     LEFT JOIN products p ON p.spu_id = sp.id AND p.status='active'
+                     LEFT JOIN (SELECT product_id, SUM(qty) qty FROM stock GROUP BY product_id) st
+                            ON st.product_id = p.id
+                     WHERE sp.status='active'"""
+            args = []
+            if q:
+                sql += " AND (sp.name LIKE ? OR sp.code LIKE ? OR sp.brand LIKE ?)"
+                args += [f"%{q}%"] * 3
+            sql += " GROUP BY sp.id ORDER BY sp.id DESC"
+            rows = [dict(r) for r in conn.execute(sql, args)]
+            conn.close()
+            return self.send_json({"ok": True, "data": rows})
+
+        if path.startswith("/api/spus/") and path.count("/") == 3:
+            if not self.require_login():
+                return
+            try:
+                spu_id = int(path.split("/")[3])
+            except ValueError:
+                return self.send_error(404, "Not Found")
+            conn = db()
+            spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu_id,)).fetchone()
+            if not spu:
+                conn.close()
+                return self.send_error(404, "Not Found")
+            variants = []
+            for r in conn.execute("""SELECT p.*, COALESCE(SUM(s.qty),0) AS total_qty
+                                     FROM products p LEFT JOIN stock s ON s.product_id = p.id
+                                     WHERE p.spu_id=? AND p.status='active'
+                                     GROUP BY p.id ORDER BY p.color, p.size""", (spu_id,)):
+                d = dict(r)
+                d["locs"] = [dict(x) for x in conn.execute(
+                    "SELECT location, qty FROM stock WHERE product_id=? AND qty>0 ORDER BY location", (r["id"],))]
+                variants.append(d)
+            conn.close()
+            out = dict(spu)
+            out["variants"] = variants
+            out["total_qty"] = sum(v["total_qty"] for v in variants)
+            out["colors"] = sorted({v["color"] for v in variants if v["color"]})
+            out["sizes"] = sorted({v["size"] for v in variants if v["size"]})
+            return self.send_json({"ok": True, "data": out})
+
         if path == "/api/locations":
             if not self.require_login():
                 return
@@ -559,8 +722,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sku = (qs.get("sku", [""])[0] or "").strip()
             conn = db()
-            p = conn.execute("""SELECT * FROM products
-                          WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+            p = conn.execute("""SELECT p.*, sp.code AS spu_code, sp.name AS spu_name, sp.brand AS spu_brand
+                          FROM products p LEFT JOIN spus sp ON sp.id = p.spu_id
+                          WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?) AND p.status='active'""",
                          (sku, sku)).fetchone()
             if not p:
                 conn.close()
@@ -622,29 +786,38 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             qty = 0
         location = (b.get("location") or "").strip()
+        color = (b.get("color") or "").strip()
+        size = (b.get("size") or "").strip()
         conn = db()
         if barcode:
             row = conn.execute("SELECT id FROM products WHERE barcode=?", (barcode,)).fetchone()
             if row:
                 conn.close()
                 raise BizError("barcode_exists", code=barcode)
-        nums = []
-        for r in conn.execute("SELECT sku FROM products WHERE sku LIKE 'SKU-%'"):
-            tail = r["sku"].split("-")[-1]
-            if tail.isdigit():
-                nums.append(int(tail))
-        nxt = (max(nums) + 1) if nums else 1001
-        sku = "SKU-%d" % nxt
-        while conn.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
-            nxt += 1
-            sku = "SKU-%d" % nxt
-        conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at)
-                        VALUES(?,?,?,?,?,?,'active',?)""",
+        # 归属款式：已有款式用 spu_id，否则新建一个款式（商业口径：条码永远是规格，款式在上面）
+        spu = None
+        spu_id = b.get("spu_id")
+        if spu_id:
+            spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu_id,)).fetchone()
+            if not spu:
+                conn.close()
+                raise BizError("spu_missing")
+        else:
+            code = next_spu_code(conn)
+            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
+                                  VALUES(?,?,?,?,?,?)""",
+                               (code, name, b.get("category") or "", b.get("brand") or "",
+                                b.get("unit") or "件", now()))
+            spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
+        sku = next_variant_sku(conn, spu["code"])
+        conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at,spu_id,color,size)
+                        VALUES(?,?,?,?,?,?,'active',?,?,?,?)""",
                      (sku, barcode or None, name, b.get("category") or "",
-                      b.get("unit") or "件", safety, now()))
+                      b.get("unit") or "件", safety, now(), spu["id"], color or None, size or None))
         conn.commit()
         conn.close()
-        d = {"sku": sku, "name": name, "barcode": barcode, "qty": 0, "location": location}
+        d = {"sku": sku, "name": name, "barcode": barcode, "qty": 0, "location": location,
+             "color": color, "size": size, "spu_id": spu["id"], "spu_code": spu["code"]}
         if qty > 0:
             if not location:
                 location = auto_location(sku, "inbound")
@@ -688,6 +861,72 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "data": res,
                                    "message": tr(self.lang(), key, name=res["name"], qty=res["qty"],
                                                  before=res["before"], after=res["after"])})
+
+        if path == "/api/spus":
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            b = self.body_json()
+            name = (b.get("name") or "").strip()
+            if not name:
+                raise BizError("sku_name_required")
+            conn = db()
+            code = next_spu_code(conn)
+            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
+                                  VALUES(?,?,?,?,?,?)""",
+                               (code, name, b.get("category") or "", b.get("brand") or "",
+                                b.get("unit") or "件", now()))
+            spu_id = cur.lastrowid
+            conn.close()
+            return self.send_json({"ok": True, "data": {"id": spu_id, "code": code, "name": name}})
+
+        if path.startswith("/api/spus/") and path.endswith("/variants"):
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            try:
+                spu_id = int(path.split("/")[3])
+            except (ValueError, IndexError):
+                return self.send_error(404, "Not Found")
+            b = self.body_json()
+            colors = b.get("colors")
+            sizes = b.get("sizes")
+            if colors is None and b.get("color"):
+                colors = [b.get("color")]
+            if sizes is None and b.get("size"):
+                sizes = [b.get("size")]
+            colors = [str(c).strip() for c in (colors or []) if str(c).strip()] or [""]
+            sizes = [str(v).strip() for v in (sizes or []) if str(v).strip()] or [""]
+            if len(colors) * len(sizes) > 300:
+                raise BizError("matrix_too_big")
+            conn = db()
+            spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu_id,)).fetchone()
+            if not spu:
+                conn.close()
+                return self.send_error(404, "Not Found")
+            barcode = (b.get("barcode") or "").strip()
+            if barcode and conn.execute("SELECT 1 FROM products WHERE barcode=?", (barcode,)).fetchone():
+                conn.close()
+                raise BizError("barcode_exists", code=barcode)
+            single = len(colors) == 1 and len(sizes) == 1
+            made = []
+            for c in colors:
+                for z in sizes:
+                    dup = conn.execute("""SELECT 1 FROM products WHERE spu_id=? AND status='active'
+                                          AND COALESCE(color,'')=? AND COALESCE(size,'')=?""",
+                                       (spu_id, c, z)).fetchone()
+                    if dup:
+                        continue
+                    made.append(add_variant(conn, user, spu, c, z, barcode if single else "",
+                                            b.get("safety_stock") or 0, b.get("qty") or 0,
+                                            (b.get("location") or "").strip()))
+            conn.close()
+            return self.send_json({"ok": True, "data": made,
+                                   "message": tr(self.lang(), "variants_created", n=len(made))})
 
         if path == "/api/products/quick":
             user = self.require_login()
@@ -752,9 +991,13 @@ class Handler(BaseHTTPRequestHandler):
                     if dup:
                         conn.close()
                         raise BizError("barcode_exists", code=barcode)
-            conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=?, barcode=? WHERE id=?""",
+            color = b["color"].strip() if "color" in b else p["color"]
+            size = b["size"].strip() if "size" in b else p["size"]
+            conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=?, barcode=?,
+                                   color=?, size=? WHERE id=?""",
                          (b.get("name") or p["name"], b.get("category") or p["category"],
-                          b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]), barcode, pid))
+                          b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]),
+                          barcode, color or None, size or None, pid))
             conn.close()
             return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
         return self.send_error(404, "Not Found")

@@ -145,13 +145,15 @@
     $('newCard').classList.add('hidden');
     $('pcard').classList.remove('hidden');
     $('pName').textContent = p.name;
-    $('pMeta').textContent = [p.sku, p.barcode, p.category].filter(Boolean).join(' · ');
+    const spec = [p.color, p.size].filter(Boolean).join(' / ');
+    $('pMeta').textContent = [p.sku, spec, p.barcode, p.category].filter(Boolean).join(' · ');
+    $('pName').textContent = (p.spu_name || p.name) + (spec ? '（' + spec + '）' : '');
     $('pTotal').textContent = p.total_qty;
     $('pUnit').textContent = p.unit || '';
     $('pLocs').innerHTML = (p.locs && p.locs.length)
       ? p.locs.map(l => `<span>${l.location} <b>${l.qty}</b></span>`).join('')
       : '<span>暂无库存</span>';
-    $('qty').textContent = 1;
+    $('qty').value = 1;
     $('qtyHint').textContent = p.unit || '';
     $('qtybar').classList.remove('hidden');
     $('submit').classList.remove('hidden');
@@ -170,7 +172,23 @@
     $('newCard').classList.remove('hidden');
     $('nBarcode').value = code;
     $('nName').value = '';
-    $('nName').focus();
+    $('nColor').value = ''; $('nSize').value = '';
+    S.qty = 1;
+    loadSpuOptions();
+    setTimeout(() => $('nName').focus(), 50);
+  }
+
+  async function loadSpuOptions() {
+    const sel = $('nSpu');
+    sel.innerHTML = '<option value="">新建一个款式</option>';
+    const r = await api('/api/spus');
+    if (!r.ok) return;
+    r.data.forEach(sp => {
+      const o = document.createElement('option');
+      o.value = sp.id;
+      o.textContent = sp.code + ' · ' + sp.name;
+      sel.appendChild(o);
+    });
   }
 
   function clearSelection() {
@@ -182,8 +200,17 @@
   $('clear').addEventListener('click', clearSelection);
 
   /* ---------- 数量 ---------- */
-  $('minus').addEventListener('click', () => { S.qty = Math.max(1, S.qty - 1); $('qty').textContent = S.qty; });
-  $('plus').addEventListener('click', () => { S.qty = Math.min(9999, S.qty + 1); $('qty').textContent = S.qty; });
+  function setQty(v) {
+    S.qty = Math.min(9999, Math.max(1, Math.round(Number(v) || 1)));
+    $('qty').value = S.qty;
+  }
+  $('minus').addEventListener('click', () => setQty(S.qty - 1));
+  $('plus').addEventListener('click', () => setQty(S.qty + 1));
+  $('qty').addEventListener('input', () => {
+    const n = parseInt($('qty').value, 10);
+    if (!isNaN(n)) S.qty = Math.min(9999, Math.max(1, n));
+  });
+  $('qty').addEventListener('blur', () => setQty($('qty').value));
 
   /* ---------- 提交出入库 ---------- */
   $('submit').addEventListener('click', async () => {
@@ -216,6 +243,9 @@
         safety_stock: Number($('nSafety').value || 0),
         location: $('nLoc').value,
         qty: S.qty,
+        spu_id: $('nSpu').value ? Number($('nSpu').value) : null,
+        color: $('nColor').value.trim(),
+        size: $('nSize').value.trim(),
       },
     });
     $('createBtn').disabled = false;

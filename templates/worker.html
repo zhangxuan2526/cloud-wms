@@ -73,6 +73,11 @@
       <label class="f"><span>单位</span><input id="nUnit" placeholder="件"></label>
     </div>
     <div class="f2">
+      <label class="f"><span>颜色</span><input id="nColor" placeholder="黑 Black"></label>
+      <label class="f"><span>尺码</span><input id="nSize" placeholder="M"></label>
+    </div>
+    <label class="f"><span>属哪个款式（可选）</span><select id="nSpu"><option value="">新建一个款式</option></select></label>
+    <div class="f2">
       <label class="f"><span>安全库存</span><input id="nSafety" type="number" min="0" value="0"></label>
       <label class="f"><span>库位</span><select id="nLoc"></select></label>
     </div>
@@ -82,7 +87,7 @@
   <!-- 数量与提交 -->
   <div class="qtybar hidden" id="qtybar">
     <button id="minus" class="step">−</button>
-    <div class="qv"><span id="qty">1</span><em id="qtyHint">件</em></div>
+    <div class="qv"><input id="qty" type="number" inputmode="numeric" min="1" max="9999" value="1"><em id="qtyHint">件</em></div>
     <button id="plus" class="step">＋</button>
   </div>
   <button id="submit" class="btn primary big hidden">确认入库</button>

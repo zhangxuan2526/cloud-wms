@@ -304,3 +304,24 @@ td.num{font-weight:600}
 .qr-big img{width:100%;max-width:260px;height:auto;image-rendering:pixelated}
 .qr-sku{font-size:13px;color:var(--muted);margin-bottom:6px;word-break:break-all}
 .qr-thumb{cursor:zoom-in;border-radius:6px}
+
+/* ---------- SPU / 规格 ---------- */
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.modal-card.wide { max-width: 620px; }
+.matrix-tip { margin: 4px 0 0; padding: 8px 10px; border-radius: 8px;
+  background: #eef4fb; color: #17457a; font-size: 13px; }
+.table-hint { margin: 10px 2px 0; color: #6b7a89; font-size: 12px; line-height: 1.6; }
+
+tr.spu-row { cursor: pointer; }
+tr.spu-row:hover { background: #f6f9fc; }
+.var-wrap > td { padding: 0 !important; background: #f8fafc; }
+.var-box { padding: 10px 12px 12px 26px; }
+table.var-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.var-table th, table.var-table td { padding: 7px 8px; border-bottom: 1px solid #e6ecf2; text-align: left; }
+table.var-table th { color: #6b7a89; font-weight: 600; background: #f1f5f9; }
+
+.btn.mini { padding: 3px 8px; font-size: 12px; border-radius: 7px; }
+.btn.danger { color: #b42318; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; }
+.badge.ok { background: #eef2f6; color: #475467; }
+.badge.low { background: #fdecec; color: #b42318; font-weight: 600; }

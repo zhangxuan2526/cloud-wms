@@ -242,3 +242,31 @@ App 读取 Metro 打包机的 IP（`Constants.expoConfig.hostUri`），自动拼
 
 登录 → 入库/出库切换 → 扫码（QR/EAN-13/EAN-8/Code128/Code39/UPC）→ 商品卡显示各库位库存 →
 数量 ±→ 确认提交；扫到没建档的条码会直接出「新商品，先建档」→ 建档并入库；底部显示最近操作。
+
+## 十三、商品主数据模型：款式（SPU）+ 规格（SKU）
+
+服装零售不能用"一件衣服一条商品"的扁平表，否则颜色尺码一上就是几十条重复数据，库存、补货、报表全散。系统按行业标准做成两级：
+
+- **款式 SPU**（`spus` 表）：款号 `SPU-1001`、款式名、分类、品牌、单位。
+- **规格 SKU**（`products` 表，带 `spu_id/color/size`）：`SPU-1001-02`，颜色 黑、尺码 M，各自独立条码、独立库存、独立库位。
+
+一次生成"颜色 × 尺码"矩阵：2 色 × 3 码 = 6 个 SKU（上限 300 个/次，防止误操作刷爆）。
+只有单规格时才允许把条码绑在款式上（多规格共用条码会导致扫码无法定位到具体尺码，行业里也不这么做）。
+
+接口：`GET /api/spus`、`GET /api/spus/<id>`、`POST /api/spus`、`POST /api/spus/<id>/variants`。
+老库无需重建：`migrate()` 启动时自动补列建表，并把历史单品挂到各自新建的款式下。
+
+数量输入：网页端、工人扫码页、手机 App 的数量都可以**直接键入数字**（仍保留 +/− 按钮，取值 1–9999）。
+
+### 手机 App 用 Expo Go 扫码（不再依赖隧道）
+
+```bash
+# 后端
+python3 app.py                      # 8000
+
+# App（首次会装依赖，3-8 分钟）
+cd mobile && bash start.sh --lan    # 同一 WiFi，最稳
+# 或隧道模式（需 Expo token）：
+echo "你的token" > ../.expo-token   # expo.dev → Account → Access tokens
+cd mobile && bash start.sh
+```

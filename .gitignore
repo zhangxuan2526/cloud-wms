@@ -6,3 +6,4 @@ data/
 .DS_Store
 certs/
 mobile/wmsapp/
+.expo-token

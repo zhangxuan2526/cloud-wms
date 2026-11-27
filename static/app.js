@@ -124,44 +124,146 @@ async function loadDashboard() {
 $('#stockSearch')?.addEventListener('input', debounce(loadDashboard, 250));
 
 /* ---------------- 商品管理 ---------------- */
+let SPU_OPEN = {};
+
 async function loadProducts() {
-  const r = await api('/api/products?q=' + encodeURIComponent($('#productSearch').value.trim()));
-  const tb = $('#productTable tbody');
+  const r = await api('/api/spus?q=' + encodeURIComponent(($('#productSearch')?.value || '').trim()));
+  const tb = $('#styleTable tbody');
   if (!r.ok) { tb.innerHTML = ''; return; }
-  tb.innerHTML = r.data.map(p => `
-    <tr>
-      <td data-label="SKU"><b>${esc(p.sku)}</b></td>
-      <td data-label="${t('th.product')}">${esc(p.name)}</td>
-      <td data-label="${t('th.barcode')}">${esc(p.barcode || '-')}</td>
-      <td data-label="${t('th.category')}">${esc(p.category || '-')}</td>
-      <td data-label="${t('th.unit')}">${esc(p.unit)}</td>
-      <td class="num" data-label="${t('th.total')}">${p.total_qty}</td>
-      <td class="num" data-label="${t('th.safety')}">${p.safety_stock}</td>
-      <td data-label="${t('th.locs')}">${esc(p.locs || '-')}</td>
-      <td data-label="${t('th.actions')}">
-        <button class="btn ghost mini" onclick="openQr('${esc(p.sku)}','${esc(p.name)}')">${t('btn.qr')}</button>
-        <button class="btn ghost mini" onclick="editProduct(${p.id})">${t('btn.edit')}</button>
-        <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>
+  tb.innerHTML = r.data.map(sp => {
+    const colors = (sp.colors || '').split(',').filter(Boolean).length;
+    const sizes = (sp.sizes || '').split(',').filter(Boolean).length;
+    const desc = (colors || sizes)
+      ? `${colors ? colors + ' 色' : ''}${colors && sizes ? ' · ' : ''}${sizes ? sizes + ' 码' : ''}`
+      : '单一规格';
+    const low = sp.low_count ? `<span class="badge low">${sp.low_count}</span>` : '<span class="badge ok">0</span>';
+    return `
+    <tr class="spu-row" data-spu="${sp.id}">
+      <td data-label="SPU"><b>${esc(sp.code)}</b></td>
+      <td data-label="款式">${esc(sp.name)}</td>
+      <td data-label="分类">${esc(sp.category || '-')}</td>
+      <td data-label="品牌">${esc(sp.brand || '-')}</td>
+      <td class="num" data-label="规格数">${sp.variant_count}</td>
+      <td class="num" data-label="总库存">${sp.total_qty}</td>
+      <td class="num" data-label="低库存">${low}</td>
+      <td data-label="颜色/尺码">${desc}</td>
+      <td data-label="操作">
+        <button class="btn ghost mini" onclick="toggleSpu(${sp.id})">${SPU_OPEN[sp.id] ? '收起' : '规格'}</button>
+        <button class="btn ghost mini" onclick="addVariants(${sp.id},'${esc(sp.name)}')">＋规格</button>
       </td>
-    </tr>`).join('') || `<tr><td colspan="9" style="color:#6b7a89">${t('empty.product')}</td></tr>`;
-  PROD_CACHE = {};
-  r.data.forEach(p => { PROD_CACHE[p.id] = p; });
+    </tr>
+    <tr class="var-wrap ${SPU_OPEN[sp.id] ? '' : 'hidden'}" data-wrap="${sp.id}"><td colspan="9"></td></tr>`;
+  }).join('') || `<tr><td colspan="9" style="color:#6b7a89">还没有款式，点右上角「+ 新增款式」</td></tr>`;
+
+  Object.keys(SPU_OPEN).forEach(id => { if (SPU_OPEN[id]) toggleSpu(Number(id), true); });
+}
+
+async function renderVariants(spuId) {
+  const wrap = document.querySelector(`.var-wrap[data-wrap="${spuId}"] td`);
+  if (!wrap) return;
+  wrap.innerHTML = '<div style="padding:10px;color:#6b7a89;font-size:13px">加载中…</div>';
+  const r = await api('/api/spus/' + spuId);
+  if (!r.ok) { wrap.innerHTML = ''; return; }
+  const v = r.data.variants || [];
+  wrap.innerHTML = `
+    <div class="var-box">
+      <table class="var-table">
+        <thead><tr><th>SKU</th><th>颜色</th><th>尺码</th><th>条码</th>
+          <th class="num">库存</th><th>库位</th><th>操作</th></tr></thead>
+        <tbody>${v.map(p => `
+          <tr>
+            <td data-label="SKU"><b>${esc(p.sku)}</b></td>
+            <td data-label="颜色">${esc(p.color || '-')}</td>
+            <td data-label="尺码">${esc(p.size || '-')}</td>
+            <td data-label="条码">${esc(p.barcode || '-')}</td>
+            <td class="num" data-label="库存">${p.total_qty}</td>
+            <td data-label="库位">${(p.locs || []).map(l => esc(l.location) + ':' + l.qty).join(' · ') || '-'}</td>
+            <td data-label="操作">
+              <button class="btn ghost mini" onclick="openQr('${esc(p.sku)}','${esc(p.name)}')">二维码</button>
+              <button class="btn ghost mini" onclick="editProduct(${p.id})">编辑</button>
+              <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">删除</button>
+            </td>
+          </tr>`).join('') || '<tr><td colspan="7" style="color:#6b7a89">这一款还没有规格</td></tr>'}
+        </tbody>
+      </table>
+    </div>`;
+  PROD_CACHE = PROD_CACHE || {};
+  v.forEach(p => { PROD_CACHE[p.id] = p; });
+}
+
+function toggleSpu(id, silent) {
+  const wrap = document.querySelector(`.var-wrap[data-wrap="${id}"]`);
+  if (!wrap) return;
+  const open = wrap.classList.contains('hidden');
+  if (!silent) SPU_OPEN[id] = open ? 1 : 0;
+  if (open) { wrap.classList.remove('hidden'); renderVariants(id); }
+  else wrap.classList.add('hidden');
+  const btn = document.querySelector(`.spu-row[data-spu="${id}"] .btn.ghost.mini`);
+  if (btn) btn.textContent = open ? '收起' : '规格';
+}
+
+/* ---------- 新增/追加规格 ---------- */
+function openStyleModal(spuId, spuName) {
+  const f = $('#styleForm');
+  f.reset();
+  f.elements.spu_id.value = spuId || '';
+  f.elements.name.value = spuName || '';
+  f.elements.name.readOnly = !!spuId;
+  $('#styleModalTitle').textContent = spuId ? `为「${spuName}」新增规格` : '新增款式';
+  fillLocations('#styleForm select[name="location"]');
+  updateMatrixTip();
+  $('#styleModal').classList.remove('hidden');
+}
+function addVariants(spuId, name) {
+  if (state.user.role !== 'admin') return toast(t('toast.adminOnly'), 'err');
+  openStyleModal(spuId, name);
+}
+function updateMatrixTip() {
+  const f = $('#styleForm');
+  const split = (v) => String(v || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
+  const c = Math.max(1, split(f.elements.colors.value).length);
+  const z = Math.max(1, split(f.elements.sizes.value).length);
+  $('#matrixTip').textContent = `将生成 ${c * z} 个规格（${c} 个颜色 × ${z} 个尺码）`;
 }
 $('#productSearch')?.addEventListener('input', debounce(loadProducts, 250));
 
 $('#addProductBtn').addEventListener('click', () => {
   if (state.user.role !== 'admin') return toast(t('toast.adminOnly'), 'err');
-  $('#productModal').classList.remove('hidden');
+  openStyleModal(null, '');
 });
-$('#cancelProduct').addEventListener('click', () => $('#productModal').classList.add('hidden'));
-$('#productForm').addEventListener('submit', async (e) => {
+$('#styleCancel').addEventListener('click', () => $('#styleModal').classList.add('hidden'));
+['colors', 'sizes'].forEach(n => {
+  document.querySelector(`#styleForm [name="${n}"]`).addEventListener('input', updateMatrixTip);
+});
+$('#styleForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const f = new FormData(e.target);
-  const r = await api('/api/products', { method: 'POST', body: Object.fromEntries(f) });
-  if (!r.ok) return toast(r.error, 'err');
-  $('#productModal').classList.add('hidden');
-  e.target.reset();
-  toast(r.message);
+  const f = e.target;
+  const split = (v) => String(v || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
+  const colors = split(f.elements.colors.value);
+  const sizes = split(f.elements.sizes.value);
+  const payload = {
+    colors, sizes,
+    safety_stock: Number(f.elements.safety_stock.value || 0),
+    qty: Number(f.elements.qty.value || 0),
+    location: f.elements.location.value,
+  };
+  let spuId = f.elements.spu_id.value;
+  if (!spuId) {
+    // 先建款式，再生成规格
+    const r1 = await api('/api/spus', { method: 'POST', body: {
+      name: f.elements.name.value.trim(),
+      category: f.elements.category.value.trim(),
+      brand: f.elements.brand.value.trim(),
+      unit: f.elements.unit.value.trim() || '件',
+    }});
+    if (!r1.ok) return toast(r1.error, 'err');
+    spuId = r1.data.id;
+  }
+  const r2 = await api(`/api/spus/${spuId}/variants`, { method: 'POST', body: payload });
+  if (!r2.ok) return toast(r2.error, 'err');
+  toast(r2.message || t('toast.saved'));
+  $('#styleModal').classList.add('hidden');
+  f.reset();
   loadProducts();
   loadDashboard();
 });
@@ -178,6 +280,8 @@ function editProduct(id) {
   f.elements.unit.value = p.unit || '';
   f.elements.safety_stock.value = p.safety_stock;
   f.elements.barcode.value = p.barcode || '';
+  f.elements.color.value = p.color || '';
+  f.elements.size.value = p.size || '';
   $('#editProductTitle').textContent = t('modal.edit') + ' · ' + p.sku;
   $('#editProductModal').classList.remove('hidden');
 }
@@ -192,7 +296,9 @@ $('#editProductForm').addEventListener('submit', async (e) => {
     category: f.elements.category.value.trim(),
     unit: f.elements.unit.value.trim(),
     safety_stock: f.elements.safety_stock.value,
-    barcode: f.elements.barcode.value.trim()
+    barcode: f.elements.barcode.value.trim(),
+    color: f.elements.color.value.trim(),
+    size: f.elements.size.value.trim()
   } });
   if (!r.ok) return toast(r.error, 'err');
   toast(r.message || t('toast.saved'));
@@ -472,4 +578,11 @@ document.getElementById('qrClose')?.addEventListener('click', () => {
 });
 document.getElementById('qrModal')?.addEventListener('click', (e) => {
   if (e.target.id === 'qrModal') e.target.classList.add('hidden');
+});
+
+/* 点整行也能展开规格 */
+document.querySelector('#styleTable')?.addEventListener('click', (e) => {
+  if (e.target.closest('button')) return;
+  const row = e.target.closest('tr.spu-row');
+  if (row) toggleSpu(Number(row.dataset.spu));
 });

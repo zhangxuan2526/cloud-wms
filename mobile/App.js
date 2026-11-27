@@ -41,6 +41,11 @@ export default function App() {
   const [mode, setMode] = useState('inbound');
   const [product, setProduct] = useState(null);
   const [qty, setQty] = useState(1);
+  const [qtyText, setQtyText] = useState('1');
+  const [spus, setSpus] = useState([]);
+  const [spuId, setSpuId] = useState(null);
+  const [color, setColor] = useState('');
+  const [size, setSize] = useState('');
   const [scanning, setScanning] = useState(false);
   const [newCode, setNewCode] = useState(null);
   const [newName, setNewName] = useState('');
@@ -48,6 +53,12 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [perm, requestPerm] = useCameraPermissions();
+
+  const applyQty = (v) => {
+    const n = Math.min(9999, Math.max(1, Math.round(Number(v) || 1)));
+    setQty(n);
+    setQtyText(String(n));
+  };
 
   /* ---------------- 请求封装 ---------------- */
   const api = useCallback(
@@ -91,6 +102,11 @@ export default function App() {
     if (!r.ok) return Alert.alert('登录失败', r.error || '账号或密码不正确');
     setSid(r.sid);
     setUser(r.user);
+    try {
+      const sr = await fetch(String(apiBase).replace(/\/$/, '') + '/api/spus', { headers: { 'X-Session': r.sid } });
+      const sj = await sr.json();
+      if (sj.ok) setSpus(sj.data || []);
+    } catch (e) {}
   }
 
   /* ---------------- 扫码 ---------------- */
@@ -111,7 +127,7 @@ export default function App() {
     if (r.ok) {
       setNewCode(null);
       setProduct(r.data);
-      setQty(1);
+      applyQty(1);
       return;
     }
     if (mode === 'outbound') {
@@ -121,6 +137,7 @@ export default function App() {
     setProduct(null);
     setNewCode(data);
     setNewName('');
+    setSpuId(null); setColor(''); setSize('');
   }
 
   /* ---------------- 提交 ---------------- */
@@ -135,7 +152,7 @@ export default function App() {
     if (!r.ok) return toast(r.error || '提交失败');
     toast((mode === 'outbound' ? '出库成功 · ' : '入库成功 · ') + r.data.name + ' ' + r.data.qty + '，现库存 ' + r.data.after);
     setProduct(null);
-    setQty(1);
+    applyQty(1);
     loadRecent();
   }
 
@@ -144,14 +161,15 @@ export default function App() {
     setBusy(true);
     const r = await api('/api/products/quick', {
       method: 'POST',
-      body: { barcode: newCode, name: newName.trim(), qty, unit: '件', safety_stock: 0 },
+      body: { barcode: newCode, name: (newName.trim() || '未命名'), qty, unit: '件', safety_stock: 0,
+              spu_id: spuId, color: color.trim(), size: size.trim() },
     });
     setBusy(false);
     if (!r.ok) return toast(r.error || '建档失败');
     toast('已建档 ' + r.data.sku + '，入库 ' + (r.data.qty || 0));
     setNewCode(null);
     setNewName('');
-    setQty(1);
+    applyQty(1);
     loadRecent();
   }
 
@@ -234,7 +252,11 @@ export default function App() {
           <View style={s.card}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
               <View style={{ flex: 1 }}>
-                <Text style={s.pname}>{product.name}</Text>
+                <Text style={s.pname}>
+                  {product.spu_name || product.name}
+                  {[product.color, product.size].filter(Boolean).length
+                    ? '（' + [product.color, product.size].filter(Boolean).join(' / ') + '）' : ''}
+                </Text>
                 <Text style={s.meta}>{[product.sku, product.barcode, product.category].filter(Boolean).join(' · ')}</Text>
               </View>
               <View style={s.badge}>
@@ -249,11 +271,18 @@ export default function App() {
             </View>
 
             <View style={s.qtyRow}>
-              <TouchableOpacity style={s.step} onPress={() => setQty(Math.max(1, qty - 1))}>
+              <TouchableOpacity style={s.step} onPress={() => applyQty(qty - 1)}>
                 <Text style={s.stepTxt}>−</Text>
               </TouchableOpacity>
-              <Text style={s.qtyNum}>{qty}</Text>
-              <TouchableOpacity style={s.step} onPress={() => setQty(qty + 1)}>
+              <TextInput
+                style={[s.qtyNum, s.qtyInput]}
+                value={qtyText}
+                onChangeText={(t) => { setQtyText(t.replace(/[^0-9]/g, '')); }}
+                onBlur={() => applyQty(qtyText)}
+                keyboardType="number-pad"
+                maxLength={4}
+              />
+              <TouchableOpacity style={s.step} onPress={() => applyQty(qty + 1)}>
                 <Text style={s.stepTxt}>＋</Text>
               </TouchableOpacity>
             </View>
@@ -270,12 +299,39 @@ export default function App() {
             <Text style={s.newHead}>新商品，先建档</Text>
             <Text style={s.meta}>条码 {newCode} 还没有登记，填名称即可建档并入库</Text>
             <TextInput style={[s.input, { marginTop: 12 }]} value={newName} onChangeText={setNewName} placeholder="商品名称，例如：保鲜袋 30cm" />
+            <View style={{ flexDirection: 'row', marginTop: 10 }}>
+              <TextInput style={[s.input, { flex: 1, marginRight: 8 }]} value={color} onChangeText={setColor} placeholder="颜色（可选）" />
+              <TextInput style={[s.input, { flex: 1 }]} value={size} onChangeText={setSize} placeholder="尺码（可选）" />
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
+              {[null, ...spus].map((sp) => {
+                const on = (sp ? sp.id : null) === spuId;
+                return (
+                  <TouchableOpacity
+                    key={sp ? sp.id : 'new'}
+                    onPress={() => { setSpuId(sp ? sp.id : null); if (sp) setNewName(sp.name); }}
+                    style={[s.locChip, { marginRight: 8 }, on && { backgroundColor: C.teal, color: '#fff' }]}
+                  >
+                    <Text style={{ fontSize: 12, color: on ? '#fff' : C.sub }}>
+                      {sp ? sp.code + ' ' + sp.name : '＋ 新建款式'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
             <View style={s.qtyRow}>
-              <TouchableOpacity style={s.step} onPress={() => setQty(Math.max(1, qty - 1))}>
+              <TouchableOpacity style={s.step} onPress={() => applyQty(qty - 1)}>
                 <Text style={s.stepTxt}>−</Text>
               </TouchableOpacity>
-              <Text style={s.qtyNum}>{qty}</Text>
-              <TouchableOpacity style={s.step} onPress={() => setQty(qty + 1)}>
+              <TextInput
+                style={[s.qtyNum, s.qtyInput]}
+                value={qtyText}
+                onChangeText={(t) => { setQtyText(t.replace(/[^0-9]/g, '')); }}
+                onBlur={() => applyQty(qtyText)}
+                keyboardType="number-pad"
+                maxLength={4}
+              />
+              <TouchableOpacity style={s.step} onPress={() => applyQty(qty + 1)}>
                 <Text style={s.stepTxt}>＋</Text>
               </TouchableOpacity>
             </View>
@@ -351,6 +407,7 @@ const s = StyleSheet.create({
   step: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#f7f9fa', borderWidth: 1, borderColor: '#dfe6ea', alignItems: 'center', justifyContent: 'center' },
   stepTxt: { fontSize: 22, color: C.ink, lineHeight: 26 },
   qtyNum: { fontSize: 30, fontWeight: '800', color: C.ink, minWidth: 74, textAlign: 'center' },
+  qtyInput: { borderBottomWidth: 2, borderBottomColor: '#cfd8e3', paddingVertical: 2, paddingHorizontal: 6 },
 
   newHead: { fontSize: 17, fontWeight: '800', color: '#a4470a' },
   empty: { color: C.sub, textAlign: 'center', marginTop: 22, fontSize: 13.5 },
