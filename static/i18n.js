@@ -113,6 +113,8 @@ window.I18N = {
     'check.none': '无库存',
 
     'modal.add': '新增商品',
+    'modal.edit': '编辑商品',
+    'toast.loading': '数据还没加载好，请稍后重试',
     'form.sku': 'SKU 编码',
     'form.name': '商品名称',
     'form.name.ph': '例如：蓝牙音箱',
@@ -253,6 +255,8 @@ window.I18N = {
     'check.none': 'No stock',
 
     'modal.add': 'New Product',
+    'modal.edit': 'Edit Product',
+    'toast.loading': 'Data not loaded yet, please retry',
     'form.sku': 'SKU Code',
     'form.name': 'Product Name',
     'form.name.ph': 'e.g. Bluetooth Speaker',

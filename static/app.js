@@ -10,6 +10,8 @@ const unitLabel = (u) => (window.WMS_LANG === 'en' ? (UNIT_EN[u] || u) : u);
 const state = { user: null, scanner: null };
 
 /* ---------------- 基础工具 ---------------- */
+let PROD_CACHE = {};
+
 async function api(path, opts = {}) {
   const cfg = { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts };
   if (cfg.body && typeof cfg.body !== 'string') cfg.body = JSON.stringify(cfg.body);
@@ -124,8 +126,8 @@ async function loadProducts() {
   tb.innerHTML = r.data.map(p => `
     <tr>
       <td><b>${esc(p.sku)}</b></td>
-      <td>${esc(p.barcode || '-')}</td>
       <td>${esc(p.name)}</td>
+      <td>${esc(p.barcode || '-')}</td>
       <td>${esc(p.category || '-')}</td>
       <td>${esc(p.unit)}</td>
       <td class="num">${p.total_qty}</td>
@@ -133,10 +135,12 @@ async function loadProducts() {
       <td>${esc(p.locs || '-')}</td>
       <td>
         <a class="btn ghost mini" href="/qr/${encodeURIComponent(p.sku)}.png" target="_blank">${t('btn.qr')}</a>
-        <button class="btn ghost mini" onclick="editProduct(${p.id},'${esc(p.name)}',${p.safety_stock},'${esc(p.barcode || '')}')">${t('btn.edit')}</button>
+        <button class="btn ghost mini" onclick="editProduct(${p.id})">${t('btn.edit')}</button>
         <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>
       </td>
-    </tr>`).join('') || `<tr><td colspan="8" style="color:#6b7a89">${t('empty.product')}</td></tr>`;
+    </tr>`).join('') || `<tr><td colspan="9" style="color:#6b7a89">${t('empty.product')}</td></tr>`;
+  PROD_CACHE = {};
+  r.data.forEach(p => { PROD_CACHE[p.id] = p; });
 }
 $('#productSearch')?.addEventListener('input', debounce(loadProducts, 250));
 
@@ -157,20 +161,40 @@ $('#productForm').addEventListener('submit', async (e) => {
   loadDashboard();
 });
 
-async function editProduct(id, name, safety, barcode) {
+function editProduct(id) {
   if (state.user.role !== 'admin') return toast(t('toast.adminOnlyEdit'), 'err');
-  const newName = prompt(t('prompt.name'), name);
-  if (newName === null) return;
-  const newSafety = prompt(t('prompt.safety'), safety);
-  if (newSafety === null) return;
-  const newBarcode = prompt(t('prompt.barcode'), barcode || '');
-  if (newBarcode === null) return;
-  const r = await api('/api/products/' + id, { method: 'PUT', body: { name: newName, safety_stock: newSafety, barcode: newBarcode } });
+  const p = PROD_CACHE[id];
+  if (!p) return toast(t('toast.loading'), 'err');
+  const f = $('#editProductForm');
+  f.reset();
+  f.elements.id.value = id;
+  f.elements.name.value = p.name || '';
+  f.elements.category.value = p.category || '';
+  f.elements.unit.value = p.unit || '';
+  f.elements.safety_stock.value = p.safety_stock;
+  f.elements.barcode.value = p.barcode || '';
+  $('#editProductTitle').textContent = t('modal.edit') + ' · ' + p.sku;
+  $('#editProductModal').classList.remove('hidden');
+}
+
+$('#cancelEditProduct').addEventListener('click', () => $('#editProductModal').classList.add('hidden'));
+$('#editProductForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const id = f.elements.id.value;
+  const r = await api('/api/products/' + id, { method: 'PUT', body: {
+    name: f.elements.name.value.trim(),
+    category: f.elements.category.value.trim(),
+    unit: f.elements.unit.value.trim(),
+    safety_stock: f.elements.safety_stock.value,
+    barcode: f.elements.barcode.value.trim()
+  } });
   if (!r.ok) return toast(r.error, 'err');
-  toast(t('toast.saved'));
+  toast(r.message || t('toast.saved'));
+  $('#editProductModal').classList.add('hidden');
   loadProducts();
   loadDashboard();
-}
+});
 
 async function deleteProduct(id, sku) {
   if (state.user.role !== 'admin') return toast(t('toast.adminOnly'), 'err');

@@ -235,6 +235,25 @@
   </div>
 </div>
 
+<!-- 编辑商品弹窗 -->
+<div class="modal hidden" id="editProductModal">
+  <div class="modal-card">
+    <h3 id="editProductTitle" data-i18n="modal.edit">编辑商品</h3>
+    <form id="editProductForm" class="form">
+      <input type="hidden" name="id">
+      <label><span data-i18n="form.name">商品名称</span><input name="name" required></label>
+      <label><span data-i18n="form.category">分类</span><input name="category"></label>
+      <label><span data-i18n="form.unit">单位</span><input name="unit"></label>
+      <label><span data-i18n="form.barcode">商品条码（可选）</span><input name="barcode" data-i18n-ph="form.barcode.ph"></label>
+      <label><span data-i18n="form.safety">安全库存</span><input name="safety_stock" type="number" min="0"></label>
+      <div class="row">
+        <button type="button" class="btn ghost" id="cancelEditProduct" data-i18n="btn.cancel">取消</button>
+        <button type="submit" class="btn primary" data-i18n="btn.save">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 
 <script src="/static/vendor/html5-qrcode.min.js"></script>
