@@ -128,28 +128,55 @@
       </div>
     </section>
 
-    <!-- 入库 -->
+    <!-- 入库：一个输入框 -> 有货就填数量 / 没货就现场建档，全程不跳页 -->
     <section id="view-inbound" class="view hidden">
-      <header class="view-head">
-        <div><h2 data-i18n="in.title">入库登记</h2><p data-i18n="in.sub">扫码或选择商品，录入入库数量</p></div>
-        <div class="filters"><button type="button" class="btn ghost" id="inAddSpecBtn" data-i18n="in.addSpec">＋ 新颜色/尺码直接入库</button></div>
-      </header>
+      <header class="view-head"><div><h2 data-i18n="in.title">入库登记</h2><p data-i18n="in.sub">扫码或输入条码：已有的直接填数量入库，没建档的当场建档并入库</p></div></header>
       <div class="grid2">
         <form class="card form" id="inboundForm" data-type="inbound">
-          <h3 data-i18n="in.card">新建入库单</h3>
-          <label><span data-i18n="sku.label">商品 SKU</span>
+          <label><span data-i18n="in.code">商品条码 / SKU</span>
             <div class="row sku-wrap">
-              <input id="inSku" name="sku" data-i18n-ph="sku.placeholder" placeholder="输入或扫码 SKU" autocomplete="off" required>
+              <input id="inSku" name="sku" data-i18n-ph="in.code.ph" placeholder="扫码，或直接输 8–14 位条码数字" autocomplete="off">
               <button type="button" class="btn ghost" data-scan="inSku"><span data-i18n="btn.scan">扫码</span></button>
               <div class="sug" id="inSug" hidden></div>
             </div>
           </label>
-          <div class="scan-result" id="inProductInfo" hidden></div>
-          <label><span data-i18n="loc.label">库位</span><select id="inLoc" name="location" required></select></label>
-          <label><span data-i18n="in.qty">入库数量</span><input id="inQty" name="qty" type="number" min="1" value="10" required></label>
-          <label><span data-i18n="batch">批次号（可选）</span><input id="inBatch" name="batch" data-i18n-ph="batch.ph" placeholder="BATCH-0003"></label>
-          <label><span data-i18n="remark">备注（可选）</span><input id="inRemark" name="remark" data-i18n-ph="in.remark.ph" placeholder="例如：供应商送货"></label>
-          <button class="btn primary block" type="submit" data-i18n="in.submit">确认入库</button>
+
+          <!-- 已建档：填数量即可 -->
+          <div id="inStockBox" class="hidden">
+            <div class="scan-result" id="inProductInfo"></div>
+            <label><span data-i18n="loc.label">库位</span><select id="inLoc" name="location"></select></label>
+            <label><span data-i18n="in.qty">入库数量</span><input id="inQty" name="qty" type="number" min="1" value="10"></label>
+            <div class="row2">
+              <label><span data-i18n="batch">批次号（可选）</span><input id="inBatch" name="batch" placeholder="BATCH-0003"></label>
+              <label><span data-i18n="remark">备注（可选）</span><input id="inRemark" name="remark" data-i18n-ph="in.remark.ph" placeholder="例如：供应商送货"></label>
+            </div>
+            <button class="btn primary block" type="submit" data-i18n="in.submit">确认入库</button>
+            <button type="button" class="linkbtn" id="inAddVariantBtn" data-i18n="in.addVariant">这款有新颜色 / 新尺码？＋ 加规格并入库</button>
+          </div>
+
+          <!-- 没建档：就地建档；也可给已选款式加新规格 -->
+          <div id="inNewBox" class="hidden">
+            <p class="newbox-title" id="inNewTitle" data-i18n="new.title">这台库里还没有这条码 —— 填最少信息，直接建档入库</p>
+            <div class="row2">
+              <label><span data-i18n="ias.style">款式</span><select id="inStyleSel"></select></label>
+              <label id="inStyleNameWrap" class="hidden"><span data-i18n="form.styleName">款式名称</span><input id="inStyleName" placeholder="例如 针织长袖"></label>
+            </div>
+            <div class="row2">
+              <label><span data-i18n="th.color">颜色</span><input id="inNewColor" data-i18n-ph="form.colorPh" placeholder="黑，多个用逗号"></label>
+              <label><span data-i18n="th.size">尺码</span><input id="inNewSize" list="sizeList" data-i18n-ph="form.sizePh" placeholder="M，多个用逗号"></label>
+            </div>
+            <div class="row2">
+              <label><span data-i18n="ias.qty">每个组合数量</span><input id="inNewQty" type="number" min="1" value="10"></label>
+              <label><span data-i18n="loc.label">库位</span><select id="inNewLoc"></select></label>
+            </div>
+            <label id="inBarcodeWrap"><span data-i18n="new.barcode">条码（选填，默认用你扫到的号）</span><input id="inNewBarcode" placeholder="6901234567890"></label>
+            <p class="matrix-tip" id="inNewTip"></p>
+            <div class="row end">
+              <button type="button" class="btn ghost" id="inNewCancel" data-i18n="btn.cancel">取消</button>
+              <button type="button" class="btn primary" id="inNewSave" data-i18n="new.save">建档并入库</button>
+            </div>
+            <p class="hint" data-i18n="new.hint">仓务员也能建，建完标记「待完善」，商务信息由管理员在商品管理里补。</p>
+          </div>
         </form>
         <div class="card">
           <h3 data-i18n="in.recent">最近入库记录</h3>
@@ -361,30 +388,6 @@
     <div class="row end">
       <button type="button" class="btn ghost" data-close="myPwdModal" data-i18n="btn.cancel">取消</button>
       <button type="button" class="btn primary" id="pwdSave" data-i18n="btn.save">保存</button>
-    </div>
-  </div>
-</div>
-
-<!-- 入库页直接加规格并入库 -->
-<div class="modal hidden" id="iasModal">
-  <div class="modal-card form">
-    <h3 data-i18n="ias.title">新颜色 / 新尺码直接入库</h3>
-    <label><span data-i18n="ias.style">款式</span>
-      <select id="iasSpu"></select>
-    </label>
-    <label id="iasNameWrap"><span data-i18n="form.styleName">款式名称</span><input id="iasName" data-i18n-ph="ias.name.ph" placeholder="新建款式时必填"></label>
-    <div class="row2">
-      <label><span data-i18n="th.color">颜色</span><input id="iasColor" data-i18n-ph="form.colorPh" placeholder="黑 Black，多个用逗号"></label>
-      <label><span data-i18n="th.size">尺码</span><input id="iasSize" list="sizeList" data-i18n-ph="form.sizePh" placeholder="S / 28，多个用逗号"></label>
-    </div>
-    <div class="row2">
-      <label><span data-i18n="ias.qty">每个组合数量</span><input id="iasQty" type="number" min="1" step="1" value="10"></label>
-      <label><span data-i18n="loc.label">库位</span><select id="iasLoc"></select></label>
-    </div>
-    <p class="matrix-tip" id="iasTip"></p>
-    <div class="row end">
-      <button type="button" class="btn ghost" data-close="iasModal" data-i18n="btn.cancel">取消</button>
-      <button type="button" class="btn primary" id="iasSave" data-i18n="ias.save">生成并入库</button>
     </div>
   </div>
 </div>

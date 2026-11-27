@@ -409,3 +409,18 @@ table.var-table th { color: #6b7a89; font-weight: 600; background: #f1f5f9; }
 #mvTable th:nth-child(7) { width: 58px; }
 #mvTable th:nth-child(8) { width: 112px; }
 #mvTable th:nth-child(9) { width: 148px; }
+
+/* 待完善徽标 / 入库页就地建档区块 */
+.badge.review { background:#fef3c7; color:#92400e; margin-left:6px; }
+.newbox-title { margin:2px 0 10px; font-size:14px; color:#0f3d33; font-weight:600; }
+#inNewBox { border-top:1px dashed #d8e2ea; padding-top:12px; margin-top:4px; }
+.linkbtn { background:none; border:0; color:#0f766e; font-size:13px; cursor:pointer; padding:8px 0 0; text-decoration:underline; }
+.hint { font-size:12px; color:#6b7a89; margin-top:8px; line-height:1.5; }
+
+/* 扫码取景：宽框示意（不裁剪，整帧都给解码器） */
+#ovReader { position: relative; }
+#ovReader::after {
+  content: ''; position: absolute; left: 6%; right: 6%; top: 50%; height: 96px;
+  transform: translateY(-50%); border: 2px solid rgba(255,255,255,.85);
+  border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.18); pointer-events: none;
+}

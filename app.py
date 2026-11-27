@@ -127,6 +127,8 @@ def migrate(conn):
         conn.execute("ALTER TABLE products ADD COLUMN color TEXT")
     if "size" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN size TEXT")
+    if "needs_review" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN needs_review INTEGER DEFAULT 0")
     conn.execute("""CREATE TABLE IF NOT EXISTS spus (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT UNIQUE,
@@ -144,6 +146,8 @@ def migrate(conn):
         conn.execute("ALTER TABLE spus ADD COLUMN supplier_name TEXT")
     if "supplier_contact" not in spu_cols:
         conn.execute("ALTER TABLE spus ADD COLUMN supplier_contact TEXT")
+    if "needs_review" not in spu_cols:
+        conn.execute("ALTER TABLE spus ADD COLUMN needs_review INTEGER DEFAULT 0")
     u_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
     if "status" not in u_cols:
         conn.execute("ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'active'")
@@ -425,7 +429,7 @@ def next_variant_sku(conn, spu_code):
     return sku
 
 
-def add_variant(conn, user, spu, color, size, barcode, safety, qty, location):
+def add_variant(conn, user, spu, color, size, barcode, safety, qty, location, needs_review=0):
     """在款式下建一个规格（颜色/尺码），可选同时入库"""
     code = spu["code"]
     dup = conn.execute("""SELECT sku FROM products WHERE spu_id=? AND status='active'
@@ -434,10 +438,10 @@ def add_variant(conn, user, spu, color, size, barcode, safety, qty, location):
     if dup:
         raise BizError("variant_dup", color=color or "-", size=size or "-", sku=dup["sku"])
     sku = next_variant_sku(conn, code)
-    conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at,spu_id,color,size)
-                    VALUES(?,?,?,?,?,?,'active',?,?,?,?)""",
+    conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at,spu_id,color,size,needs_review)
+                    VALUES(?,?,?,?,?,?,'active',?,?,?,?,?)""",
                  (sku, barcode or None, spu["name"], spu["category"], spu["unit"] or "件",
-                  int(safety or 0), now(), spu["id"], color or None, size or None))
+                  int(safety or 0), now(), spu["id"], color or None, size or None, int(needs_review or 0)))
     pid = conn.execute("SELECT last_insert_rowid() AS i").fetchone()["i"]
     res = None
     if qty and int(qty) > 0:
@@ -928,17 +932,19 @@ class Handler(BaseHTTPRequestHandler):
             name = spu["name"]  # 挂到已有款式时，规格名统一用款式名，避免同一款出现多个名字
         else:
             code = next_spu_code(conn)
-            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,supplier_name,supplier_contact,unit,created_at)
-                                  VALUES(?,?,?,?,?,?,?,?)""",
+            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,supplier_name,supplier_contact,unit,created_at,needs_review)
+                                  VALUES(?,?,?,?,?,?,?,?,?)""",
                                (code, name, b.get("category") or "", b.get("brand") or "",
                                 b.get("supplier_name") or "", b.get("supplier_contact") or "",
-                                b.get("unit") or "件", now()))
+                                b.get("unit") or "件", now(),
+                                0 if user["role"] == "admin" else 1))
             spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
         sku = next_variant_sku(conn, spu["code"])
-        conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at,spu_id,color,size)
-                        VALUES(?,?,?,?,?,?,'active',?,?,?,?)""",
+        conn.execute("""INSERT INTO products(sku,barcode,name,category,unit,safety_stock,status,created_at,spu_id,color,size,needs_review)
+                        VALUES(?,?,?,?,?,?,'active',?,?,?,?,?)""",
                      (sku, barcode or None, name, b.get("category") or "",
-                      b.get("unit") or "件", safety, now(), spu["id"], color or None, size or None))
+                      b.get("unit") or "件", safety, now(), spu["id"], color or None, size or None,
+                      0 if user["role"] == "admin" else 1))
         conn.commit()
         conn.close()
         d = {"sku": sku, "name": name, "barcode": barcode, "qty": 0, "location": location,
@@ -1109,18 +1115,18 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_login()
             if not user:
                 return
-            if user["role"] != "admin":
-                raise BizError("admin_add")
             b = self.body_json()
             name = (b.get("name") or "").strip()
             if not name:
                 raise BizError("sku_name_required")
+            # 仓务员也能建，但只能是「最小档案」，落库后标记待完善，由管理员补商务信息
+            review = 0 if user["role"] == "admin" else 1
             conn = db()
             code = next_spu_code(conn)
-            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at)
-                                  VALUES(?,?,?,?,?,?)""",
+            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at,needs_review)
+                                  VALUES(?,?,?,?,?,?,?)""",
                                (code, name, b.get("category") or "", b.get("brand") or "",
-                                b.get("unit") or "件", now()))
+                                b.get("unit") or "件", now(), review))
             spu_id = cur.lastrowid
             conn.close()
             return self.send_json({"ok": True, "data": {"id": spu_id, "code": code, "name": name}})
@@ -1129,8 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_login()
             if not user:
                 return
-            if user["role"] != "admin":
-                raise BizError("admin_add")
+            review = 0 if user["role"] == "admin" else 1
             try:
                 spu_id = int(path.split("/")[3])
             except (ValueError, IndexError):
@@ -1167,7 +1172,8 @@ class Handler(BaseHTTPRequestHandler):
                     made.append(add_variant(conn, user, spu, c, z, barcode if single else "",
                                             it.get("safety_stock") or b.get("safety_stock") or 0,
                                             it.get("qty") or 0,
-                                            (it.get("location") or b.get("location") or "").strip()))
+                                            (it.get("location") or b.get("location") or "").strip(),
+                                            needs_review=review))
                 conn.close()
                 msg = ("variants_skipped" if skipped else "variants_created")
                 return self.send_json({"ok": True, "data": made, "skipped": skipped,
@@ -1205,7 +1211,8 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     made.append(add_variant(conn, user, spu, c, z, barcode if single else "",
                                             b.get("safety_stock") or 0, b.get("qty") or 0,
-                                            (b.get("location") or "").strip()))
+                                            (b.get("location") or "").strip(),
+                                            needs_review=review))
             conn.close()
             msg = ("variants_skipped" if skipped else "variants_created")
             return self.send_json({"ok": True, "data": made, "skipped": skipped,
@@ -1329,7 +1336,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
                 raise BizError("sku_name_required")
             conn.execute("""UPDATE spus SET name=?, category=?, brand=?, supplier_name=?,
-                                   supplier_contact=?, unit=? WHERE id=?""",
+                                   supplier_contact=?, unit=?, needs_review=0 WHERE id=?""",
                          (name,
                           (b.get("category") if "category" in b else spu["category"]) or "",
                           (b.get("brand") if "brand" in b else spu["brand"]) or "",
@@ -1371,7 +1378,7 @@ class Handler(BaseHTTPRequestHandler):
             color = b["color"].strip() if "color" in b else p["color"]
             size = b["size"].strip() if "size" in b else p["size"]
             conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=?, barcode=?,
-                                   color=?, size=? WHERE id=?""",
+                                   color=?, size=?, needs_review=0 WHERE id=?""",
                          (b.get("name") or p["name"], b.get("category") or p["category"],
                           b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]),
                           barcode, color or None, size or None, pid))

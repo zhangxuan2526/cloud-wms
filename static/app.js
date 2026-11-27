@@ -165,7 +165,7 @@ async function loadProducts() {
     return `
     <tr class="spu-row" data-spu="${sp.id}">
       <td data-label="SPU"><b>${esc(sp.code)}</b></td>
-      <td data-label="${t('th.product')}">${esc(sp.name)}</td>
+      <td data-label="${t('th.product')}">${esc(sp.name)}${sp.needs_review ? ` <span class="badge review">${t('badge.review')}</span>` : ''}</td>
       <td data-label="${t('th.category')}">${esc(sp.category || '-')}</td>
       <td data-label="${t('th.brand')}">${esc(sp.brand || '-')}</td>
       <td data-label="${t('th.supplier')}">${supplier}</td>
@@ -507,7 +507,7 @@ async function deleteProduct(id, sku) {
 
 /* ---------------- SKU 搜索建议（按款号 / 款式名 / 颜色 / 尺码） ---------------- */
 let sugTimer = null;
-function bindSkuSuggest(inputSel, sugSel) {
+function bindSkuSuggest(inputSel, sugSel, hideEmpty) {
   const input = $(inputSel), box = $(sugSel);
   if (!input || !box) return;
   const run = () => {
@@ -516,6 +516,7 @@ function bindSkuSuggest(inputSel, sugSel) {
     api('/api/products?q=' + encodeURIComponent(q)).then(r => {
       if (!r.ok) return;
       if (!r.data.length) {
+        if (hideEmpty) { box.innerHTML = ''; box.hidden = true; return; }
         box.innerHTML = `<div class="sug-empty">${t('sug.none')}</div>`;
         box.hidden = false;
         return;
@@ -543,7 +544,7 @@ function bindSkuSuggest(inputSel, sugSel) {
     if (ev.target !== input && !box.contains(ev.target)) box.hidden = true;
   });
 }
-bindSkuSuggest('#inSku', '#inSug');
+bindSkuSuggest('#inSku', '#inSug', true);
 bindSkuSuggest('#outSku', '#outSug');
 
 /* ---------------- 库位 / 商品信息 ---------------- */
@@ -631,9 +632,8 @@ async function submitMove(form, type) {
   form.querySelector('[name=qty]').value = type === 'inbound' ? 10 : 1;
   if (remarkEl) remarkEl.value = '';
   if (type === 'outbound' && $('#outTracking')) $('#outTracking').value = '';
-  lookupProduct(sku, type === 'inbound' ? '#inProductInfo' : '#outProductInfo',
-    type === 'inbound' ? '#inLoc' : '#outLoc',
-    type === 'inbound' ? '#inSku' : '#outSku');
+  if (type === 'inbound') inLookup(sku);
+  else lookupProduct(sku, '#outProductInfo', '#outLoc', '#outSku');
   loadRecent(type);
   loadDashboard();
 }
@@ -641,7 +641,6 @@ async function submitMove(form, type) {
 $('#inboundForm').addEventListener('submit', e => { e.preventDefault(); submitMove(e.target, 'inbound'); });
 $('#outboundForm').addEventListener('submit', e => { e.preventDefault(); submitMove(e.target, 'outbound'); });
 
-bindSkuLookup('#inSku', '#inProductInfo', '#inLoc', 'inbound');
 bindSkuLookup('#outSku', '#outProductInfo', '#outLoc', 'outbound');
 
 /* ---------------- 流水 ---------------- */
@@ -796,20 +795,51 @@ async function startInlineScanner(elId, onText) {
   const scanner = new Html5Qrcode(elId, {
     verbose: false,
     formatsToSupport: scanFormats(),
-    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+    // 一维码必须交给 ZXing：浏览器原生 BarcodeDetector 在多数手机上只认二维码，
+    // 打开它会让 EAN-13 / UPC 永远解不出来
+    experimentalFeatures: { useBarCodeDetectorIfSupported: false },
   });
   await scanner.start(
     { facingMode: 'environment' },
     {
-      fps: 12,
-      // 一维条码是长条，取景框要宽；二维码也能框住
-      qrbox: (w, h) => ({ width: Math.round(w * 0.9), height: Math.round(Math.min(h * 0.5, 190)) }),
-      aspectRatio: 1.4,
+      fps: 10,
+      // 不用 qrbox 裁框：一维码要整帧 + 高分辨率才认得出（裁成小框等于降分辨率）
+      videoConstraints: {
+        facingMode: 'environment',
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        advanced: [{ focusMode: 'continuous' }],
+      },
+      disableFlip: true,
     },
     (text) => { onText(text, scanner); },
     () => {}
   );
+  // 手机能开就开一点变焦：条码在画面里更大，一维码更好认
+  try {
+    const video = document.querySelector('#' + elId + ' video');
+    const track = video && video.srcObject && video.srcObject.getVideoTracks()[0];
+    const caps = track && track.getCapabilities ? track.getCapabilities() : null;
+    if (caps && caps.zoom && caps.zoom.max > caps.zoom.min) {
+      const z = Math.min(caps.zoom.max, Math.max(caps.zoom.min + 0.5, 2));
+      await track.applyConstraints({ advanced: [{ zoom: z }] });
+    }
+  } catch (e) { /* 不支持就算了 */ }
   return scanner;
+}
+
+/** 相机认不出时：拍一张 / 从相册选一张，用 ZXing 认图（一维码最常用这招） */
+async function scanFromImageFile(file, onText) {
+  let box = document.getElementById('fileScanBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'fileScanBox';
+    box.style.cssText = 'position:fixed;left:-9999px;top:0;width:360px;height:240px;overflow:hidden';
+    document.body.appendChild(box);
+  }
+  const sc = new Html5Qrcode('fileScanBox', { verbose: false, formatsToSupport: scanFormats() });
+  const r = await sc.scanFileV2(file, false);
+  return r.decodedText;
 }
 
 /** 条码 / SKU 兜底输入框（相机认不出来时用） */
@@ -848,7 +878,12 @@ $$('[data-scan]').forEach(btn => {
         <div id="ovReader" style="width:100%;min-height:240px;border-radius:12px;overflow:hidden;background:#000"></div>
         <p class="hint">${t('scan.modalTip')}</p>
         ${scanManualRow()}
-        <div class="row"><button class="btn ghost" id="ovClose">${t('btn.close')}</button></div>
+        <div class="row" style="margin-top:8px">
+          <label class="btn ghost" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+            ${t('scan.pick')}<input type="file" id="ovPick" accept="image/*" capture="environment" hidden>
+          </label>
+          <button class="btn ghost" id="ovClose">${t('btn.close')}</button>
+        </div>
       </div>`;
     document.body.appendChild(overlay);
     let scanner = null;
@@ -859,12 +894,21 @@ $$('[data-scan]').forEach(btn => {
       const input = $('#' + btn.dataset.scan);
       input.value = text.trim();
       toast(t('toast.scanned') + text);
-      const type = btn.dataset.scan === 'inSku' ? 'inbound' : 'outbound';
-      lookupProduct(text.trim(), type === 'inbound' ? '#inProductInfo' : '#outProductInfo',
-        type === 'inbound' ? '#inLoc' : '#outLoc',
-        type === 'inbound' ? '#inSku' : '#outSku');
+      if (btn.dataset.scan === 'inSku') inLookup(text.trim());
+      else lookupProduct(text.trim(), '#outProductInfo', '#outLoc', '#outSku');
     };
     bindManualRow(overlay, accept);
+    const pick = $('#ovPick', overlay);
+    if (pick) pick.addEventListener('change', async e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const text = await scanFromImageFile(f);
+        await accept(text);
+      } catch (err) {
+        toast(t('scan.noCode'), 'err');
+      }
+    });
     startInlineScanner('ovReader', accept).then(s => { scanner = s; }).catch(err => {
       overlay.remove();
       toast(t('toast.camFail') + (err && err.message ? err.message : err), 'err');
@@ -928,7 +972,7 @@ function goMove(type, sku) {
   if (type === 'inbound') {
     location.hash = '#inbound';
     $('#inSku').value = sku;
-    lookupProduct(sku, '#inProductInfo', '#inLoc', '#inSku');
+    inLookup(sku);
   } else {
     location.hash = '#outbound';
     $('#outSku').value = sku;
@@ -952,13 +996,16 @@ function debounce(fn, ms) { let t2; return (...a) => { clearTimeout(t2); t2 = se
 })();
 
 
-/* ---------------- 入库页：新颜色/尺码直接入库 ---------------- */
-let IAS_SPUS = [];
+/* ---------------- 入库：一个输入框，两种结果（有货/没货都在这张卡里完成） ---------------- */
+let IN_MODE = 'none';       // none | stock | new
+let IN_STYLES = [];
+let IN_LOCK_SPU = null;     // 命中商品后点「加规格」时锁定的款式
+let inLookupTimer = null;
 
-function iasPairs() {
-  const colors = splitMulti($('#iasColor').value);
-  const sizes = splitMulti($('#iasSize').value);
-  const qty = Math.max(1, parseInt($('#iasQty').value || '10', 10) || 10);
+function inPairs() {
+  const colors = splitMulti($('#inNewColor').value);
+  const sizes = splitMulti($('#inNewSize').value);
+  const qty = Math.max(1, parseInt($('#inNewQty').value || '10', 10) || 10);
   const cs = colors.length ? colors : [''];
   const zs = sizes.length ? sizes : [''];
   const out = [];
@@ -966,64 +1013,133 @@ function iasPairs() {
   return out;
 }
 
-function iasTip() {
-  const pairs = iasPairs();
-  const tip = $('#iasTip');
-  if (!pairs.length) { tip.textContent = t('style.willEmpty'); return; }
-  const n = pairs.length;
-  const qty = pairs[0].qty;
+function inNewTip() {
+  const pairs = inPairs();
+  const tip = $('#inNewTip');
+  if (!pairs.length) { tip.textContent = ''; return; }
+  const n = pairs.length, qty = pairs[0].qty;
   const sample = pairs.slice(0, 3).map(p => [p.color, p.size].filter(Boolean).join('/')).join('、');
   tip.textContent = t('ias.preview', { n, qty: n * qty }) + '：' + sample + (n > 3 ? '…' : '');
 }
 
-window.openInAddSpecs = async function () {
-  if (!isAdmin()) return toast(t('toast.adminOnly'), 'err');
-  $('#iasName').value = '';
-  $('#iasColor').value = '';
-  $('#iasSize').value = '';
-  $('#iasQty').value = 10;
-  fillSizeList();
-  await fillLocations('#iasLoc');
-  const r = await api('/api/spus');
-  IAS_SPUS = r.ok ? r.data : [];
-  $('#iasSpu').innerHTML = `<option value="">${t('ias.newStyle')}</option>` +
-    IAS_SPUS.map(x => `<option value="${x.id}">${esc(x.code)} · ${esc(x.name)}</option>`).join('');
-  $('#iasModal').classList.remove('hidden');
-  iasTip();
-  setTimeout(() => $('#iasColor').focus(), 60);
-};
+function inShow(mode) {
+  IN_MODE = mode;
+  $('#inStockBox').classList.toggle('hidden', mode !== 'stock');
+  $('#inNewBox').classList.toggle('hidden', mode !== 'new');
+}
 
-$('#inAddSpecBtn')?.addEventListener('click', openInAddSpecs);
-$('#iasSpu')?.addEventListener('change', () => {
-  const on = !$('#iasSpu').value;
-  $('#iasNameWrap').classList.toggle('hidden', !on);
-});
-['#iasColor', '#iasSize', '#iasQty'].forEach(sel => {
-  $(sel)?.addEventListener('input', iasTip);
-});
-
-$('#iasSave')?.addEventListener('click', async () => {
-  const spuId = $('#iasSpu').value;
-  const name = $('#iasName').value.trim();
-  const pairs = iasPairs();
-  if (!spuId && !name) return toast(t('ias.needStyle'), 'err');
-  if (!pairs.length || (!pairs[0].color && !pairs[0].size)) return toast(t('ias.needAny'), 'err');
-  const loc = $('#iasLoc').value;
-  let sid = spuId ? Number(spuId) : null;
-  if (!sid) {
-    const cr = await api('/api/spus', { method: 'POST', body: { name, category: '', brand: '', unit: '件' } });
-    if (!cr.ok) return toast(cr.error, 'err');
-    sid = cr.data.id;
+async function loadStyleOptions() {
+  if (!IN_STYLES.length) {
+    const r = await api('/api/spus');
+    IN_STYLES = r.ok ? r.data : [];
   }
-  const r = await api('/api/spus/' + sid + '/variants', {
-    method: 'POST',
-    body: { pairs, location: loc, safety_stock: 0 },
-  });
+  const sel = $('#inStyleSel');
+  if (IN_LOCK_SPU) {
+    const s = IN_STYLES.find(x => x.id === IN_LOCK_SPU);
+    sel.innerHTML = `<option value="${IN_LOCK_SPU}">${esc(s ? s.code + ' · ' + s.name : IN_LOCK_SPU)}</option>`;
+    sel.disabled = true;
+    $('#inStyleNameWrap').classList.add('hidden');
+  } else {
+    sel.disabled = false;
+    sel.innerHTML = `<option value="">${t('ias.newStyle')}</option>` +
+      IN_STYLES.map(x => `<option value="${x.id}">${esc(x.code)} · ${esc(x.name)}</option>`).join('');
+    $('#inStyleNameWrap').classList.remove('hidden');
+  }
+}
+
+async function openInNew(code, lockedSpu) {
+  IN_LOCK_SPU = lockedSpu || null;
+  await fillLocations('#inNewLoc');
+  await loadStyleOptions();
+  $('#inNewColor').value = '';
+  $('#inNewSize').value = '';
+  $('#inNewQty').value = 10;
+  $('#inNewBarcode').value = /^[0-9]{8,14}$/.test(code || '') ? code : '';
+  $('#inBarcodeWrap').classList.toggle('hidden', !!IN_LOCK_SPU);
+  $('#inNewTitle').textContent = IN_LOCK_SPU
+    ? t('new.titleAdd')
+    : t('new.title', { code: code || '-' });
+  fillSizeList();
+  inShow('new');
+  inNewTip();
+  setTimeout(() => $('#inNewColor').focus(), 60);
+}
+
+async function inLookup(sku) {
+  sku = (sku || '').trim();
+  if (!sku) { inShow('none'); IN_LOCK_SPU = null; return; }
+  const r = await api('/api/product?sku=' + encodeURIComponent(sku));
+  if (!r.ok) { openInNew(sku, null); return; }
+  const p = r.data;
+  IN_LOCK_SPU = null;
+  const info = $('#inProductInfo');
+  info.innerHTML = `
+    <div class="checkline"><span>${t('check.product')}</span><b>${esc(p.name)}${p.color || p.size ? ' · ' + esc([p.color, p.size].filter(Boolean).join(' / ')) : ''}</b></div>
+    <div class="checkline"><span>SKU</span><b>${esc(p.sku)}</b></div>
+    <div class="checkline"><span>${t('check.total')}</span><b>${p.total_qty} ${esc(unitLabel(p.unit))}</b>${p.low ? ` <span class="badge low">${t('badge.low')}</span>` : ''}</div>
+    <div class="checkline"><span>${t('check.locs')}</span><b>${p.locs.map(l => esc(l.location) + ':' + l.qty).join(' · ') || t('check.none')}</b></div>`;
+  if (p.locs.length) {
+    $('#inLoc').innerHTML = p.locs.map(l => `<option value="${esc(l.location)}">${esc(l.location)} (${l.qty})</option>`).join('');
+  } else {
+    await fillLocations('#inLoc');
+  }
+  $('#inSku').value = p.sku;
+  if ($('#inSug')) { $('#inSug').hidden = true; $('#inSug').innerHTML = ''; }
+  inShow('stock');
+}
+
+$('#inSku')?.addEventListener('input', e => {
+  const v = e.target.value;
+  clearTimeout(inLookupTimer);
+  inLookupTimer = setTimeout(() => inLookup(v), 320);
+});
+$('#inSku')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); clearTimeout(inLookupTimer); inLookup(e.target.value); }
+});
+$('#inAddVariantBtn')?.addEventListener('click', async () => {
+  const r = await api('/api/product?sku=' + encodeURIComponent($('#inSku').value.trim()));
   if (!r.ok) return toast(r.error, 'err');
-  toast(r.message || t('ias.done', { n: pairs.length }));
-  $('#iasModal').classList.add('hidden');
-  loadProducts();
-  loadDashboard();
+  if (!r.data.spu_id) return toast(t('toast.noStyle'), 'err');
+  openInNew('', r.data.spu_id);
+});
+$('#inStyleSel')?.addEventListener('change', () => {
+  $('#inStyleNameWrap').classList.toggle('hidden', !!$('#inStyleSel').value);
+});
+['#inNewColor', '#inNewSize', '#inNewQty'].forEach(s => $(s)?.addEventListener('input', inNewTip));
+$('#inNewCancel')?.addEventListener('click', () => { inShow('none'); IN_LOCK_SPU = null; });
+
+$('#inNewSave')?.addEventListener('click', async () => {
+  const pairs = inPairs();
+  const selVal = $('#inStyleSel').value;
+  const name = $('#inStyleName').value.trim();
+  if (!selVal && !name) return toast(t('ias.needStyle'), 'err');
+  if (!pairs.length || (!pairs[0].color && !pairs[0].size)) return toast(t('ias.needAny'), 'err');
+  const btn = $('#inNewSave');
+  btn.disabled = true;
+  try {
+    let sid = selVal ? Number(selVal) : null;
+    if (!sid) {
+      const cr = await api('/api/spus', { method: 'POST', body: { name, unit: '件' } });
+      if (!cr.ok) return toast(cr.error, 'err');
+      sid = cr.data.id;
+    }
+    const r = await api('/api/spus/' + sid + '/variants', {
+      method: 'POST',
+      body: { pairs, location: $('#inNewLoc').value, barcode: $('#inNewBarcode').value.trim(), safety_stock: 0 },
+    });
+    if (!r.ok) return toast(r.error, 'err');
+    toast(r.message);
+    IN_STYLES = [];
+    IN_LOCK_SPU = null;
+    $('#inSku').value = '';
+    $('#inStyleName').value = '';
+    inShow('none');
+    loadRecent('inbound');
+    loadDashboard();
+    loadProducts();
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 /* ---------------- 扫到未知条码：现场建档 ---------------- */
@@ -1069,7 +1185,7 @@ $('#quickSave')?.addEventListener('click', async () => {
   $('#quickModal').classList.add('hidden');
   if ($('#inSku')) {
     $('#inSku').value = r.data.sku;
-    lookupProduct(r.data.sku, '#inProductInfo', '#inLoc', '#inSku');
+    inLookup(r.data.sku);
   }
   loadProducts();
   loadDashboard();

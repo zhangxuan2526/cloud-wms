@@ -104,14 +104,60 @@
     $('reader').innerHTML = '';
     if (!window.Html5Qrcode) { toast('相机组件未加载，请手动输入', 'err'); return; }
     try {
-      S.scanner = new Html5Qrcode('reader', { verbose: false });
+      const F = window.Html5QrcodeSupportedFormats;
+      S.scanner = new Html5Qrcode('reader', {
+        verbose: false,
+        // 一维码走 ZXing，别用浏览器原生 BarcodeDetector（多数手机只认二维码）
+        experimentalFeatures: { useBarCodeDetectorIfSupported: false },
+        formatsToSupport: F ? [F.QR_CODE, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E,
+                               F.CODE_128, F.CODE_39, F.CODE_93, F.ITF].filter(v => v !== undefined) : undefined,
+      });
       await S.scanner.start({ facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 260, height: 260 }, aspectRatio: 1 },
+        {
+          fps: 10,
+          // 整帧高清：一维码不裁框才认得出
+          videoConstraints: {
+            facingMode: 'environment',
+            width: { ideal: 1920 }, height: { ideal: 1080 },
+            advanced: [{ focusMode: 'continuous' }],
+          },
+          disableFlip: true,
+        },
         onDecoded, () => {});
     } catch (e) {
       toast('相机打不开，请允许使用相机或用输入框', 'err');
     }
   }
+  const pickEl = $('camPick');
+  if (pickEl) pickEl.addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    let box = document.getElementById('fileScanBox');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'fileScanBox';
+      box.style.cssText = 'position:fixed;left:-9999px;top:0;width:320px;height:200px;overflow:hidden';
+      document.body.appendChild(box);
+    }
+    await closeCam();
+    try {
+      const sc = new Html5Qrcode('fileScanBox', {
+        verbose: false,
+        formatsToSupport: window.Html5QrcodeSupportedFormats
+          ? [window.Html5QrcodeSupportedFormats.QR_CODE, window.Html5QrcodeSupportedFormats.EAN_13,
+             window.Html5QrcodeSupportedFormats.EAN_8, window.Html5QrcodeSupportedFormats.UPC_A,
+             window.Html5QrcodeSupportedFormats.UPC_E, window.Html5QrcodeSupportedFormats.CODE_128,
+             window.Html5QrcodeSupportedFormats.CODE_39, window.Html5QrcodeSupportedFormats.CODE_93,
+             window.Html5QrcodeSupportedFormats.ITF].filter(v => v !== undefined)
+          : undefined,
+      });
+      const r = await sc.scanFileV2(f, false);
+      await lookup(r.decodedText);
+    } catch (err) {
+      toast('这张图里没认出条码，靠近一点重拍', 'err');
+    }
+  });
+
   async function closeCam() {
     $('camOverlay').classList.add('hidden');
     if (S.scanner) { try { await S.scanner.stop(); S.scanner.clear(); } catch (e) {} S.scanner = null; }
