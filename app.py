@@ -269,7 +269,7 @@ MSG = {
         "qty_int": "数量必须是整数",
         "qty_positive": "数量必须大于 0",
         "need_location": "请选择库位",
-        "product_missing": "商品 {sku} 不存在或已停用",
+        "product_missing": "找不到「{sku}」。SKU 要填款号-规格（如 SPU-1001-01），也可以直接输入款式名从下拉里选",
         "insufficient": "库存不足：{name} 在 {loc} 只有 {have} {unit}，无法出库 {want}",
         "stock_fail": "库存操作失败：{err}",
         "bad_request": "请求格式错误",
@@ -277,6 +277,11 @@ MSG = {
         "server_error": "服务器错误：{err}",
         "login_failed": "账号或密码错误",
         "admin_add": "只有管理员可以新增商品",
+        "adjust_admin": "只有管理员可以调整库存",
+        "adjust_ok": "库存已调整：{name} {before} → {after}（{diff}）",
+        "adjust_same": "库存没有变化（{qty}），未生成调整记录",
+        "adjust_qty_bad": "实际库存必须是不小于 0 的整数",
+        "adjust_no_product": "找不到商品「{sku}」，请用款号/SKU，或在出入库页面输入款式名搜索",
         "admin_edit": "只有管理员可以修改商品",
         "admin_del": "只有管理员可以删除商品",
         "delete_has_stock": "商品 {sku} 还有 {qty} 库存，请先出库清零再删除",
@@ -308,7 +313,7 @@ MSG = {
         "qty_int": "Quantity must be an integer",
         "qty_positive": "Quantity must be greater than 0",
         "need_location": "Please select a location",
-        "product_missing": "Product {sku} does not exist or is inactive",
+        "product_missing": "\"{sku}\" not found. Use a variant SKU such as SPU-1001-01, or type the style name and pick from the list",
         "insufficient": "Insufficient stock: {name} only has {have} {unit} at {loc}, cannot issue {want}",
         "stock_fail": "Stock operation failed: {err}",
         "bad_request": "Invalid request body",
@@ -316,6 +321,11 @@ MSG = {
         "server_error": "Server error: {err}",
         "login_failed": "Incorrect username or password",
         "admin_add": "Only an admin can add products",
+        "adjust_admin": "Only an admin can adjust stock",
+        "adjust_ok": "Stock adjusted: {name} {before} → {after} ({diff})",
+        "adjust_same": "No change in stock ({qty}); no record created",
+        "adjust_qty_bad": "Actual stock must be an integer >= 0",
+        "adjust_no_product": "Product \"{sku}\" not found. Use a style code / SKU, or search the style name on the inbound/outbound page",
         "admin_edit": "Only an admin can edit products",
         "admin_del": "Only an admin can delete products",
         "delete_has_stock": "Product {sku} still has {qty} in stock — clear the stock before deleting",
@@ -648,8 +658,9 @@ class Handler(BaseHTTPRequestHandler):
                 sql += " AND p.spu_id=?"
                 args.append(spu_id)
             if q:
-                sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR p.barcode LIKE ? OR sp.code LIKE ? OR sp.name LIKE ?)"
-                args += [f"%{q}%"] * 5
+                sql += (" AND (p.sku LIKE ? OR p.name LIKE ? OR p.barcode LIKE ? OR sp.code LIKE ?"
+                        " OR sp.name LIKE ? OR COALESCE(p.color,'') LIKE ? OR COALESCE(p.size,'') LIKE ?)")
+                args += [f"%{q}%"] * 7
             sql += " GROUP BY p.id ORDER BY p.spu_id, p.color, p.size, p.sku"
             rows = [dict(r) for r in conn.execute(sql, args)]
             conn.close()
@@ -905,6 +916,71 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "data": res,
                                    "message": tr(self.lang(), key, name=res["name"], qty=res["qty"],
                                                  before=res["before"], after=res["after"])})
+
+        if path == "/api/stock/adjust":
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("adjust_admin")
+            b = self.body_json()
+            sku = (b.get("sku") or "").strip()
+            loc = (b.get("location") or "").strip()
+            reason = (b.get("reason") or "").strip()
+            try:
+                qty = int(b.get("qty"))
+            except (TypeError, ValueError):
+                raise BizError("adjust_qty_bad")
+            if qty < 0:
+                raise BizError("adjust_qty_bad")
+            if not loc:
+                raise BizError("need_location")
+            conn = db()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                p = conn.execute("""SELECT * FROM products
+                                    WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                                 (sku, sku)).fetchone()
+                if not p:
+                    conn.execute("ROLLBACK")
+                    raise BizError("adjust_no_product", sku=sku)
+                row = conn.execute("SELECT qty FROM stock WHERE product_id=? AND location=?",
+                                   (p["id"], loc)).fetchone()
+                before = row["qty"] if row else 0
+                diff = qty - before
+                if diff == 0:
+                    conn.execute("ROLLBACK")
+                    return self.send_json({"ok": True,
+                                           "data": {"sku": p["sku"], "location": loc,
+                                                    "before": before, "after": qty, "diff": 0},
+                                           "message": tr(self.lang(), "adjust_same", qty=qty)})
+                if row:
+                    conn.execute("UPDATE stock SET qty=?, updated_at=? WHERE product_id=? AND location=?",
+                                 (qty, now(), p["id"], loc))
+                else:
+                    conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?,?)",
+                                 (p["id"], loc, qty, now()))
+                conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
+                                reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                             ("adjust", p["id"], loc, diff, "", user["user_id"], "STOCKTAKE",
+                              reason, "warehouse", now()))
+                conn.execute("COMMIT")
+                return self.send_json({"ok": True,
+                                       "data": {"sku": p["sku"], "name": p["name"], "location": loc,
+                                                "before": before, "after": qty, "diff": diff},
+                                       "message": tr(self.lang(), "adjust_ok", name=p["name"],
+                                                     before=before, after=qty,
+                                                     diff=("+" + str(diff) if diff > 0 else str(diff)))})
+            except BizError:
+                raise
+            except Exception as e:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise BizError("stock_fail", err=e)
+            finally:
+                conn.close()
 
         if path == "/api/spus":
             user = self.require_login()

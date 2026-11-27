@@ -133,9 +133,10 @@
         <form class="card form" id="inboundForm" data-type="inbound">
           <h3 data-i18n="in.card">新建入库单</h3>
           <label><span data-i18n="sku.label">商品 SKU</span>
-            <div class="row">
-              <input id="inSku" name="sku" data-i18n-ph="sku.placeholder" placeholder="输入或扫码 SKU" required>
+            <div class="row sku-wrap">
+              <input id="inSku" name="sku" data-i18n-ph="sku.placeholder" placeholder="输入或扫码 SKU" autocomplete="off" required>
               <button type="button" class="btn ghost" data-scan="inSku"><span data-i18n="btn.scan">扫码</span></button>
+              <div class="sug" id="inSug" hidden></div>
             </div>
           </label>
           <div class="scan-result" id="inProductInfo" hidden></div>
@@ -159,9 +160,10 @@
         <form class="card form" id="outboundForm" data-type="outbound">
           <h3 data-i18n="out.card">新建出库单</h3>
           <label><span data-i18n="sku.label">商品 SKU</span>
-            <div class="row">
-              <input id="outSku" name="sku" data-i18n-ph="sku.placeholder" placeholder="输入或扫码 SKU" required>
+            <div class="row sku-wrap">
+              <input id="outSku" name="sku" data-i18n-ph="sku.placeholder" placeholder="输入或扫码 SKU" autocomplete="off" required>
               <button type="button" class="btn ghost" data-scan="outSku"><span data-i18n="btn.scan">扫码</span></button>
+              <div class="sug" id="outSug" hidden></div>
             </div>
           </label>
           <div class="scan-result" id="outProductInfo" hidden></div>
@@ -185,6 +187,7 @@
             <option value="" data-i18n="mv.all">全部类型</option>
             <option value="inbound" data-i18n="mv.in">入库</option>
             <option value="outbound" data-i18n="mv.out">出库</option>
+            <option value="adjust" data-i18n="mv.adj">库存调整</option>
           </select>
           <input type="date" id="mvDate">
           <input class="search" id="mvSearch" data-i18n-ph="search.mv" placeholder="SKU / 商品 / 单据号">
@@ -253,6 +256,30 @@
 </div>
 
 <!-- 编辑商品弹窗 -->
+<!-- 调整库存（盘点） -->
+<div class="modal hidden" id="adjustModal">
+  <div class="modal-card form">
+    <h3 data-i18n="modal.adjust">调整库存（盘点）</h3>
+    <p class="muted" id="adjInfo" style="margin:-4px 0 12px;color:#6b7a89;font-size:13px"></p>
+    <label><span data-i18n="loc.label">库位</span><select id="adjLoc"></select></label>
+    <label><span data-i18n="adj.qty">实际库存</span><input id="adjQty" type="number" min="0" step="1" required></label>
+    <label><span data-i18n="adj.reason">调整原因</span>
+      <select id="adjReason">
+        <option value="盘点差异" data-i18n="adj.r1">盘点差异</option>
+        <option value="破损报废" data-i18n="adj.r2">破损报废</option>
+        <option value="退货入库" data-i18n="adj.r3">退货入库</option>
+        <option value="内部领用" data-i18n="adj.r4">内部领用</option>
+        <option value="其他" data-i18n="adj.r5">其他</option>
+      </select>
+    </label>
+    <input type="hidden" id="adjSku">
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="adjustModal" data-i18n="btn.cancel">取消</button>
+      <button type="button" class="btn primary" id="adjSave" data-i18n="adj.save">确认调整</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal hidden" id="qrModal">
   <div class="modal-card qr-card">
     <h3 id="qrTitle" data-i18n="modal.qr">商品二维码</h3>

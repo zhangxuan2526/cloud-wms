@@ -198,6 +198,7 @@ async function renderVariants(spuId) {
             <td data-label="操作">
               <button class="btn ghost mini" onclick="openQr('${esc(p.sku)}','${esc(p.name)}')">${t('btn.qr')}</button>
               ${isAdmin() ? `
+              <button class="btn ghost mini" onclick="openAdjust(${p.id})">${t('btn.adjust')}</button>
               <button class="btn ghost mini" onclick="editProduct(${p.id})">${t('btn.edit')}</button>
               <button class="btn ghost mini danger" onclick="deleteProduct(${p.id},'${esc(p.sku)}')">${t('btn.del')}</button>` : ''}
             </td>
@@ -217,7 +218,7 @@ function toggleSpu(id, silent) {
   if (open) { wrap.classList.remove('hidden'); renderVariants(id); }
   else wrap.classList.add('hidden');
   const btn = document.querySelector(`.spu-row[data-spu="${id}"] .btn.ghost.mini`);
-  if (btn) btn.textContent = open ? '收起' : '规格';
+  if (btn) btn.textContent = open ? t('btn.collapse') : t('btn.variants');
 }
 
 /* ---------- 规格清单（一行 = 颜色 + 尺码 + 数量） ---------- */
@@ -467,6 +468,47 @@ async function deleteProduct(id, sku) {
   loadDashboard();
 }
 
+/* ---------------- SKU 搜索建议（按款号 / 款式名 / 颜色 / 尺码） ---------------- */
+let sugTimer = null;
+function bindSkuSuggest(inputSel, sugSel) {
+  const input = $(inputSel), box = $(sugSel);
+  if (!input || !box) return;
+  const run = () => {
+    const q = input.value.trim();
+    if (!q) { box.hidden = true; box.innerHTML = ''; return; }
+    api('/api/products?q=' + encodeURIComponent(q)).then(r => {
+      if (!r.ok) return;
+      if (!r.data.length) {
+        box.innerHTML = `<div class="sug-empty">${t('sug.none')}</div>`;
+        box.hidden = false;
+        return;
+      }
+      box.innerHTML = r.data.slice(0, 8).map(p => {
+        const spec = [p.color, p.size].filter(Boolean).join(' / ');
+        return `<div class="sug-item" data-sku="${esc(p.sku)}">
+          <b>${esc(p.sku)}</b><span>${esc(p.name)}${spec ? ' · ' + esc(spec) : ''}</span>
+          <span class="sug-qty">${p.total_qty}</span></div>`;
+      }).join('');
+      box.hidden = false;
+      box.querySelectorAll('.sug-item').forEach(el => {
+        el.addEventListener('mousedown', ev => {
+          ev.preventDefault();
+          input.value = el.dataset.sku;
+          box.hidden = true;
+          input.dispatchEvent(new Event('input'));
+        });
+      });
+    });
+  };
+  input.addEventListener('input', () => { clearTimeout(sugTimer); sugTimer = setTimeout(run, 260); });
+  input.addEventListener('focus', () => { if (input.value.trim()) run(); });
+  document.addEventListener('click', ev => {
+    if (ev.target !== input && !box.contains(ev.target)) box.hidden = true;
+  });
+}
+bindSkuSuggest('#inSku', '#inSug');
+bindSkuSuggest('#outSku', '#outSug');
+
 /* ---------------- 库位 / 商品信息 ---------------- */
 async function fillLocations(sel) {
   const el = $(sel);
@@ -572,7 +614,9 @@ async function loadMovements() {
       <td data-label="${t('th.time')}">${esc(m.created_at)}</td>
       <td data-label="${t('th.type')}">${m.type === 'inbound'
         ? `<span class="badge in">${t('mv.in')}</span>`
-        : `<span class="badge out">${t('mv.out')}</span>`}</td>
+        : (m.type === 'outbound'
+           ? `<span class="badge out">${t('mv.out')}</span>`
+           : `<span class="badge">${t('mv.adj')}</span>`)}</td>
       <td data-label="SKU"><b>${esc(m.sku)}</b></td>
       <td data-label="${t('th.product')}">${esc(m.name)}</td>
       <td data-label="${t('th.location')}">${esc(m.location)}</td>
@@ -710,6 +754,58 @@ function debounce(fn, ms) { let t2; return (...a) => { clearTimeout(t2); t2 = se
   if (me.ok) showApp(me.user); else showLogin();
 })();
 
+
+/* ---------------- 库存调整（盘点） ---------------- */
+let adjTarget = null;
+window.openAdjust = async function (productId) {
+  const p = (PROD_CACHE || {})[productId];
+  if (!p) return;
+  if (!isAdmin()) return toast(t('toast.adminOnly'), 'err');
+  adjTarget = p;
+  await fillLocations('#adjLoc');
+  const locSel = $('#adjLoc');
+  const first = (p.locs && p.locs[0]) || null;
+  if (first) locSel.value = first.location;
+  const cur = first ? first.qty : 0;
+  $('#adjQty').value = cur;
+  $('#adjSku').value = p.sku;
+  const spec = [p.color, p.size].filter(Boolean).join(' / ');
+  $('#adjInfo').textContent = `${p.sku} · ${p.name}${spec ? ' · ' + spec : ''}` +
+    (p.locs && p.locs.length ? `（${p.locs.map(l => l.location + ':' + l.qty).join(' · ')}）` : '');
+  $('#adjustModal').classList.remove('hidden');
+};
+
+$('#adjLoc')?.addEventListener('change', () => {
+  if (!adjTarget) return;
+  const loc = $('#adjLoc').value;
+  const hit = (adjTarget.locs || []).find(l => l.location === loc);
+  $('#adjQty').value = hit ? hit.qty : 0;
+});
+
+$('#adjSave')?.addEventListener('click', async () => {
+  if (!adjTarget) return;
+  const body = {
+    sku: $('#adjSku').value,
+    location: $('#adjLoc').value,
+    qty: Number($('#adjQty').value),
+    reason: $('#adjReason').value,
+  };
+  if (!Number.isInteger(body.qty) || body.qty < 0) return toast(t('adjust_qty_bad') || '0 或正整数', 'err');
+  const r = await api('/api/stock/adjust', { method: 'POST', body });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message);
+  $('#adjustModal').classList.add('hidden');
+  adjTarget = null;
+  loadProducts();
+  loadDashboard();
+});
+
+document.querySelectorAll('[data-close]').forEach(btn => {
+  btn.addEventListener('click', () => $('#' + btn.dataset.close)?.classList.add('hidden'));
+});
+document.querySelectorAll('.modal').forEach(m => {
+  m.addEventListener('click', e => { if (e.target === m) m.classList.add('hidden'); });
+});
 
 /* ---------------- 二维码：原页放大 ---------------- */
 window.openQr = function (sku, name) {
