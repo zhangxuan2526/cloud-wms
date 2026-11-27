@@ -224,10 +224,14 @@ function toggleSpu(id, silent) {
 /* ---------- 规格清单（一行 = 颜色 + 尺码 + 数量） ---------- */
 const STD_SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
 
-function sizeOptions(selected) {
-  const list = STD_SIZES.map(z => `<option value="${z}"${z === selected ? ' selected' : ''}>${z}</option>`).join('');
-  return `<option value=""${!selected ? ' selected' : ''}>—</option>${list}`
-    + `<option value="__other"${selected === '__other' ? ' selected' : ''}>${t('size.other')}</option>`;
+/* 尺码：可手打任意值（28 / 29 / 均码 / 5XL），下拉只是快捷候选 */
+const NUM_SIZES = ['26', '27', '28', '29', '30', '31', '32', '33', '34', '36', '38', '40'];
+
+function fillSizeList(extra = []) {
+  const box = $('#sizeList');
+  if (!box) return;
+  const all = [...new Set([...STD_SIZES, ...NUM_SIZES, ...extra.filter(Boolean)])];
+  box.innerHTML = all.map(z => `<option value="${esc(z)}"></option>`).join('');
 }
 
 function addSpecRow(color = '', size = '', qty = 0) {
@@ -236,22 +240,12 @@ function addSpecRow(color = '', size = '', qty = 0) {
   row.className = 'vrow';
   row.innerHTML = `
     <input class="v-color" list="colorList" value="${esc(color)}" placeholder="${t('form.colorPh')}">
-    <span class="v-size-cell">
-      <select class="v-size">${sizeOptions(size)}</select>
-      <input class="v-size-other${size === '__other' ? '' : ' hidden'}" placeholder="${t('form.sizeOtherPh')}">
-    </span>
+    <input class="v-size" list="sizeList" value="${esc(size)}" placeholder="${t('form.sizePh')}">
     <input class="v-qty" type="number" min="0" step="1" value="${Number(qty) || 0}">
     <button type="button" class="v-del" title="${t('btn.del')}">✕</button>`;
   box.appendChild(row);
-  const sel = row.querySelector('.v-size');
-  const other = row.querySelector('.v-size-other');
-  sel.onchange = () => {
-    const on = sel.value === '__other';
-    other.classList.toggle('hidden', !on);
-    if (on) other.focus();
-    updateMatrixTip();
-  };
-  other.oninput = updateMatrixTip;
+  row.querySelector('.v-size').oninput = updateMatrixTip;
+  row.querySelector('.v-color').oninput = updateMatrixTip;
   row.querySelector('.v-del').onclick = () => {
     row.remove();
     if (!$('#vRows').children.length) addSpecRow();
@@ -267,8 +261,7 @@ function specPairs() {
   const seen = new Set();
   document.querySelectorAll('#vRows .vrow').forEach(row => {
     const color = row.querySelector('.v-color').value.trim();
-    const sel = row.querySelector('.v-size').value;
-    const size = sel === '__other' ? row.querySelector('.v-size-other').value.trim() : sel;
+    const size = row.querySelector('.v-size').value.trim();
     const qty = Math.max(0, parseInt(row.querySelector('.v-qty').value || '0', 10) || 0);
     if (!color && !size) return;          // 空行忽略
     const key = color + '|' + size;
@@ -350,12 +343,13 @@ async function openStyleModal(spuId, spuName) {
   $('#vChips').innerHTML = '';
   resetSpecRows();
   $('#styleModal').classList.remove('hidden');
-  if (!spuId) { $('#colorList').innerHTML = ''; return; }
+  if (!spuId) { $('#colorList').innerHTML = ''; fillSizeList(); return; }
 
   const r = await api('/api/spus/' + spuId);
   if (!r.ok) return;
   const v = r.data.variants || [];
   const colors = [...new Set(v.map(x => x.color).filter(Boolean))];
+  fillSizeList(v.map(x => x.size));
   $('#colorList').innerHTML = colors.map(c => `<option value="${esc(c)}"></option>`).join('');
   $('#vChips').innerHTML =
     `<span class="chip-label">${t('style.haveColors')}</span>` +
