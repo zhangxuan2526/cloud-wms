@@ -397,3 +397,15 @@ table.var-table th { color: #6b7a89; font-weight: 600; background: #f1f5f9; }
 
 /* 款式行操作列不换行 */
 #styleTable td:last-child { white-space: nowrap; }
+
+/* 流水表：固定列宽 + 省略号，避免挤出卡片 */
+#mvTable { table-layout: fixed; width: 100%; }
+#mvTable th, #mvTable td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mvTable th:nth-child(1) { width: 152px; }
+#mvTable th:nth-child(2) { width: 74px; }
+#mvTable th:nth-child(3) { width: 118px; }
+#mvTable th:nth-child(5) { width: 76px; }
+#mvTable th:nth-child(6) { width: 56px; }
+#mvTable th:nth-child(7) { width: 58px; }
+#mvTable th:nth-child(8) { width: 112px; }
+#mvTable th:nth-child(9) { width: 148px; }

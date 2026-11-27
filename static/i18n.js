@@ -158,6 +158,22 @@ window.I18N = {
     'th.time': '时间',
     'th.type': '类型',
     'th.batch': '批次',
+    'th.ship': '快递',
+    'quick.title': '用这个条码建档',
+    'quick.spu': '挂到已有款式（可选）',
+    'quick.newStyle': '— 新建款式 —',
+    'quick.name.ph': '新建款式时必填，例如：纯棉短袖T恤',
+    'quick.qty': '入库数量',
+    'quick.save': '建档并入账',
+    'quick.scanTip': '这个条码还没建档，可以直接建档并入库',
+    'quick.open': '用这个条码建档',
+    'toast.needName': '新款式要填款式名称',
+    'scan.manual': '认不出来？直接输入条码 / SKU / 款号',
+    'ship.company': '快递公司',
+    'ship.none': '—（不填）',
+    'ship.other': '其他',
+    'ship.no': '快递单号',
+    'ship.no.ph': '例如 SF1234567890123',
     'th.operator': '操作员',
     'th.remark': '备注',
     'empty.mv': '没有流水记录',
@@ -203,7 +219,7 @@ window.I18N = {
     'toast.loginFail': '登录失败',
     'prompt.name': '商品名称：',
     'prompt.barcode': '商品条码（留空表示不绑定）：',
-    'msg.barcodeHint': '这是商品条码（{code}），系统里还没有绑定。到「商品管理」→ 编辑 → 填条码，或在新增商品时填上，之后扫码就能直接认出来。',
+    'msg.barcodeHint': '这是商品条码（{code}），系统里还没有建档。点下面「用这个条码建档」就能直接入库，以后扫这个条码就认得出。',
     'prompt.safety': '安全库存：',
     'lang.switch': 'EN'
   },
@@ -365,6 +381,22 @@ window.I18N = {
     'th.time': 'Time',
     'th.type': 'Type',
     'th.batch': 'Batch',
+    'th.ship': 'Courier',
+    'quick.title': 'Create product with this barcode',
+    'quick.spu': 'Attach to an existing style (optional)',
+    'quick.newStyle': '— New style —',
+    'quick.name.ph': 'Required for a new style, e.g. Cotton Tee',
+    'quick.qty': 'Inbound qty',
+    'quick.save': 'Create & book in',
+    'quick.scanTip': 'This barcode is not registered yet — create it and book in',
+    'quick.open': 'Create with this barcode',
+    'toast.needName': 'Style name is required for a new style',
+    'scan.manual': 'Can not read it? Type the barcode / SKU / style code',
+    'ship.company': 'Courier company',
+    'ship.none': '— (none)',
+    'ship.other': 'Other',
+    'ship.no': 'Tracking number',
+    'ship.no.ph': 'e.g. SF1234567890123',
     'th.operator': 'Operator',
     'th.remark': 'Remark',
     'empty.mv': 'No movement records',
@@ -408,16 +440,20 @@ window.I18N = {
     'toast.loginFail': 'Sign-in failed',
     'prompt.name': 'Product name: ',
     'prompt.barcode': 'Barcode (leave blank for none): ',
-    'msg.barcodeHint': 'This is a retail barcode ({code}) that is not bound yet. Go to Products → Edit → Barcode (or fill it when adding a product) and scanning will resolve it.',
+    'msg.barcodeHint': 'This barcode ({code}) is not registered yet. Click "Create with this barcode" below to book it in; the barcode will be recognised from then on.',
     'lang.switch': '中文'
   }
 };
 
 window.WMS_LANG = localStorage.getItem('wms_lang') || 'zh';
 
-window.t = function (key) {
+window.t = function (key, vars) {
   const dict = window.I18N[window.WMS_LANG] || window.I18N.zh;
-  return dict[key] !== undefined ? dict[key] : key;
+  let out = dict[key] !== undefined ? dict[key] : key;
+  if (vars) {
+    Object.keys(vars).forEach(k => { out = out.split('{' + k + '}').join(vars[k]); });
+  }
+  return out;
 };
 
 /* 把带 data-i18n / data-i18n-ph / data-i18n-html 的元素全部翻译一遍 */

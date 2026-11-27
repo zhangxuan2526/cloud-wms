@@ -1,7 +1,7 @@
 /* 云端仓库出入货系统 Demo —— 前端逻辑（中英双语） */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const t = (k) => window.t(k);
+const t = (k, v) => window.t(k, v);
 
 /* 单位显示：中文单位在英文界面下转成 pcs / box 等 */
 const UNIT_EN = { '件': 'pcs', '条': 'pcs', '个': 'pcs', '箱': 'box', '包': 'pack', '套': 'set', '台': 'unit' };
@@ -81,6 +81,15 @@ const VIEWS = ['dashboard', 'products', 'inbound', 'outbound', 'movements', 'sca
 function syncAdminUI() {
   const addBtn = $('#addProductBtn');
   if (addBtn) addBtn.style.display = isAdmin() ? '' : 'none';
+  const shipBox = $('#outExpressBox');
+  if (shipBox) {
+    const on = isAdmin();
+    shipBox.classList.toggle('hidden', !on);
+    if (!on) {
+      if ($('#outCourier')) $('#outCourier').value = '';
+      if ($('#outTracking')) $('#outTracking').value = '';
+    }
+  }
 }
 
 function currentView() {
@@ -535,7 +544,10 @@ async function lookupProduct(sku, infoSel, locSel, inputSel) {
     const isBarcode = /^\d{8,14}$/.test(sku);
     info.hidden = false;
     info.innerHTML = `<span style="color:#b91c1c">${esc(r.error)}</span>` +
-      (isBarcode ? `<div style="color:#6b7a89;margin-top:6px">${esc(t('msg.barcodeHint', { code: sku }))}</div>` : '');
+      (isBarcode
+        ? `<div style="color:#6b7a89;margin-top:6px">${esc(t('msg.barcodeHint', { code: sku }))}</div>
+           <div style="margin-top:8px"><button type="button" class="btn ghost mini" onclick="openQuickCreate('${esc(sku)}')">${t('quick.open')}</button></div>`
+        : '');
     return null;
   }
   const p = r.data;
@@ -560,7 +572,7 @@ function loadRecent(type) {
     if (!r.ok) return;
     tbody.innerHTML = r.data.map(m => `
       <tr><td data-label="${t('th.time')}">${esc(m.created_at.slice(5, 16))}</td><td data-label="SKU"><b>${esc(m.sku)}</b> ${esc(m.name)}</td>
-      <td class="num" data-label="${t('th.qty')}">${m.type === 'inbound' ? '+' : '-'}${m.qty}</td><td data-label="${t('th.location')}">${esc(m.location)}</td></tr>`).join('')
+      <td class="num" data-label="${t('th.qty')}">${m.type === 'inbound' ? '+' : (m.type === 'adjust' ? '' : '-')}${m.type === 'adjust' && m.qty > 0 ? '+' : ''}${m.qty}</td><td data-label="${t('th.location')}">${esc(m.location)}</td></tr>`).join('')
       || `<tr><td colspan="4" style="color:#6b7a89">${t('empty.recent')}</td></tr>`;
   });
 }
@@ -571,14 +583,20 @@ async function submitMove(form, type) {
   const qty = form.querySelector('[name=qty]').value;
   const batchEl = form.querySelector('[name=batch]');
   const remarkEl = form.querySelector('[name=remark]');
+  const extra = {};
+  if (type === 'outbound' && isAdmin()) {
+    extra.courier = ($('#outCourier') || {}).value || '';
+    extra.tracking_no = ($('#outTracking') || {}).value || '';
+  }
   const r = await api('/api/movements', {
     method: 'POST',
-    body: { type, sku, location, qty, batch: batchEl ? batchEl.value : '', remark: remarkEl ? remarkEl.value : '' }
+    body: Object.assign({ type, sku, location, qty, batch: batchEl ? batchEl.value : '', remark: remarkEl ? remarkEl.value : '' }, extra)
   });
   if (!r.ok) return toast(r.error, 'err');
   toast(r.message);
   form.querySelector('[name=qty]').value = type === 'inbound' ? 10 : 1;
   if (remarkEl) remarkEl.value = '';
+  if (type === 'outbound' && $('#outTracking')) $('#outTracking').value = '';
   lookupProduct(sku, type === 'inbound' ? '#inProductInfo' : '#outProductInfo',
     type === 'inbound' ? '#inLoc' : '#outLoc',
     type === 'inbound' ? '#inSku' : '#outSku');
@@ -617,8 +635,11 @@ async function loadMovements() {
       <td class="num" data-label="${t('th.qty')}">${m.type === 'inbound' ? '+' : '-'}${m.qty}</td>
       <td data-label="${t('th.batch')}">${esc(m.batch || '-')}</td>
       <td data-label="${t('th.operator')}">${esc(m.operator || '-')}</td>
-      <td data-label="${t('th.remark')}">${esc(m.remark || '-')}</td>
-    </tr>`).join('') || `<tr><td colspan="9" style="color:#6b7a89">${t('empty.mv')}</td></tr>`;
+      <td data-label="${t('th.ship')}">${m.tracking_no
+        ? esc((m.courier || '') + ' ' + m.tracking_no)
+        : '-'}</td>
+      <td data-label="${t('th.remark')}" title="${esc(m.remark || '')}">${esc(m.remark || '-')}</td>
+    </tr>`).join('') || `<tr><td colspan="10" style="color:#6b7a89">${t('empty.mv')}</td></tr>`;
 }
 $('#mvType').addEventListener('change', loadMovements);
 $('#mvDate').addEventListener('change', loadMovements);
@@ -629,15 +650,50 @@ function secureCtxOk() {
   return window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 }
 
+function scanFormats() {
+  const F = window.Html5QrcodeSupportedFormats;
+  if (!F) return undefined;
+  return [F.QR_CODE, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E,
+          F.CODE_128, F.CODE_39, F.ITF, F.CODE_93].filter(v => v !== undefined);
+}
+
 async function startInlineScanner(elId, onText) {
-  const scanner = new Html5Qrcode(elId, { verbose: false });
+  const scanner = new Html5Qrcode(elId, {
+    verbose: false,
+    formatsToSupport: scanFormats(),
+    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+  });
   await scanner.start(
     { facingMode: 'environment' },
-    { fps: 10, qrbox: { width: 220, height: 220 } },
+    {
+      fps: 12,
+      // 一维条码是长条，取景框要宽；二维码也能框住
+      qrbox: (w, h) => ({ width: Math.round(w * 0.9), height: Math.round(Math.min(h * 0.5, 190)) }),
+      aspectRatio: 1.4,
+    },
     (text) => { onText(text, scanner); },
     () => {}
   );
   return scanner;
+}
+
+/** 条码 / SKU 兜底输入框（相机认不出来时用） */
+function scanManualRow(onDone) {
+  return `<div class="row" style="margin-top:10px">
+      <input id="ovManual" autocomplete="off" placeholder="${t('scan.manual')}">
+      <button type="button" class="btn ghost" id="ovManualGo">确定</button>
+    </div>`;
+}
+function bindManualRow(overlay, onDone) {
+  const inp = $('#ovManual', overlay), go = $('#ovManualGo', overlay);
+  if (!inp || !go) return;
+  const fire = () => {
+    const v = inp.value.trim();
+    if (!v) return;
+    onDone(v);
+  };
+  go.addEventListener('click', fire);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fire(); } });
 }
 
 function stopScanner(scanner) {
@@ -656,13 +712,14 @@ $$('[data-scan]').forEach(btn => {
         <h3>${t('scan.modalTitle')}</h3>
         <div id="ovReader" style="width:100%;min-height:240px;border-radius:12px;overflow:hidden;background:#000"></div>
         <p class="hint">${t('scan.modalTip')}</p>
+        ${scanManualRow()}
         <div class="row"><button class="btn ghost" id="ovClose">${t('btn.close')}</button></div>
       </div>`;
     document.body.appendChild(overlay);
     let scanner = null;
     const close = async () => { await stopScanner(scanner); overlay.remove(); };
     $('#ovClose', overlay).addEventListener('click', close);
-    startInlineScanner('ovReader', async (text) => {
+    const accept = async (text) => {
       await close();
       const input = $('#' + btn.dataset.scan);
       input.value = text.trim();
@@ -671,7 +728,9 @@ $$('[data-scan]').forEach(btn => {
       lookupProduct(text.trim(), type === 'inbound' ? '#inProductInfo' : '#outProductInfo',
         type === 'inbound' ? '#inLoc' : '#outLoc',
         type === 'inbound' ? '#inSku' : '#outSku');
-    }).then(s => { scanner = s; }).catch(err => {
+    };
+    bindManualRow(overlay, accept);
+    startInlineScanner('ovReader', accept).then(s => { scanner = s; }).catch(err => {
       overlay.remove();
       toast(t('toast.camFail') + (err && err.message ? err.message : err), 'err');
     });
@@ -711,8 +770,12 @@ window.addEventListener('hashchange', () => { if (pageScanner) { stopScanner(pag
 async function handleScanResult(text) {
   const r = await api('/api/product?sku=' + encodeURIComponent(text));
   if (!r.ok) {
-    $('#scanResult').innerHTML = `<b>${t('check.content')}：</b>${esc(text)}<br><span style="color:#b91c1c">${esc(r.error)}</span>`;
-    $('#scanActions').innerHTML = '';
+    const isBarcode = /^\d{8,14}$/.test(text);
+    $('#scanResult').innerHTML = `<b>${t('check.content')}：</b>${esc(text)}<br><span style="color:#b91c1c">${esc(r.error)}</span>` +
+      (isBarcode ? `<div style="color:#6b7a89;margin-top:8px">${esc(t('quick.scanTip'))}</div>` : '');
+    $('#scanActions').innerHTML = isBarcode
+      ? `<button class="btn primary" onclick="openQuickCreate('${esc(text)}')">${t('quick.open')}</button>`
+      : '';
     return;
   }
   const p = r.data;
@@ -748,6 +811,55 @@ function debounce(fn, ms) { let t2; return (...a) => { clearTimeout(t2); t2 = se
   if (me.ok) showApp(me.user); else showLogin();
 })();
 
+
+/* ---------------- 扫到未知条码：现场建档 ---------------- */
+window.openQuickCreate = async function (barcode) {
+  if (!barcode) return;
+  $('#quickBarcode').textContent = barcode;
+  $('#quickName').value = '';
+  $('#quickColor').value = '';
+  $('#quickSize').value = '';
+  $('#quickQty').value = 1;
+  fillSizeList();
+  await fillLocations('#quickLoc');
+  const spus = await api('/api/spus');
+  const sel = $('#quickSpu');
+  sel.innerHTML = `<option value="">${t('quick.newStyle')}</option>` +
+    ((spus.ok ? spus.data : []).map(s => `<option value="${s.id}">${esc(s.code)} · ${esc(s.name)}</option>`).join(''));
+  $('#quickModal').classList.remove('hidden');
+  setTimeout(() => $('#quickName').focus(), 50);
+};
+
+$('#quickSpu')?.addEventListener('change', () => {
+  const on = !!$('#quickSpu').value;
+  $('#quickName').disabled = on;
+  if (on) $('#quickName').value = '';
+});
+
+$('#quickSave')?.addEventListener('click', async () => {
+  const spuId = $('#quickSpu').value;
+  const name = $('#quickName').value.trim();
+  if (!spuId && !name) return toast(t('toast.needName'), 'err');
+  const body = {
+    barcode: $('#quickBarcode').textContent,
+    spu_id: spuId ? Number(spuId) : null,
+    name,
+    color: $('#quickColor').value.trim(),
+    size: $('#quickSize').value.trim(),
+    qty: Number($('#quickQty').value || 0),
+    location: $('#quickLoc').value,
+  };
+  const r = await api('/api/products/quick', { method: 'POST', body });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message || 'ok');
+  $('#quickModal').classList.add('hidden');
+  if ($('#inSku')) {
+    $('#inSku').value = r.data.sku;
+    lookupProduct(r.data.sku, '#inProductInfo', '#inLoc', '#inSku');
+  }
+  loadProducts();
+  loadDashboard();
+});
 
 /* ---------------- 库存调整（盘点） ---------------- */
 let adjTarget = null;

@@ -144,6 +144,11 @@ def migrate(conn):
         conn.execute("ALTER TABLE spus ADD COLUMN supplier_name TEXT")
     if "supplier_contact" not in spu_cols:
         conn.execute("ALTER TABLE spus ADD COLUMN supplier_contact TEXT")
+    mv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(movements)")]
+    if "courier" not in mv_cols:
+        conn.execute("ALTER TABLE movements ADD COLUMN courier TEXT")
+    if "tracking_no" not in mv_cols:
+        conn.execute("ALTER TABLE movements ADD COLUMN tracking_no TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_spu ON products(spu_id)")
     # 历史数据：每个没有 SPU 的商品，生成一个同名单规格 SPU
@@ -429,7 +434,8 @@ def auto_location(sku, mtype):
         conn.close()
 
 
-def move_stock(user, mtype, sku, location, qty, batch="", remark="", reference_no=None, channel="warehouse"):
+def move_stock(user, mtype, sku, location, qty, batch="", remark="",
+               reference_no=None, channel="warehouse", courier="", tracking_no=""):
     """入库/出库统一入口：写入流水 + 更新库存，全程一个事务"""
     if mtype not in ("inbound", "outbound"):
         raise BizError("type_error")
@@ -469,9 +475,14 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="", reference_n
             conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?,?)",
                          (p["id"], location, new_qty, now()))
 
+        # 快递信息只允许管理员填写；非管理员传了也丢掉
+        if user["role"] != "admin":
+            courier, tracking_no = "", ""
         conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
-                        reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                     (mtype, p["id"], location, qty, batch, user["user_id"], reference_no, remark, channel, now()))
+                        reference_no,remark,channel,created_at,courier,tracking_no)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     (mtype, p["id"], location, qty, batch, user["user_id"], reference_no, remark,
+                      channel, now(), courier or None, tracking_no or None))
         conn.execute("COMMIT")
         return {"sku": p["sku"], "name": p["name"], "location": location,
                 "before": current, "after": new_qty, "qty": qty, "type": mtype}
@@ -620,11 +631,14 @@ class Handler(BaseHTTPRequestHandler):
             if sku.lower().endswith(".png"):
                 sku = sku[:-4]
             conn = db()
-            p = conn.execute("SELECT sku FROM products WHERE sku=?", (sku,)).fetchone()
+            p = conn.execute("SELECT sku, barcode FROM products WHERE sku=?", (sku,)).fetchone()
             conn.close()
             if not p:
                 return self.send_error(404)
-            png = qr.make_png(sku, scale=10)
+            # 条码一致性：有厂商条码（EAN/UPC）时，二维码内容就用条码本身，
+            # 这样扫我们打印的标签 = 扫厂商包装，外部系统也能对得上
+            payload = (p["barcode"] or "").strip() or p["sku"]
+            png = qr.make_png(payload, scale=10)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(png)))
@@ -794,16 +808,18 @@ class Handler(BaseHTTPRequestHandler):
             day = (qs.get("date", [""])[0] or "").strip()
             limit = min(int(qs.get("limit", ["200"])[0] or 200), 500)
             sql = """SELECT m.id, m.type, m.qty, m.location, m.batch, m.reference_no, m.remark,
-                            m.channel, m.created_at, p.sku, p.name, p.unit, u.name AS operator
+                            m.channel, m.created_at, m.courier, m.tracking_no,
+                            p.sku, p.name, p.unit, u.name AS operator
                      FROM movements m JOIN products p ON p.id=m.product_id
                      LEFT JOIN users u ON u.id=m.operator_id WHERE 1=1"""
             args = []
-            if mtype in ("inbound", "outbound"):
+            if mtype in ("inbound", "outbound", "adjust"):
                 sql += " AND m.type=?"
                 args.append(mtype)
             if q:
-                sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR m.reference_no LIKE ?)"
-                args += [f"%{q}%"] * 3
+                sql += (" AND (p.sku LIKE ? OR p.name LIKE ? OR m.reference_no LIKE ?"
+                        " OR COALESCE(m.tracking_no,'') LIKE ?)")
+                args += [f"%{q}%"] * 4
             if day:
                 sql += " AND substr(m.created_at,1,10)=?"
                 args.append(day)
@@ -911,7 +927,9 @@ class Handler(BaseHTTPRequestHandler):
             if not loc and b.get("auto"):
                 loc = auto_location(sku, b.get("type"))
             res = move_stock(user, b.get("type"), sku, loc,
-                             b.get("qty"), b.get("batch") or "", b.get("remark") or "")
+                             b.get("qty"), b.get("batch") or "", b.get("remark") or "",
+                             courier=(b.get("courier") or "").strip(),
+                             tracking_no=(b.get("tracking_no") or "").strip())
             key = "inbound_ok" if res["type"] == "inbound" else "outbound_ok"
             return self.send_json({"ok": True, "data": res,
                                    "message": tr(self.lang(), key, name=res["name"], qty=res["qty"],

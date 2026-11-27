@@ -169,6 +169,23 @@
           <div class="scan-result" id="outProductInfo" hidden></div>
           <label><span data-i18n="loc.label">库位</span><select id="outLoc" name="location" required></select></label>
           <label><span data-i18n="out.qty">出库数量</span><input id="outQty" name="qty" type="number" min="1" value="1" required></label>
+          <div id="outExpressBox" class="hidden">
+            <label><span data-i18n="ship.company">快递公司</span>
+              <select id="outCourier" name="courier">
+                <option value="" data-i18n="ship.none">—</option>
+                <option value="顺丰速运">顺丰速运</option>
+                <option value="京东物流">京东物流</option>
+                <option value="中通快递">中通快递</option>
+                <option value="圆通速递">圆通速递</option>
+                <option value="申通快递">申通快递</option>
+                <option value="韵达快递">韵达快递</option>
+                <option value="邮政EMS">邮政EMS</option>
+                <option value="极兔速递">极兔速递</option>
+                <option value="其他" data-i18n="ship.other">其他</option>
+              </select>
+            </label>
+            <label><span data-i18n="ship.no">快递单号</span><input id="outTracking" name="tracking_no" data-i18n-ph="ship.no.ph" placeholder="例如 SF1234567890123" autocomplete="off"></label>
+          </div>
           <label><span data-i18n="remark">备注（可选）</span><input id="outRemark" name="remark" data-i18n-ph="out.remark.ph" placeholder="例如：客户订单 SO-1024"></label>
           <button class="btn primary block" type="submit" data-i18n="out.submit">确认出库</button>
         </form>
@@ -205,6 +222,7 @@
             <th class="num" data-i18n="th.qty">数量</th>
             <th data-i18n="th.batch">批次</th>
             <th data-i18n="th.operator">操作员</th>
+            <th data-i18n="th.ship">快递</th>
             <th data-i18n="th.remark">备注</th>
           </tr></thead>
           <tbody></tbody>
@@ -276,6 +294,28 @@
     <div class="row end">
       <button type="button" class="btn ghost" data-close="adjustModal" data-i18n="btn.cancel">取消</button>
       <button type="button" class="btn primary" id="adjSave" data-i18n="adj.save">确认调整</button>
+    </div>
+  </div>
+</div>
+
+<!-- 扫到未建档条码：现场建档 -->
+<div class="modal hidden" id="quickModal">
+  <div class="modal-card form">
+    <h3 data-i18n="quick.title">用这个条码建档</h3>
+    <p class="muted" id="quickBarcode" style="margin:-6px 0 12px;color:#0f6b57;font-family:ui-monospace,Menlo,monospace;font-size:13px"></p>
+    <label><span data-i18n="quick.spu">挂到已有款式（可选）</span><select id="quickSpu"></select></label>
+    <label><span data-i18n="form.styleName">款式名称</span><input id="quickName" data-i18n-ph="quick.name.ph" placeholder="新建款式时必填，例如：纯棉短袖T恤"></label>
+    <div class="row2">
+      <label><span data-i18n="th.color">颜色</span><input id="quickColor" placeholder="黑 Black"></label>
+      <label><span data-i18n="th.size">尺码</span><input id="quickSize" list="sizeList" placeholder="M / 28"></label>
+    </div>
+    <div class="row2">
+      <label><span data-i18n="quick.qty">入库数量</span><input id="quickQty" type="number" min="0" step="1" value="1"></label>
+      <label><span data-i18n="loc.label">库位</span><select id="quickLoc"></select></label>
+    </div>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="quickModal" data-i18n="btn.cancel">取消</button>
+      <button type="button" class="btn primary" id="quickSave" data-i18n="quick.save">建档并入账</button>
     </div>
   </div>
 </div>
