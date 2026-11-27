@@ -290,3 +290,23 @@ cd mobile && bash start.sh
 | SPU-1003 | 直筒牛仔长裤 Straight Denim | 深蓝/浅蓝 | 28–32 | 10 |
 
 其中 `6901236346853`（黑 M）、`6901236346860`（白 M）、`6901236346877`（灰 L）三个条码可直接扫码演示。
+
+## 十四、Expo 跨 WiFi 扫码（隧道模式）
+
+隧道模式能跨 WiFi / 4G 扫，前提三件事，缺一个就会报错：
+
+| 条件 | 不满足时的报错 | 修法 |
+|---|---|---|
+| Expo access token | `Couldn't create a signed tunnel URL … not logged in` | expo.dev/settings/access-tokens 生成，写进 `.expo-token` |
+| `@expo/ngrok` 依赖 | `The package @expo/ngrok@^4.1.0 is required to use tunnels` | `cd mobile/wmsapp && npm i -D @expo/ngrok@^4.1.0`（start.sh 会自动装） |
+| 网络能连 ngrok | `ngrok tunnel took too long to connect` | 出口被代理挡了就换网络；Codespaces 可改用 8081 端口 + Expo Go「Enter URL manually」 |
+
+一次性体检：
+
+```bash
+cd mobile && bash start.sh --check
+```
+
+会打印：token 是否有效（含账号名）、ngrok 是否装好、后端 8000 是否在跑、`api.expo.dev` 与 ngrok 两个域名的连通性。
+
+关于"授权"：浏览器里那个 `Allow expo-cli to access your Expo account` 是交互式 OAuth，回调地址是 `localhost:46815`，在 Codespaces / 云主机里回不去，所以永远卡住 —— **不要走 OAuth，直接用 access token**，等价于授权，而且不会过期在演示中途。
