@@ -280,18 +280,22 @@
         <label><span data-i18n="form.contact">联系方式（非必填）</span><input name="supplier_contact" data-i18n-ph="form.contact.ph" placeholder="电话 / 电邮 / 联系人"></label>
       </div>
       <label><span data-i18n="form.unit">单位</span><input name="unit" value="件"></label>
-      <div class="row2">
-        <label><span data-i18n="form.colors">颜色（逗号分隔，可批量粘贴）</span><input name="colors" placeholder="黑,白,藏青"></label>
-        <label><span data-i18n="form.sizes">尺码（点下面快捷按钮或手打）</span><input name="sizes" placeholder="S,M,L"></label>
+      <div class="vhead">
+        <span data-i18n="form.specList">规格清单</span>
+        <em data-i18n="form.specHint">一行 = 一个颜色 + 一个尺码 + 数量</em>
       </div>
-      <div class="chips" id="sizeChips"></div>
-      <label class="hidden" id="sizeOtherWrap"><span data-i18n="form.sizeOther">自定义尺码（Other）</span><input name="size_other" placeholder="例如 38 / 均码 / 5XL"></label>
-      <div class="row2">
-        <label><span data-i18n="form.safetyPer">安全库存 / 规格</span><input name="safety_stock" type="number" min="0" value="0"></label>
-        <label><span data-i18n="form.qtyPer">初始数量 / 规格</span><input name="qty" type="number" min="0" value="0"></label>
+      <div class="vhead-labels">
+        <span data-i18n="th.color">颜色</span>
+        <span data-i18n="th.size">尺码</span>
+        <span data-i18n="th.qty">数量</span>
+        <span></span>
       </div>
+      <div id="vRows"></div>
+      <button type="button" class="btn ghost block" id="addRowBtn" data-i18n="btn.addSpecRow">＋ 再加一组规格</button>
+      <label><span data-i18n="form.safetyPer">安全库存 / 规格</span><input name="safety_stock" type="number" min="0" value="0"></label>
       <label><span data-i18n="form.location">初始库位</span><select name="location"></select></label>
       <div class="chips" id="vChips"></div>
+      <datalist id="colorList"></datalist>
       <p class="matrix-tip" id="matrixTip"></p>
       <div class="row">
         <button type="button" class="btn ghost" id="styleCancel" data-i18n="btn.cancel">取消</button>

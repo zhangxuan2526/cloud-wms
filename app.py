@@ -288,6 +288,9 @@ MSG = {
         "variant_dup": "这款已经有「{color} / {size}」这个规格（{sku}），直接扫码入库就行",
         "matrix_too_big": "一次最多生成 300 个规格",
         "spu_missing": "款式不存在",
+        "spu_deleted": "款式 {code} 已删除",
+        "spu_archived": "款式 {code} 有历史流水，已停用（流水记录保留）",
+        "spu_has_stock": "款式 {code} 还有 {qty} 件库存，先出库清零再删除",
         "sku_name_required": "SKU 和商品名称必填",
         "safety_number": "安全库存必须是数字",
         "sku_exists": "SKU {sku} 已存在",
@@ -324,6 +327,9 @@ MSG = {
         "variant_dup": "This style already has {color} / {size} ({sku}) — scan it to receive stock",
         "matrix_too_big": "At most 300 variants per batch",
         "spu_missing": "Style not found",
+        "spu_deleted": "Style {code} deleted",
+        "spu_archived": "Style {code} has movement history — disabled instead of deleted",
+        "spu_has_stock": "Style {code} still has {qty} in stock — clear it before deleting",
         "sku_name_required": "SKU and product name are required",
         "safety_number": "Safety stock must be a number",
         "sku_exists": "SKU {sku} already exists",
@@ -931,6 +937,43 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, IndexError):
                 return self.send_error(404, "Not Found")
             b = self.body_json()
+
+            # 形态二：pairs = [{color, size, qty, safety_stock, location}] —— 一组一组精确给
+            if isinstance(b.get("pairs"), list):
+                pairs = b["pairs"][:300]
+                conn = db()
+                spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu_id,)).fetchone()
+                if not spu:
+                    conn.close()
+                    return self.send_error(404, "Not Found")
+                barcode = (b.get("barcode") or "").strip()
+                single = len(pairs) == 1
+                if barcode and conn.execute("SELECT 1 FROM products WHERE barcode=?", (barcode,)).fetchone():
+                    conn.close()
+                    raise BizError("barcode_exists", code=barcode)
+                made, skipped, seen = [], 0, set()
+                for it in pairs:
+                    c = str(it.get("color") or "").strip()
+                    z = str(it.get("size") or "").strip()
+                    if (c, z) in seen:
+                        skipped += 1
+                        continue
+                    seen.add((c, z))
+                    dup = conn.execute("""SELECT 1 FROM products WHERE spu_id=? AND status='active'
+                                          AND COALESCE(color,'')=? AND COALESCE(size,'')=?""",
+                                       (spu_id, c, z)).fetchone()
+                    if dup:
+                        skipped += 1
+                        continue
+                    made.append(add_variant(conn, user, spu, c, z, barcode if single else "",
+                                            it.get("safety_stock") or b.get("safety_stock") or 0,
+                                            it.get("qty") or 0,
+                                            (it.get("location") or b.get("location") or "").strip()))
+                conn.close()
+                msg = ("variants_skipped" if skipped else "variants_created")
+                return self.send_json({"ok": True, "data": made, "skipped": skipped,
+                                       "message": tr(self.lang(), msg, n=len(made), k=skipped)})
+
             colors = b.get("colors")
             sizes = b.get("sizes")
             if colors is None and b.get("color"):
@@ -1087,6 +1130,45 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- DELETE ----------
     def route_delete(self):
         path = urlparse(self.path).path
+
+        # 删除整个款式（有库存拒绝；有历史流水则停用）
+        if path.startswith("/api/spus/") and path.count("/") == 3:
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_del")
+            try:
+                spu_id = int(path.split("/")[3])
+            except (ValueError, IndexError):
+                return self.send_error(404, "Not Found")
+            conn = db()
+            spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu_id,)).fetchone()
+            if not spu:
+                conn.close()
+                raise BizError("spu_missing")
+            stock_sum = conn.execute("""SELECT COALESCE(SUM(s.qty),0) q FROM stock s
+                                        JOIN products p ON p.id=s.product_id WHERE p.spu_id=?""",
+                                     (spu_id,)).fetchone()["q"]
+            if stock_sum > 0:
+                conn.close()
+                raise BizError("spu_has_stock", code=spu["code"], qty=stock_sum)
+            pid_rows = conn.execute("SELECT id FROM products WHERE spu_id=?", (spu_id,)).fetchall()
+            moved = 0
+            for r in pid_rows:
+                moved += conn.execute("SELECT COUNT(*) c FROM movements WHERE product_id=?",
+                                      (r["id"],)).fetchone()["c"]
+            if moved:
+                conn.execute("UPDATE products SET status='inactive' WHERE spu_id=?", (spu_id,))
+                conn.execute("UPDATE spus SET status='inactive' WHERE id=?", (spu_id,))
+                conn.close()
+                return self.send_json({"ok": True, "message": tr(self.lang(), "spu_archived", code=spu["code"])})
+            conn.execute("DELETE FROM stock WHERE product_id IN (SELECT id FROM products WHERE spu_id=?)", (spu_id,))
+            conn.execute("DELETE FROM products WHERE spu_id=?", (spu_id,))
+            conn.execute("DELETE FROM spus WHERE id=?", (spu_id,))
+            conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "spu_deleted", code=spu["code"])})
+
         if not path.startswith("/api/products/"):
             return self.send_error(404, "Not Found")
         user = self.require_login()

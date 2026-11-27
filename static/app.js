@@ -155,6 +155,7 @@ async function loadProducts() {
         <button class="btn ghost mini" onclick="toggleSpu(${sp.id})">${SPU_OPEN[sp.id] ? t('btn.collapse') : t('btn.variants')}</button>
         <button class="btn ghost mini" onclick="addVariants(${sp.id},'${esc(sp.name)}')">${t('btn.addVariant')}</button>
         <button class="btn ghost mini" onclick="editStyle(${sp.id})">${t('btn.edit')}</button>
+        <button class="btn ghost mini danger" onclick="deleteStyle(${sp.id},'${esc(sp.code)}')">${t('btn.del')}</button>
       </td>
     </tr>
     <tr class="var-wrap ${SPU_OPEN[sp.id] ? '' : 'hidden'}" data-wrap="${sp.id}"><td colspan="10"></td></tr>`;
@@ -207,58 +208,85 @@ function toggleSpu(id, silent) {
   if (btn) btn.textContent = open ? '收起' : '规格';
 }
 
-/* ---------- 标准尺码快捷选择 ---------- */
+/* ---------- 规格清单（一行 = 颜色 + 尺码 + 数量） ---------- */
 const STD_SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
-let SIZE_OTHER = false;      // 是否启用了 Other 自定义尺码
 
-function sizeList() {
-  return String($('#styleForm').elements.sizes.value || '')
-    .split(/[,，]/).map(x => x.trim()).filter(Boolean);
+function sizeOptions(selected) {
+  const list = STD_SIZES.map(z => `<option value="${z}"${z === selected ? ' selected' : ''}>${z}</option>`).join('');
+  return `<option value=""${!selected ? ' selected' : ''}>—</option>${list}`
+    + `<option value="__other"${selected === '__other' ? ' selected' : ''}>${t('size.other')}</option>`;
 }
-function setSizes(list) {
-  $('#styleForm').elements.sizes.value = [...new Set(list.filter(Boolean))].join(',');
-  paintSizeChips();
+
+function addSpecRow(color = '', size = '', qty = 0) {
+  const box = $('#vRows');
+  const row = document.createElement('div');
+  row.className = 'vrow';
+  row.innerHTML = `
+    <input class="v-color" list="colorList" value="${esc(color)}" placeholder="${t('form.colorPh')}">
+    <span class="v-size-cell">
+      <select class="v-size">${sizeOptions(size)}</select>
+      <input class="v-size-other${size === '__other' ? '' : ' hidden'}" placeholder="${t('form.sizeOtherPh')}">
+    </span>
+    <input class="v-qty" type="number" min="0" step="1" value="${Number(qty) || 0}">
+    <button type="button" class="v-del" title="${t('btn.del')}">✕</button>`;
+  box.appendChild(row);
+  const sel = row.querySelector('.v-size');
+  const other = row.querySelector('.v-size-other');
+  sel.onchange = () => {
+    const on = sel.value === '__other';
+    other.classList.toggle('hidden', !on);
+    if (on) other.focus();
+    updateMatrixTip();
+  };
+  other.oninput = updateMatrixTip;
+  row.querySelector('.v-del').onclick = () => {
+    row.remove();
+    if (!$('#vRows').children.length) addSpecRow();
+    updateMatrixTip();
+  };
+  updateMatrixTip();
+  return row;
+}
+
+/** 当前清单里有效的规格（去重） */
+function specPairs() {
+  const out = [];
+  const seen = new Set();
+  document.querySelectorAll('#vRows .vrow').forEach(row => {
+    const color = row.querySelector('.v-color').value.trim();
+    const sel = row.querySelector('.v-size').value;
+    const size = sel === '__other' ? row.querySelector('.v-size-other').value.trim() : sel;
+    const qty = Math.max(0, parseInt(row.querySelector('.v-qty').value || '0', 10) || 0);
+    if (!color && !size) return;          // 空行忽略
+    const key = color + '|' + size;
+    if (seen.has(key)) return;            // 同表内重复只算一次
+    seen.add(key);
+    out.push({ color, size, qty });
+  });
+  return out;
+}
+
+function updateMatrixTip() {
+  const n = specPairs().length;
+  $('#matrixTip').textContent = n
+    ? t('style.willCreate').replace('{n}', n)
+    : t('style.willEmpty');
+}
+function resetSpecRows() {
+  $('#vRows').innerHTML = '';
+  addSpecRow();
   updateMatrixTip();
 }
-function paintSizeChips() {
-  const cur = sizeList();
-  document.querySelectorAll('#sizeChips .chip[data-size]').forEach(el => {
-    if (el.dataset.size === '__other') el.classList.toggle('on', SIZE_OTHER);
-    else el.classList.toggle('on', cur.includes(el.dataset.size));
-  });
-  $('#sizeOtherWrap').classList.toggle('hidden', !SIZE_OTHER);
-}
-function renderSizeChips() {
-  SIZE_OTHER = false;
-  const box = $('#sizeChips');
-  box.innerHTML = STD_SIZES.map(z => `<button type="button" class="chip" data-size="${z}">${z}</button>`).join('')
-    + `<button type="button" class="chip" data-size="__other">${t('size.other')}</button>`
-    + `<span class="chip-label" style="margin-left:6px">${t('size.pickHint')}</span>`;
-  box.onclick = (e) => {
-    const el = e.target.closest('.chip[data-size]');
-    if (!el) return;
-    const v = el.dataset.size;
-    const cur = sizeList();
-    if (v === '__other') {
-      SIZE_OTHER = !SIZE_OTHER;
-      if (!SIZE_OTHER) {
-        // 关掉 Other：把它之前填的自定义尺码一起清掉
-        $('#styleForm').elements.size_other.value = '';
-        setSizes(cur.filter(x => STD_SIZES.includes(x)));
-        return;
-      }
-      paintSizeChips();
-      $('#styleForm').elements.size_other.focus();
-      return;
-    }
-    setSizes(cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v]);
-  };
-  $('#styleForm').elements.size_other.oninput = () => {
-    const custom = String($('#styleForm').elements.size_other.value || '')
-      .split(/[,，]/).map(x => x.trim()).filter(Boolean);
-    setSizes([...sizeList().filter(x => STD_SIZES.includes(x)), ...custom]);
-  };
-  paintSizeChips();
+
+/* ---------- 删除款式 ---------- */
+async function deleteStyle(spuId, code) {
+  if (state.user.role !== 'admin') return toast(t('toast.adminOnly'), 'err');
+  if (!confirm(t('confirm.delStyle').replace('{code}', code))) return;
+  const r = await api('/api/spus/' + spuId, { method: 'DELETE' });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message || t('style.deleted'));
+  loadProducts();
+  loadDashboard();
 }
 
 /* ---------- 编辑款式（名称/分类/品牌/供应商） ---------- */
@@ -306,47 +334,34 @@ async function openStyleModal(spuId, spuName) {
   f.elements.name.readOnly = !!spuId;
   $('#styleModalTitle').textContent = spuId ? `${spuName} · ${t('btn.addVariant')}` : t('modal.newStyle');
   fillLocations('#styleForm select[name="location"]');
-  renderSizeChips();
-  const chips = $('#vChips');
-  chips.innerHTML = '';
-  updateMatrixTip();
+  $('#vChips').innerHTML = '';
+  resetSpecRows();
   $('#styleModal').classList.remove('hidden');
-  if (!spuId) return;
+  if (!spuId) { $('#colorList').innerHTML = ''; return; }
 
   const r = await api('/api/spus/' + spuId);
   if (!r.ok) return;
   const v = r.data.variants || [];
   const colors = [...new Set(v.map(x => x.color).filter(Boolean))];
-  const sizes = [...new Set(v.map(x => x.size).filter(Boolean))];
-  const has = new Set(v.map(x => (x.color || '') + '|' + (x.size || '')));
-  chips.innerHTML =
+  $('#colorList').innerHTML = colors.map(c => `<option value="${esc(c)}"></option>`).join('');
+  $('#vChips').innerHTML =
     `<span class="chip-label">${t('style.haveColors')}</span>` +
-    (colors.map(c => `<button type="button" class="chip" data-kind="color" data-val="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="chip-label">无</span>') +
-    `<span class="chip-label" style="margin-left:10px">${t('style.haveSizes')}</span>` +
-    (sizes.map(z => `<button type="button" class="chip" data-kind="size" data-val="${esc(z)}">${esc(z)}</button>`).join('') || '<span class="chip-label">无</span>') +
-    `<span class="chip-label" style="width:100%;margin-top:6px">${t('style.chipHint').replace('{n}', v.length)}</span>`;
-  chips.onclick = (e) => {
-    const el = e.target.closest('.chip[data-kind]');
+    (colors.map(c => `<button type="button" class="chip" data-color="${esc(c)}">${esc(c)}</button>`).join('') || '<span class="chip-label">-</span>') +
+    `<span class="chip-label" style="width:100%;margin-top:6px">${t('style.chipHint2').replace('{n}', v.length)}</span>`;
+  $('#vChips').onclick = (e) => {
+    const el = e.target.closest('.chip[data-color]');
     if (!el) return;
-    const field = el.dataset.kind === 'color' ? f.elements.colors : f.elements.sizes;
-    const cur = String(field.value || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
-    if (!cur.includes(el.dataset.val)) cur.push(el.dataset.val);
-    field.value = cur.join(',');
-    el.classList.add('on');
-    updateMatrixTip();
+    // 点已有颜色 → 往当前最后一行填色（没有就新开一行）
+    const rows = document.querySelectorAll('#vRows .vrow');
+    const last = rows[rows.length - 1];
+    if (last && !last.querySelector('.v-color').value.trim()) last.querySelector('.v-color').value = el.dataset.color;
+    else addSpecRow(el.dataset.color);
   };
-  window.__existingSpecs = has;
 }
+
 function addVariants(spuId, name) {
   if (state.user.role !== 'admin') return toast(t('toast.adminOnly'), 'err');
   openStyleModal(spuId, name);
-}
-function updateMatrixTip() {
-  const f = $('#styleForm');
-  const split = (v) => String(v || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
-  const c = Math.max(1, split(f.elements.colors.value).length);
-  const z = Math.max(1, split(f.elements.sizes.value).length);
-  $('#matrixTip').textContent = t('style.willCreate').replace('{n}', c * z).replace('{c}', c).replace('{z}', z);
 }
 $('#productSearch')?.addEventListener('input', debounce(loadProducts, 250));
 
@@ -355,35 +370,33 @@ $('#addProductBtn').addEventListener('click', () => {
   openStyleModal(null, '');
 });
 $('#styleCancel').addEventListener('click', () => $('#styleModal').classList.add('hidden'));
-['colors', 'sizes'].forEach(n => {
-  document.querySelector(`#styleForm [name="${n}"]`).addEventListener('input', updateMatrixTip);
-});
+$('#addRowBtn').addEventListener('click', () => addSpecRow());
 $('#styleForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
-  const split = (v) => String(v || '').split(/[,，]/).map(x => x.trim()).filter(Boolean);
-  const colors = split(f.elements.colors.value);
-  const sizes = split(f.elements.sizes.value);
-  if (!colors.length && !sizes.length) { /* 单规格款式：允许都留空 */ }
-  const payload = {
-    colors, sizes,
-    safety_stock: Number(f.elements.safety_stock.value || 0),
-    qty: Number(f.elements.qty.value || 0),
-    location: f.elements.location.value,
-  };
+  const pairs = specPairs();
+  if (!pairs.length) return toast(t('style.needOneSpec'), 'err');
+  const location = f.elements.location.value;
+  const safety = Number(f.elements.safety_stock.value || 0);
   let spuId = f.elements.spu_id.value;
+
   if (!spuId) {
-    // 先建款式，再生成规格
     const r1 = await api('/api/spus', { method: 'POST', body: {
       name: f.elements.name.value.trim(),
       category: f.elements.category.value.trim(),
       brand: f.elements.brand.value.trim(),
+      supplier_name: f.elements.supplier_name.value.trim(),
+      supplier_contact: f.elements.supplier_contact.value.trim(),
       unit: f.elements.unit.value.trim() || '件',
-    }});
+    } });
     if (!r1.ok) return toast(r1.error, 'err');
     spuId = r1.data.id;
   }
-  const r2 = await api(`/api/spus/${spuId}/variants`, { method: 'POST', body: payload });
+
+  const r2 = await api(`/api/spus/${spuId}/variants`, { method: 'POST', body: {
+    pairs: pairs.map(p => ({ color: p.color, size: p.size, qty: p.qty,
+                             safety_stock: safety, location })),
+  } });
   if (!r2.ok) return toast(r2.error, 'err');
   toast(r2.message || t('toast.saved'));
   $('#styleModal').classList.add('hidden');
@@ -391,6 +404,7 @@ $('#styleForm').addEventListener('submit', async (e) => {
   loadProducts();
   loadDashboard();
 });
+
 
 function editProduct(id) {
   if (state.user.role !== 'admin') return toast(t('toast.adminOnlyEdit'), 'err');
