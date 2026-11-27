@@ -1,0 +1,300 @@
+/* 中英文语言包 + 切换逻辑 */
+window.I18N = {
+  zh: {
+    'app.title': '仓库出入货系统',
+    'app.sub': 'Cloud Warehouse Management · Demo',
+    'login.account': '账号',
+    'login.password': '密码',
+    'login.btn': '登 录',
+    'login.admin': '管理员',
+    'login.operator': '仓务员',
+    'logout': '退出登录',
+
+    'nav.dashboard': '库存看板',
+    'nav.products': '商品管理',
+    'nav.inbound': '入库登记',
+    'nav.outbound': '出库登记',
+    'nav.movements': '库存流水',
+    'nav.scan': '扫码作业',
+
+    'dash.title': '库存看板',
+    'dash.sub': '实时库存与低库存预警',
+    'btn.refresh': '刷新',
+    'kpi.products': '商品种类',
+    'kpi.qty': '库存总量',
+    'kpi.low': '低库存预警',
+    'kpi.today': '今日入库 / 出库',
+    'dash.detail': '库存明细',
+    'search.stock': '搜索 SKU / 名称 / 库位',
+    'th.sku': 'SKU',
+    'th.product': '商品名称',
+    'th.location': '库位',
+    'th.qty': '数量',
+    'th.safety': '安全库存',
+    'th.status': '状态',
+    'th.updated': '更新时间',
+    'th.qr': '二维码',
+    'badge.low': '低库存',
+    'badge.normal': '正常',
+    'empty.stock': '没有匹配的库存记录',
+    'empty.recent': '暂无记录',
+    'scan.modalTitle': '扫码识别商品',
+    'scan.modalTip': '把商品二维码对准摄像头，识别成功后自动带出商品信息。',
+    'btn.close': '关闭',
+
+    'prod.title': '商品管理',
+    'prod.sub': '商品主数据与二维码标签',
+    'prod.add': '+ 新增商品',
+    'prod.list': '商品列表',
+    'search.product': '搜索 SKU / 名称',
+    'th.category': '分类',
+    'th.unit': '单位',
+    'th.total': '总库存',
+    'th.locs': '库位分布',
+    'th.actions': '操作',
+    'btn.qr': '二维码',
+    'btn.edit': '编辑',
+    'empty.product': '还没有商品',
+
+    'in.title': '入库登记',
+    'in.sub': '扫码或选择商品，录入入库数量',
+    'in.card': '新建入库单',
+    'sku.label': '商品 SKU',
+    'sku.placeholder': '输入或扫码 SKU',
+    'btn.scan': '扫码',
+    'loc.label': '库位',
+    'in.qty': '入库数量',
+    'batch': '批次号（可选）',
+    'batch.ph': 'BATCH-0003',
+    'remark': '备注（可选）',
+    'in.remark.ph': '例如：供应商送货',
+    'in.submit': '确认入库',
+    'in.recent': '最近入库记录',
+
+    'out.title': '出库登记',
+    'out.sub': '出库前自动校验库存，库存不足会被拦截',
+    'out.card': '新建出库单',
+    'out.qty': '出库数量',
+    'out.remark.ph': '例如：客户订单 SO-1024',
+    'out.submit': '确认出库',
+    'out.recent': '最近出库记录',
+
+    'mv.title': '库存流水',
+    'mv.sub': '所有出入库动作可追溯',
+    'mv.all': '全部类型',
+    'mv.in': '入库',
+    'mv.out': '出库',
+    'mv.filter': '筛选',
+    'search.mv': 'SKU / 商品 / 单据号',
+    'th.time': '时间',
+    'th.type': '类型',
+    'th.batch': '批次',
+    'th.operator': '操作员',
+    'th.remark': '备注',
+    'empty.mv': '没有流水记录',
+
+    'scan.title': '扫码作业',
+    'scan.sub': '调用摄像头识别商品二维码，自动带出商品信息',
+    'scan.cam': '摄像头扫码',
+    'scan.start': '开启摄像头',
+    'scan.stop': '停止',
+    'scan.tip.html': '提示：浏览器要求 <b>https 或 localhost</b> 才能调用摄像头；扫码失败可直接手输 SKU 兜底。',
+    'scan.result': '识别结果',
+    'scan.none': '还没有扫码',
+    'scan.toIn': '去入库',
+    'scan.toOut': '去出库',
+    'check.content': '识别内容',
+    'check.product': '商品',
+    'check.total': '总库存',
+    'check.locs': '库位分布',
+    'check.none': '无库存',
+
+    'modal.add': '新增商品',
+    'form.sku': 'SKU 编码',
+    'form.name': '商品名称',
+    'form.name.ph': '例如：蓝牙音箱',
+    'form.category': '分类',
+    'form.category.ph': '电子产品',
+    'form.unit': '单位',
+    'form.safety': '安全库存',
+    'btn.cancel': '取消',
+    'btn.save': '保存',
+
+    'toast.adminOnly': '只有管理员可以新增商品',
+    'toast.adminOnlyEdit': '只有管理员可以修改商品',
+    'toast.saved': '已保存',
+    'toast.scanned': '已识别：',
+    'toast.camFail': '无法打开摄像头：',
+    'toast.secure': '浏览器只允许在 https 或 localhost 下调用摄像头',
+    'toast.needLogin': '请先登录',
+    'toast.loginFail': '登录失败',
+    'prompt.name': '商品名称：',
+    'prompt.safety': '安全库存：',
+    'lang.switch': 'EN'
+  },
+
+  en: {
+    'app.title': 'Warehouse In/Out System',
+    'app.sub': 'Cloud Warehouse Management · Demo',
+    'login.account': 'Username',
+    'login.password': 'Password',
+    'login.btn': 'Sign in',
+    'login.admin': 'Admin',
+    'login.operator': 'Operator',
+    'logout': 'Sign out',
+
+    'nav.dashboard': 'Dashboard',
+    'nav.products': 'Products',
+    'nav.inbound': 'Inbound',
+    'nav.outbound': 'Outbound',
+    'nav.movements': 'Stock Movements',
+    'nav.scan': 'Scanner',
+
+    'dash.title': 'Stock Dashboard',
+    'dash.sub': 'Live stock levels and low-stock alerts',
+    'btn.refresh': 'Refresh',
+    'kpi.products': 'Products',
+    'kpi.qty': 'Total Stock',
+    'kpi.low': 'Low Stock Alerts',
+    'kpi.today': 'Inbound / Outbound Today',
+    'dash.detail': 'Stock Details',
+    'search.stock': 'Search SKU / name / location',
+    'th.sku': 'SKU',
+    'th.product': 'Product',
+    'th.location': 'Location',
+    'th.qty': 'Qty',
+    'th.safety': 'Safety Stock',
+    'th.status': 'Status',
+    'th.updated': 'Updated',
+    'th.qr': 'QR Code',
+    'badge.low': 'Low',
+    'badge.normal': 'Normal',
+    'empty.stock': 'No matching stock records',
+    'empty.recent': 'No records',
+    'scan.modalTitle': 'Scan Product QR',
+    'scan.modalTip': 'Point the camera at the product QR code; details will be filled in automatically.',
+    'btn.close': 'Close',
+
+    'prod.title': 'Product Management',
+    'prod.sub': 'Product master data and QR labels',
+    'prod.add': '+ New Product',
+    'prod.list': 'Product List',
+    'search.product': 'Search SKU / name',
+    'th.category': 'Category',
+    'th.unit': 'Unit',
+    'th.total': 'Total Qty',
+    'th.locs': 'Locations',
+    'th.actions': 'Actions',
+    'btn.qr': 'QR Code',
+    'btn.edit': 'Edit',
+    'empty.product': 'No products yet',
+
+    'in.title': 'Inbound',
+    'in.sub': 'Scan or select a product, then enter the quantity',
+    'in.card': 'New Inbound Order',
+    'sku.label': 'Product SKU',
+    'sku.placeholder': 'Type or scan SKU',
+    'btn.scan': 'Scan',
+    'loc.label': 'Location',
+    'in.qty': 'Inbound Qty',
+    'batch': 'Batch No. (optional)',
+    'batch.ph': 'BATCH-0003',
+    'remark': 'Remark (optional)',
+    'in.remark.ph': 'e.g. supplier delivery',
+    'in.submit': 'Confirm Inbound',
+    'in.recent': 'Recent Inbound',
+
+    'out.title': 'Outbound',
+    'out.sub': 'Stock is validated before outbound; insufficient stock is blocked',
+    'out.card': 'New Outbound Order',
+    'out.qty': 'Outbound Qty',
+    'out.remark.ph': 'e.g. customer order SO-1024',
+    'out.submit': 'Confirm Outbound',
+    'out.recent': 'Recent Outbound',
+
+    'mv.title': 'Stock Movements',
+    'mv.sub': 'Every stock change is traceable',
+    'mv.all': 'All Types',
+    'mv.in': 'Inbound',
+    'mv.out': 'Outbound',
+    'mv.filter': 'Filter',
+    'search.mv': 'SKU / product / reference',
+    'th.time': 'Time',
+    'th.type': 'Type',
+    'th.batch': 'Batch',
+    'th.operator': 'Operator',
+    'th.remark': 'Remark',
+    'empty.mv': 'No movement records',
+
+    'scan.title': 'Scanner',
+    'scan.sub': 'Use the camera to read product QR codes and auto-fill details',
+    'scan.cam': 'Camera Scanner',
+    'scan.start': 'Start Camera',
+    'scan.stop': 'Stop',
+    'scan.tip.html': 'Note: browsers only allow camera access on <b>https or localhost</b>. If scanning fails, type the SKU manually.',
+    'scan.result': 'Scan Result',
+    'scan.none': 'Nothing scanned yet',
+    'scan.toIn': 'Go to Inbound',
+    'scan.toOut': 'Go to Outbound',
+    'check.content': 'Scanned',
+    'check.product': 'Product',
+    'check.total': 'Total Stock',
+    'check.locs': 'Locations',
+    'check.none': 'No stock',
+
+    'modal.add': 'New Product',
+    'form.sku': 'SKU Code',
+    'form.name': 'Product Name',
+    'form.name.ph': 'e.g. Bluetooth Speaker',
+    'form.category': 'Category',
+    'form.category.ph': 'Electronics',
+    'form.unit': 'Unit',
+    'form.safety': 'Safety Stock',
+    'btn.cancel': 'Cancel',
+    'btn.save': 'Save',
+
+    'toast.adminOnly': 'Only an admin can add products',
+    'toast.adminOnlyEdit': 'Only an admin can edit products',
+    'toast.saved': 'Saved',
+    'toast.scanned': 'Scanned: ',
+    'toast.camFail': 'Cannot open camera: ',
+    'toast.secure': 'Camera is only available on https or localhost',
+    'toast.needLogin': 'Please sign in',
+    'toast.loginFail': 'Sign-in failed',
+    'prompt.name': 'Product name: ',
+    'prompt.safety': 'Safety stock: ',
+    'lang.switch': '中文'
+  }
+};
+
+window.WMS_LANG = localStorage.getItem('wms_lang') || 'zh';
+
+window.t = function (key) {
+  const dict = window.I18N[window.WMS_LANG] || window.I18N.zh;
+  return dict[key] !== undefined ? dict[key] : key;
+};
+
+/* 把带 data-i18n / data-i18n-ph / data-i18n-html 的元素全部翻译一遍 */
+window.applyI18n = function () {
+  document.documentElement.lang = window.WMS_LANG === 'en' ? 'en' : 'zh-HK';
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    el.textContent = window.t(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+    el.placeholder = window.t(el.dataset.i18nPh);
+  });
+  document.querySelectorAll('[data-i18n-html]').forEach(el => {
+    el.innerHTML = window.t(el.dataset.i18nHtml);
+  });
+  document.querySelectorAll('[data-lang-toggle]').forEach(el => {
+    el.textContent = window.t('lang.switch');
+  });
+};
+
+window.setLang = function (lang) {
+  window.WMS_LANG = lang === 'en' ? 'en' : 'zh';
+  localStorage.setItem('wms_lang', window.WMS_LANG);
+  document.cookie = 'lang=' + window.WMS_LANG + ';path=/;max-age=31536000';
+  window.applyI18n();
+  if (window.onLangChanged) window.onLangChanged();
+};

@@ -1,0 +1,139 @@
+# 云端仓库出入货管理系统 · 基础 Demo
+
+FYP 前期可运行 Demo：**登录 + 商品 + 入库 + 出库 + 库存看板 + 库存流水 + 二维码 / 摄像头扫码 + 中英文切换**
+纯 Python 标准库实现，**不需要 pip install 任何东西**，数据库用 SQLite 单文件。
+
+---
+
+## 一、怎么跑（3 步）
+
+```bash
+cd warehouse-demo
+python3 app.py
+```
+
+然后浏览器打开 **http://localhost:8000**
+
+| 角色 | 账号 | 密码 | 权限 |
+|---|---|---|---|
+| 管理员 Admin | `admin` | `admin123` | 商品管理 + 出入库 + 查看全部 |
+| 仓务员 Operator | `keeper` | `keeper123` | 入库 / 出库 / 查库存，不能改商品 |
+
+> 首次运行会自动新建 `warehouse.db` 并写入演示数据（6 个商品、4 个库位、若干流水）。
+> 想重置数据：删掉 `warehouse.db` 再启动即可。
+
+---
+
+## 二、Demo 里能演示什么
+
+1. **登录鉴权**：Session + Cookie，密码 PBKDF2 加盐哈希，角色权限区分
+2. **库存看板**：商品数 / 库存总量 / 低库存预警 / 今日出入库；低于安全库存标红
+3. **商品管理**：新增商品（管理员）、编辑安全库存、查看/下载商品二维码
+4. **入库登记**：选商品 → 库位 → 数量，提交后库存增加 + 写入流水
+5. **出库登记**：库存不足直接拦截（不会扣成负数），事务保证流水与库存一致
+6. **库存流水**：按类型 / 日期 / SKU 筛选，记录操作员、批次、备注
+7. **二维码**：每个商品一个 QR（内容 = SKU），商品页缩略图、可下载打印
+8. **摄像头扫码**：网页直接调摄像头识别 QR → 自动带出商品信息 → 一键跳转入库/出库
+9. **中英文切换**：右上/左侧「EN / 中文」按钮一键切换；菜单、表头、按钮、占位提示、报错信息、库位名称、单位（件→pcs）全部跟着变，选择记在浏览器里，下次打开还是上次的语言
+
+> 摄像头注意：浏览器只允许在 **https 或 localhost** 下调用摄像头。演示请用 `localhost` 打开；
+> 上线到 AWS 后配 HTTPS 域名即可在手机上扫。扫码失败时可用手输 SKU 兜底，答辩不会翻车。
+
+---
+
+## 三、文件结构
+
+```
+warehouse-demo/
+├── app.py                     # 后端：路由 / API / 业务逻辑（纯标准库）
+├── qr.py                      # 二维码生成器（自己实现的 QR 编码 + PNG 输出，无依赖）
+├── warehouse.db               # SQLite 数据库（首次运行自动生成）
+├── templates/index.html       # 前端单页（登录 + 6 个功能视图）
+├── static/style.css           # 样式
+├── static/app.js              # 前端逻辑（fetch 调 API）
+├── static/i18n.js             # 中英双语语言包 + 切换逻辑（t() / applyI18n()）
+└── static/vendor/html5-qrcode.min.js   # 摄像头扫码库（已本地化，断网可用）
+```
+
+---
+
+## 四、数据库表（对应报告 ER 图）
+
+| 表 | 作用 | 关键字段 |
+|---|---|---|
+| `users` | 用户 | username, password_hash, role(admin/operator) |
+| `products` | 商品 | sku(唯一), name, unit, safety_stock, status |
+| `locations` | 库位 | code(A-01), description(中文), description_en(英文) |
+| `stock` | 当前库存 | product_id, location, qty（product_id+location 唯一） |
+| `movements` | 库存流水 | type(inbound/outbound), qty, batch, operator_id, reference_no, channel |
+
+设计要点（答辩可讲）：
+- **库存变动一律写 `movements` 流水**，任何时刻可复盘，不直接改库存数字
+- 入库 / 出库在同一个 **SQLite 事务（BEGIN IMMEDIATE）** 里完成，失败回滚
+- `movements.channel` 预留：现在是 `warehouse`，以后对接 C 端电商订单可写客户渠道，做 B/C 库存统一
+- `movements.reference_no` 预留：以后存外部订单号，做幂等与追溯
+
+---
+
+## 五、接口一览（以后对接客户系统就用这套）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/login` | 登录 |
+| GET | `/api/me` | 当前登录用户 |
+| GET | `/api/products` | 商品列表（?q= 搜索） |
+| POST | `/api/products` | 新增商品（仅管理员） |
+| PUT | `/api/products/<id>` | 修改商品（仅管理员） |
+| GET | `/api/product?sku=` | 按 SKU 查商品 + 各库位库存 |
+| GET | `/api/stock` | 库存明细 |
+| GET | `/api/summary` | 看板统计 |
+| GET | `/api/locations` | 库位列表 |
+| POST | `/api/movements` | 出入库（body: type/sku/location/qty/batch/remark） |
+| GET | `/api/movements` | 流水查询（type/date/q） |
+| GET | `/qr/<sku>.png` | 商品二维码图片 |
+
+---
+
+## 六、下一步（对应毕设路线）
+
+1. 换 MySQL / PostgreSQL（改 `db()` 连接，业务代码不动）
+2. 后端拆成独立 REST API + JWT（给外部客户对接）
+3. 写 Dockerfile + docker-compose，本地先容器化
+4. 上 AWS：ECS Fargate 跑容器、RDS 存数据、S3 存二维码图片、CloudWatch 收日志
+5. 报告里补：架构图、ER 图、出入库流程图、测试用例表、开源组件引用（html5-qrcode）
+6. 多语言扩展：`static/i18n.js` 里按 `zh / en` 的结构再加 `zh-HK / ja` 即可，后端 `MSG` 表同样加一份
+
+---
+
+## 七、上 GitHub / 上云（真后端，不是静态页）
+
+仓库里已经放好部署所需文件：
+
+| 文件 | 作用 |
+|---|---|
+| `Dockerfile` | 容器镜像，`python3 -m` 零依赖，直接跑 `app.py` |
+| `render.yaml` | Render 免费 Web Service 的声明式配置（Docker 部署，新加坡区） |
+| `requirements.txt` | 空占位（本项目没有第三方依赖） |
+| `.gitignore` / `.dockerignore` | 排除 `warehouse.db`、缓存、压缩包 |
+
+**本地跑（有后端、有数据库）**
+
+```bash
+git clone <你的仓库地址> && cd warehouse-demo
+python3 app.py            # 打开 http://localhost:8000
+```
+
+**上线拿一个公网链接（免费）**
+
+1. 打开 https://render.com ，用 GitHub 账号登录
+2. New → Blueprint → 选这个仓库，Render 会自动读 `render.yaml`
+3. 部署完成后得到一个 `https://cloud-wms-xxxx.onrender.com` 的地址，就是真后端跑起来的系统
+
+注意事项（写报告可以直接讲）：
+- Render 免费实例**闲置会休眠**，第一访问慢 20–50 秒，唤醒后就正常
+- 免费实例的文件系统**是临时的**：重新部署 / 重启后 SQLite 会回到初始种子数据。想长期存数据要换成 Render Disk（付费）或接 RDS/Neon Postgres——这也是报告里"从 Demo 到生产"的演进点
+- 摄像头扫码需要 **HTTPS**，Render 默认给 https，所以在手机上扫码是能用的；本地只有 `localhost` 能开摄像头
+
+**数据库换云（可选，报告里当扩展）**
+
+改 `app.py` 里的 `db()` 连接（sqlite3 → psycopg），SQL 基本不用动，业务代码零改动。

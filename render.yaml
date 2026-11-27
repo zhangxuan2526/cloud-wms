@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: cloud-wms
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: 8000
+      - key: TZ
+        value: Asia/Hong_Kong

@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+warehouse.db
+data/
+*.zip
+screenshots/
+README.md

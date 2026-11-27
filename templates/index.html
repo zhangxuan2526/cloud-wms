@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>云端仓库出入货管理系统</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- ================= 登录 ================= -->
+<div id="loginScreen" class="login-wrap">
+  <form class="login-card" id="loginForm" autocomplete="off">
+    <button type="button" class="lang-btn" data-lang-toggle onclick="setLang(WMS_LANG==='en'?'zh':'en')">EN</button>
+    <div class="brand">
+      <div class="brand-logo">W</div>
+      <div>
+        <h1 data-i18n="app.title">仓库出入货系统</h1>
+        <p data-i18n="app.sub">Cloud Warehouse Management · Demo</p>
+      </div>
+    </div>
+    <label><span data-i18n="login.account">账号</span><input id="username" value="admin" required></label>
+    <label><span data-i18n="login.password">密码</span><input id="password" type="password" value="admin123" required></label>
+    <button class="btn primary block" type="submit" data-i18n="login.btn">登 录</button>
+    <div class="hint">
+      <span data-i18n="login.admin">管理员</span> <b>admin / admin123</b><br>
+      <span data-i18n="login.operator">仓务员</span> <b>keeper / keeper123</b>
+    </div>
+  </form>
+</div>
+
+<!-- ================= 主应用 ================= -->
+<div id="app" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand small">
+      <div class="brand-logo">W</div>
+      <div><h2 data-i18n="app.title">仓库系统</h2><p id="whoami"></p></div>
+    </div>
+    <nav>
+      <a href="#dashboard" data-view="dashboard" class="active"><span>▦</span><em data-i18n="nav.dashboard">库存看板</em></a>
+      <a href="#products" data-view="products"><span>▤</span><em data-i18n="nav.products">商品管理</em></a>
+      <a href="#inbound" data-view="inbound"><span>↓</span><em data-i18n="nav.inbound">入库登记</em></a>
+      <a href="#outbound" data-view="outbound"><span>↑</span><em data-i18n="nav.outbound">出库登记</em></a>
+      <a href="#movements" data-view="movements"><span>≡</span><em data-i18n="nav.movements">库存流水</em></a>
+      <a href="#scan" data-view="scan"><span>▣</span><em data-i18n="nav.scan">扫码作业</em></a>
+    </nav>
+    <button class="btn ghost block" data-lang-toggle onclick="setLang(WMS_LANG==='en'?'zh':'en')">EN</button>
+    <button class="btn ghost block" id="logoutBtn" data-i18n="logout">退出登录</button>
+  </aside>
+
+  <main class="main">
+
+    <!-- 库存看板 -->
+    <section id="view-dashboard" class="view">
+      <header class="view-head">
+        <div><h2 data-i18n="dash.title">库存看板</h2><p data-i18n="dash.sub">实时库存与低库存预警</p></div>
+        <button class="btn ghost" onclick="loadDashboard()" data-i18n="btn.refresh">刷新</button>
+      </header>
+      <div class="kpis">
+        <div class="kpi"><span data-i18n="kpi.products">商品种类</span><b id="kpiProducts">-</b></div>
+        <div class="kpi"><span data-i18n="kpi.qty">库存总量</span><b id="kpiQty">-</b></div>
+        <div class="kpi danger"><span data-i18n="kpi.low">低库存预警</span><b id="kpiLow">-</b></div>
+        <div class="kpi"><span data-i18n="kpi.today">今日入库 / 出库</span><b id="kpiToday">-</b></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h3 data-i18n="dash.detail">库存明细</h3>
+          <input class="search" id="stockSearch" data-i18n-ph="search.stock" placeholder="搜索 SKU / 名称 / 库位">
+        </div>
+        <div class="table-wrap"><table id="stockTable">
+          <thead><tr>
+            <th data-i18n="th.sku">SKU</th>
+            <th data-i18n="th.product">商品名称</th>
+            <th data-i18n="th.location">库位</th>
+            <th class="num" data-i18n="th.qty">数量</th>
+            <th class="num" data-i18n="th.safety">安全库存</th>
+            <th data-i18n="th.status">状态</th>
+            <th data-i18n="th.updated">更新时间</th>
+            <th data-i18n="th.qr">二维码</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- 商品管理 -->
+    <section id="view-products" class="view hidden">
+      <header class="view-head">
+        <div><h2 data-i18n="prod.title">商品管理</h2><p data-i18n="prod.sub">商品主数据与二维码标签</p></div>
+        <button class="btn primary" id="addProductBtn" data-i18n="prod.add">+ 新增商品</button>
+      </header>
+      <div class="card">
+        <div class="card-head"><h3 data-i18n="prod.list">商品列表</h3>
+          <input class="search" id="productSearch" data-i18n-ph="search.product" placeholder="搜索 SKU / 名称"></div>
+        <div class="table-wrap"><table id="productTable">
+          <thead><tr>
+            <th data-i18n="th.sku">SKU</th>
+            <th data-i18n="th.product">商品名称</th>
+            <th data-i18n="th.category">分类</th>
+            <th data-i18n="th.unit">单位</th>
+            <th class="num" data-i18n="th.total">总库存</th>
+            <th class="num" data-i18n="th.safety">安全库存</th>
+            <th data-i18n="th.locs">库位分布</th>
+            <th data-i18n="th.actions">操作</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- 入库 -->
+    <section id="view-inbound" class="view hidden">
+      <header class="view-head"><div><h2 data-i18n="in.title">入库登记</h2><p data-i18n="in.sub">扫码或选择商品，录入入库数量</p></div></header>
+      <div class="grid2">
+        <form class="card form" id="inboundForm" data-type="inbound">
+          <h3 data-i18n="in.card">新建入库单</h3>
+          <label><span data-i18n="sku.label">商品 SKU</span>
+            <div class="row">
+              <input id="inSku" name="sku" data-i18n-ph="sku.placeholder" placeholder="输入或扫码 SKU" required>
+              <button type="button" class="btn ghost" data-scan="inSku"><span data-i18n="btn.scan">扫码</span></button>
+            </div>
+          </label>
+          <div class="scan-result" id="inProductInfo" hidden></div>
+          <label><span data-i18n="loc.label">库位</span><select id="inLoc" name="location" required></select></label>
+          <label><span data-i18n="in.qty">入库数量</span><input id="inQty" name="qty" type="number" min="1" value="10" required></label>
+          <label><span data-i18n="batch">批次号（可选）</span><input id="inBatch" name="batch" data-i18n-ph="batch.ph" placeholder="BATCH-0003"></label>
+          <label><span data-i18n="remark">备注（可选）</span><input id="inRemark" name="remark" data-i18n-ph="in.remark.ph" placeholder="例如：供应商送货"></label>
+          <button class="btn primary block" type="submit" data-i18n="in.submit">确认入库</button>
+        </form>
+        <div class="card">
+          <h3 data-i18n="in.recent">最近入库记录</h3>
+          <div class="table-wrap small"><table id="recentInbound"><tbody></tbody></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 出库 -->
+    <section id="view-outbound" class="view hidden">
+      <header class="view-head"><div><h2 data-i18n="out.title">出库登记</h2><p data-i18n="out.sub">出库前自动校验库存，库存不足会被拦截</p></div></header>
+      <div class="grid2">
+        <form class="card form" id="outboundForm" data-type="outbound">
+          <h3 data-i18n="out.card">新建出库单</h3>
+          <label><span data-i18n="sku.label">商品 SKU</span>
+            <div class="row">
+              <input id="outSku" name="sku" data-i18n-ph="sku.placeholder" placeholder="输入或扫码 SKU" required>
+              <button type="button" class="btn ghost" data-scan="outSku"><span data-i18n="btn.scan">扫码</span></button>
+            </div>
+          </label>
+          <div class="scan-result" id="outProductInfo" hidden></div>
+          <label><span data-i18n="loc.label">库位</span><select id="outLoc" name="location" required></select></label>
+          <label><span data-i18n="out.qty">出库数量</span><input id="outQty" name="qty" type="number" min="1" value="1" required></label>
+          <label><span data-i18n="remark">备注（可选）</span><input id="outRemark" name="remark" data-i18n-ph="out.remark.ph" placeholder="例如：客户订单 SO-1024"></label>
+          <button class="btn primary block" type="submit" data-i18n="out.submit">确认出库</button>
+        </form>
+        <div class="card">
+          <h3 data-i18n="out.recent">最近出库记录</h3>
+          <div class="table-wrap small"><table id="recentOutbound"><tbody></tbody></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 流水 -->
+    <section id="view-movements" class="view hidden">
+      <header class="view-head"><div><h2 data-i18n="mv.title">库存流水</h2><p data-i18n="mv.sub">所有出入库动作可追溯</p></div>
+        <div class="filters">
+          <select id="mvType">
+            <option value="" data-i18n="mv.all">全部类型</option>
+            <option value="inbound" data-i18n="mv.in">入库</option>
+            <option value="outbound" data-i18n="mv.out">出库</option>
+          </select>
+          <input type="date" id="mvDate">
+          <input class="search" id="mvSearch" data-i18n-ph="search.mv" placeholder="SKU / 商品 / 单据号">
+          <button class="btn ghost" onclick="loadMovements()" data-i18n="mv.filter">筛选</button>
+        </div>
+      </header>
+      <div class="card">
+        <div class="table-wrap"><table id="mvTable">
+          <thead><tr>
+            <th data-i18n="th.time">时间</th>
+            <th data-i18n="th.type">类型</th>
+            <th data-i18n="th.sku">SKU</th>
+            <th data-i18n="th.product">商品名称</th>
+            <th data-i18n="th.location">库位</th>
+            <th class="num" data-i18n="th.qty">数量</th>
+            <th data-i18n="th.batch">批次</th>
+            <th data-i18n="th.operator">操作员</th>
+            <th data-i18n="th.remark">备注</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- 扫码 -->
+    <section id="view-scan" class="view hidden">
+      <header class="view-head"><div><h2 data-i18n="scan.title">扫码作业</h2><p data-i18n="scan.sub">调用摄像头识别商品二维码，自动带出商品信息</p></div></header>
+      <div class="grid2">
+        <div class="card">
+          <h3 data-i18n="scan.cam">摄像头扫码</h3>
+          <div id="reader" class="reader"></div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn primary" id="startScan" data-i18n="scan.start">开启摄像头</button>
+            <button class="btn ghost" id="stopScan" disabled data-i18n="scan.stop">停止</button>
+          </div>
+          <p class="hint" data-i18n-html="scan.tip.html">提示：浏览器要求 <b>https 或 localhost</b> 才能调用摄像头；扫码失败可直接手输 SKU 兜底。</p>
+        </div>
+        <div class="card">
+          <h3 data-i18n="scan.result">识别结果</h3>
+          <div id="scanResult" class="scan-result big" data-i18n="scan.none">还没有扫码</div>
+          <div class="row" id="scanActions" style="margin-top:14px"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- 新增商品弹窗 -->
+<div class="modal hidden" id="productModal">
+  <div class="modal-card">
+    <h3 data-i18n="modal.add">新增商品</h3>
+    <form id="productForm" class="form">
+      <label><span data-i18n="form.sku">SKU 编码</span><input name="sku" placeholder="SKU-1007" required></label>
+      <label><span data-i18n="form.name">商品名称</span><input name="name" data-i18n-ph="form.name.ph" placeholder="例如：蓝牙音箱" required></label>
+      <label><span data-i18n="form.category">分类</span><input name="category" data-i18n-ph="form.category.ph" placeholder="电子产品"></label>
+      <label><span data-i18n="form.unit">单位</span><input name="unit" value="件"></label>
+      <label><span data-i18n="form.safety">安全库存</span><input name="safety_stock" type="number" min="0" value="10"></label>
+      <div class="row">
+        <button type="button" class="btn ghost" id="cancelProduct" data-i18n="btn.cancel">取消</button>
+        <button type="submit" class="btn primary" data-i18n="btn.save">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/vendor/html5-qrcode.min.js"></script>
+<script src="/static/i18n.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

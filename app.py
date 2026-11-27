@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+"""
+云端仓库出入货管理系统 —— 基础 Demo
+- 纯 Python 标准库（无需 pip install 任何东西）
+- SQLite 单文件数据库
+- 登录 / 商品 / 入库 / 出库 / 库存看板 / 流水 / 二维码
+运行：python3 app.py     然后浏览器打开 http://localhost:8000
+"""
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs, unquote
+
+import qr
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.environ.get("WMS_DB") or os.path.join(BASE_DIR, "warehouse.db")
+os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+PORT = int(os.environ.get("PORT", 8000))
+
+SESSIONS = {}          # sid -> {user_id, username, role, name}
+LOW_STOCK_SQL = "s.qty < p.safety_stock"
+
+
+# ---------------------------------------------------------------- 数据库
+def db():
+    conn = sqlite3.connect(DB_PATH, isolation_level=None, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'operator',
+    name TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sku TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT,
+    unit TEXT DEFAULT '件',
+    safety_stock INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'active',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    description TEXT,
+    description_en TEXT
+);
+CREATE TABLE IF NOT EXISTS stock (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    location TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    UNIQUE (product_id, location)
+);
+CREATE TABLE IF NOT EXISTS movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,               -- inbound / outbound
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    location TEXT NOT NULL,
+    qty INTEGER NOT NULL,
+    batch TEXT,
+    operator_id INTEGER REFERENCES users(id),
+    reference_no TEXT,
+    remark TEXT,
+    channel TEXT DEFAULT 'warehouse',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mv_time ON movements(created_at);
+"""
+
+
+def hash_pw(pw: str, salt: str = None):
+    salt = salt or secrets.token_hex(8)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 120000)
+    return f"{salt}${dk.hex()}"
+
+
+def check_pw(pw: str, stored: str) -> bool:
+    try:
+        salt, _ = stored.split("$", 1)
+    except ValueError:
+        return False
+    return secrets.compare_digest(hash_pw(pw, salt), stored)
+
+
+def now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def init_db(force=False):
+    if force and os.path.exists(DB_PATH):
+        os.remove(DB_PATH)
+    conn = db()
+    conn.executescript(SCHEMA)
+    if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] == 0:
+        seed(conn)
+    conn.close()
+
+
+def seed(conn):
+    t = now()
+    conn.execute("INSERT INTO users(username,password_hash,role,name,created_at) VALUES(?,?,?,?,?)",
+                 ("admin", hash_pw("admin123"), "admin", "管理员 Admin", t))
+    conn.execute("INSERT INTO users(username,password_hash,role,name,created_at) VALUES(?,?,?,?,?)",
+                 ("keeper", hash_pw("keeper123"), "operator", "仓务员 Ah Wai", t))
+
+    for code, desc, desc_en in (("A-01", "A区 第1排", "Zone A · Row 1"), ("A-02", "A区 第2排", "Zone A · Row 2"),
+                                ("A-03", "A区 第3排", "Zone A · Row 3"), ("B-01", "B区 第1排", "Zone B · Row 1")):
+        conn.execute("INSERT INTO locations(code,description,description_en) VALUES(?,?,?)", (code, desc, desc_en))
+
+    products = [
+        ("SKU-1001", "无线鼠标 Wireless Mouse", "电子产品", "件", 30),
+        ("SKU-1002", "机械键盘 Mechanical Keyboard", "电子产品", "件", 20),
+        ("SKU-1003", "USB-C 数据线 1m", "配件", "条", 50),
+        ("SKU-1004", "显示器支架 Monitor Arm", "配件", "件", 10),
+        ("SKU-1005", "无线充电器 Charger", "电子产品", "件", 25),
+        ("SKU-1006", "收纳箱 Storage Box", "仓储耗材", "个", 40),
+    ]
+    for sku, name, cat, unit, safe in products:
+        conn.execute("INSERT INTO products(sku,name,category,unit,safety_stock,status,created_at) VALUES(?,?,?,?,?,'active',?)",
+                     (sku, name, cat, unit, safe, t))
+
+    seed_stock = [("SKU-1001", "A-01", 120), ("SKU-1002", "A-01", 86), ("SKU-1003", "A-02", 240),
+                  ("SKU-1004", "B-01", 8), ("SKU-1005", "A-03", 15), ("SKU-1006", "B-01", 64)]
+    for sku, loc, qty in seed_stock:
+        pid = conn.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()["id"]
+        conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?,?)",
+                     (pid, loc, qty, t))
+        conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
+                        reference_no,remark,channel,created_at) VALUES('inbound',?,?,?,?,1,NULL,?, 'warehouse',?)""",
+                     (pid, loc, qty, "BATCH-0001", "初始库存盘点 Stock take",
+                      (datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S")))
+
+    # 造几笔近几天的出入库，让仪表盘有数据
+    pid3 = conn.execute("SELECT id FROM products WHERE sku='SKU-1003'").fetchone()["id"]
+    pid1 = conn.execute("SELECT id FROM products WHERE sku='SKU-1001'").fetchone()["id"]
+    for i, (p, loc, q, typ) in enumerate([(pid1, "A-01", 5, "outbound"), (pid3, "A-02", 20, "outbound"),
+                                          (pid1, "A-01", 30, "inbound")]):
+        conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
+                        reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,2,?,?,'warehouse',?)""",
+                     (typ, p, loc, q, "BATCH-0002", "SO-1000%d" % i, "演示数据 Demo",
+                      (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d %H:%M:%S")))
+
+
+# ---------------------------------------------------------------- 业务逻辑
+class BizError(Exception):
+    """带 key 的业务异常，由 handler 按当前语言翻译"""
+    def __init__(self, key, **params):
+        self.key = key
+        self.params = params
+        super().__init__(key)
+
+
+# ---------------------------------------------------------------- 多语言文案
+MSG = {
+    "zh": {
+        "type_error": "类型错误",
+        "qty_int": "数量必须是整数",
+        "qty_positive": "数量必须大于 0",
+        "need_location": "请选择库位",
+        "product_missing": "商品 {sku} 不存在或已停用",
+        "insufficient": "库存不足：{name} 在 {loc} 只有 {have} {unit}，无法出库 {want}",
+        "stock_fail": "库存操作失败：{err}",
+        "bad_request": "请求格式错误",
+        "login_required": "请先登录",
+        "server_error": "服务器错误：{err}",
+        "login_failed": "账号或密码错误",
+        "admin_add": "只有管理员可以新增商品",
+        "admin_edit": "只有管理员可以修改商品",
+        "sku_name_required": "SKU 和商品名称必填",
+        "safety_number": "安全库存必须是数字",
+        "sku_exists": "SKU {sku} 已存在",
+        "product_added": "商品 {sku} 已新增",
+        "product_absent": "商品不存在",
+        "product_not_found": "找不到商品 {sku}",
+        "saved": "已保存",
+        "inbound_ok": "入库成功：{name} {qty}，库存 {before} → {after}",
+        "outbound_ok": "出库成功：{name} {qty}，库存 {before} → {after}",
+    },
+    "en": {
+        "type_error": "Invalid movement type",
+        "qty_int": "Quantity must be an integer",
+        "qty_positive": "Quantity must be greater than 0",
+        "need_location": "Please select a location",
+        "product_missing": "Product {sku} does not exist or is inactive",
+        "insufficient": "Insufficient stock: {name} only has {have} {unit} at {loc}, cannot issue {want}",
+        "stock_fail": "Stock operation failed: {err}",
+        "bad_request": "Invalid request body",
+        "login_required": "Please sign in first",
+        "server_error": "Server error: {err}",
+        "login_failed": "Incorrect username or password",
+        "admin_add": "Only an admin can add products",
+        "admin_edit": "Only an admin can edit products",
+        "sku_name_required": "SKU and product name are required",
+        "safety_number": "Safety stock must be a number",
+        "sku_exists": "SKU {sku} already exists",
+        "product_added": "Product {sku} has been added",
+        "product_absent": "Product not found",
+        "product_not_found": "Product {sku} not found",
+        "saved": "Saved",
+        "inbound_ok": "Inbound OK: {name} {qty}, stock {before} → {after}",
+        "outbound_ok": "Outbound OK: {name} {qty}, stock {before} → {after}",
+    },
+}
+
+
+UNIT_EN = {"件": "pcs", "条": "pcs", "个": "pcs", "箱": "box", "包": "pack", "套": "set", "台": "unit"}
+
+
+def tr(lang, key, **params):
+    table = MSG.get(lang) or MSG["zh"]
+    if lang == "en" and "unit" in params:
+        params["unit"] = UNIT_EN.get(params["unit"], params["unit"])
+    if key not in table:
+        table = MSG["zh"]
+    try:
+        return table[key].format(**params)
+    except Exception:
+        return table.get(key, key)
+
+
+
+
+def move_stock(user, mtype, sku, location, qty, batch="", remark="", reference_no=None, channel="warehouse"):
+    """入库/出库统一入口：写入流水 + 更新库存，全程一个事务"""
+    if mtype not in ("inbound", "outbound"):
+        raise BizError("type_error")
+    try:
+        qty = int(qty)
+    except (TypeError, ValueError):
+        raise BizError("qty_int")
+    if qty <= 0:
+        raise BizError("qty_positive")
+    if not location:
+        raise BizError("need_location")
+
+    conn = db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        p = conn.execute("SELECT * FROM products WHERE sku=? AND status='active'", (sku,)).fetchone()
+        if not p:
+            conn.execute("ROLLBACK")
+            raise BizError("product_missing", sku=sku)
+
+        row = conn.execute("SELECT qty FROM stock WHERE product_id=? AND location=?",
+                           (p["id"], location)).fetchone()
+        current = row["qty"] if row else 0
+
+        if mtype == "outbound" and current < qty:
+            conn.execute("ROLLBACK")
+            raise BizError("insufficient", name=p["name"], loc=location, have=current,
+                                 unit=p["unit"], want=qty)
+
+        new_qty = current + qty if mtype == "inbound" else current - qty
+        if row:
+            conn.execute("UPDATE stock SET qty=?, updated_at=? WHERE product_id=? AND location=?",
+                         (new_qty, now(), p["id"], location))
+        else:
+            conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?,?)",
+                         (p["id"], location, new_qty, now()))
+
+        conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
+                        reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                     (mtype, p["id"], location, qty, batch, user["user_id"], reference_no, remark, channel, now()))
+        conn.execute("COMMIT")
+        return {"sku": sku, "name": p["name"], "location": location,
+                "before": current, "after": new_qty, "qty": qty, "type": mtype}
+    except BizError:
+        raise
+    except Exception as e:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise BizError("stock_fail", err=e)
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- HTTP
+def json_bytes(obj):
+    return json.dumps(obj, ensure_ascii=False).encode("utf-8")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "WMSDemo/1.0"
+    protocol_version = "HTTP/1.1"
+
+    # ---------- 工具 ----------
+    def log_message(self, fmt, *args):
+        pass
+
+    def lang(self):
+        l = self._cookie().get("lang", "zh")
+        return l if l in ("zh", "en") else "zh"
+
+    def current_user(self):
+        sid = self._cookie().get("sid")
+        return SESSIONS.get(sid) if sid else None
+
+    def _cookie(self):
+        raw = self.headers.get("Cookie", "")
+        out = {}
+        for part in raw.split(";"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                out[k.strip()] = v.strip()
+        return out
+
+    def send_json(self, obj, code=200, extra_headers=None):
+        body = json_bytes(obj)
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, path, ctype):
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            self.send_error(404, "Not Found")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            raise BizError("bad_request")
+
+    def require_login(self):
+        u = self.current_user()
+        if not u:
+            self.send_json({"ok": False, "error": tr(self.lang(), "login_required")}, 401)
+            return None
+        return u
+
+    # ---------- 路由 ----------
+    def do_GET(self):
+        try:
+            self.route_get()
+        except BizError as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
+        except BrokenPipeError:
+            pass
+        except Exception as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+
+    def do_POST(self):
+        try:
+            self.route_post()
+        except BizError as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
+        except Exception as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+
+    def do_PUT(self):
+        try:
+            self.route_put()
+        except BizError as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
+        except Exception as e:
+            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+
+    # ---------- GET ----------
+    def route_get(self):
+        u = urlparse(self.path)
+        path, qs = u.path, parse_qs(u.query)
+
+        if path == "/" or path == "/index.html":
+            return self.send_file(os.path.join(BASE_DIR, "templates", "index.html"), "text/html; charset=utf-8")
+
+        if path.startswith("/static/"):
+            rel = path[len("/static/"):]
+            full = os.path.normpath(os.path.join(BASE_DIR, "static", rel))
+            if not full.startswith(os.path.join(BASE_DIR, "static")):
+                return self.send_error(403)
+            ctype = {"css": "text/css", "js": "application/javascript", "png": "image/png",
+                     "svg": "image/svg+xml", "ico": "image/x-icon"}.get(full.rsplit(".", 1)[-1], "application/octet-stream")
+            return self.send_file(full, ctype + ("; charset=utf-8" if "text" in ctype or "javascript" in ctype else ""))
+
+        if path.startswith("/qr/"):
+            sku = unquote(path[len("/qr/"):])
+            if sku.lower().endswith(".png"):
+                sku = sku[:-4]
+            conn = db()
+            p = conn.execute("SELECT sku FROM products WHERE sku=?", (sku,)).fetchone()
+            conn.close()
+            if not p:
+                return self.send_error(404)
+            png = qr.make_png(sku, scale=10)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            if qs.get("download"):
+                self.send_header("Content-Disposition", f'attachment; filename="{sku}.png"')
+            self.end_headers()
+            self.wfile.write(png)
+            return
+
+        # ---- API ----
+        if path == "/api/me":
+            user = self.current_user()
+            return self.send_json({"ok": True, "user": user} if user else {"ok": False})
+
+        if path == "/api/products":
+            if not self.require_login():
+                return
+            q = (qs.get("q", [""])[0] or "").strip()
+            conn = db()
+            sql = """SELECT p.*, COALESCE(SUM(s.qty),0) AS total_qty,
+                            COALESCE(GROUP_CONCAT(s.location || ':' || s.qty), '') AS locs
+                     FROM products p LEFT JOIN stock s ON s.product_id = p.id
+                     WHERE p.status='active'"""
+            args = []
+            if q:
+                sql += " AND (p.sku LIKE ? OR p.name LIKE ?)"
+                args += [f"%{q}%", f"%{q}%"]
+            sql += " GROUP BY p.id ORDER BY p.sku"
+            rows = [dict(r) for r in conn.execute(sql, args)]
+            conn.close()
+            return self.send_json({"ok": True, "data": rows})
+
+        if path == "/api/stock":
+            if not self.require_login():
+                return
+            q = (qs.get("q", [""])[0] or "").strip()
+            conn = db()
+            sql = """SELECT p.sku, p.name, p.unit, p.safety_stock, s.location, s.qty, s.updated_at,
+                            CASE WHEN s.qty < p.safety_stock THEN 1 ELSE 0 END AS low
+                     FROM stock s JOIN products p ON p.id = s.product_id
+                     WHERE p.status='active'"""
+            args = []
+            if q:
+                sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR s.location LIKE ?)"
+                args += [f"%{q}%"] * 3
+            sql += " ORDER BY low DESC, p.sku, s.location"
+            rows = [dict(r) for r in conn.execute(sql, args)]
+            conn.close()
+            return self.send_json({"ok": True, "data": rows})
+
+        if path == "/api/summary":
+            if not self.require_login():
+                return
+            conn = db()
+            products = conn.execute("SELECT COUNT(*) c FROM products WHERE status='active'").fetchone()["c"]
+            total = conn.execute("SELECT COALESCE(SUM(qty),0) s FROM stock").fetchone()["s"]
+            low = conn.execute(f"""SELECT COUNT(*) c FROM stock s JOIN products p ON p.id=s.product_id
+                                   WHERE p.status='active' AND {LOW_STOCK_SQL}""").fetchone()["c"]
+            today = datetime.now().strftime("%Y-%m-%d")
+            tin = conn.execute("SELECT COALESCE(SUM(qty),0) s FROM movements WHERE type='inbound' AND substr(created_at,1,10)=?",
+                               (today,)).fetchone()["s"]
+            tout = conn.execute("SELECT COALESCE(SUM(qty),0) s FROM movements WHERE type='outbound' AND substr(created_at,1,10)=?",
+                                (today,)).fetchone()["s"]
+            conn.close()
+            return self.send_json({"ok": True, "data": {"products": products, "total_qty": total,
+                                                        "low_stock": low, "today_in": tin, "today_out": tout}})
+
+        if path == "/api/locations":
+            if not self.require_login():
+                return
+            conn = db()
+            rows = [dict(r) for r in conn.execute("SELECT * FROM locations ORDER BY code")]
+            conn.close()
+            return self.send_json({"ok": True, "data": rows})
+
+        if path == "/api/product":
+            if not self.require_login():
+                return
+            sku = (qs.get("sku", [""])[0] or "").strip()
+            conn = db()
+            p = conn.execute("SELECT * FROM products WHERE sku=? AND status='active'", (sku,)).fetchone()
+            if not p:
+                conn.close()
+                return self.send_json({"ok": False, "error": tr(self.lang(), "product_not_found", sku=sku)}, 404)
+            locs = [dict(r) for r in conn.execute(
+                "SELECT location, qty FROM stock WHERE product_id=? AND qty>0 ORDER BY location", (p["id"],))]
+            total = sum(l["qty"] for l in locs)
+            conn.close()
+            d = dict(p)
+            d["locs"] = locs
+            d["total_qty"] = total
+            d["low"] = total < d["safety_stock"]
+            return self.send_json({"ok": True, "data": d})
+
+        if path == "/api/movements":
+            if not self.require_login():
+                return
+            mtype = (qs.get("type", [""])[0] or "").strip()
+            q = (qs.get("q", [""])[0] or "").strip()
+            day = (qs.get("date", [""])[0] or "").strip()
+            limit = min(int(qs.get("limit", ["200"])[0] or 200), 500)
+            sql = """SELECT m.id, m.type, m.qty, m.location, m.batch, m.reference_no, m.remark,
+                            m.channel, m.created_at, p.sku, p.name, p.unit, u.name AS operator
+                     FROM movements m JOIN products p ON p.id=m.product_id
+                     LEFT JOIN users u ON u.id=m.operator_id WHERE 1=1"""
+            args = []
+            if mtype in ("inbound", "outbound"):
+                sql += " AND m.type=?"
+                args.append(mtype)
+            if q:
+                sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR m.reference_no LIKE ?)"
+                args += [f"%{q}%"] * 3
+            if day:
+                sql += " AND substr(m.created_at,1,10)=?"
+                args.append(day)
+            sql += " ORDER BY m.id DESC LIMIT ?"
+            args.append(limit)
+            conn = db()
+            rows = [dict(r) for r in conn.execute(sql, args)]
+            conn.close()
+            return self.send_json({"ok": True, "data": rows})
+
+        return self.send_error(404, "Not Found")
+
+    # ---------- POST ----------
+    def route_post(self):
+        path = urlparse(self.path).path
+
+        if path == "/api/login":
+            b = self.body_json()
+            conn = db()
+            u = conn.execute("SELECT * FROM users WHERE username=?", ((b.get("username") or "").strip(),)).fetchone()
+            conn.close()
+            if not u or not check_pw(b.get("password") or "", u["password_hash"]):
+                raise BizError("login_failed")
+            sid = secrets.token_urlsafe(24)
+            SESSIONS[sid] = {"user_id": u["id"], "username": u["username"], "role": u["role"], "name": u["name"]}
+            return self.send_json({"ok": True, "user": SESSIONS[sid]},
+                                  extra_headers={"Set-Cookie": f"sid={sid}; Path=/; HttpOnly; SameSite=Lax"})
+
+        if path == "/api/logout":
+            sid = self._cookie().get("sid")
+            SESSIONS.pop(sid, None)
+            return self.send_json({"ok": True}, extra_headers={"Set-Cookie": "sid=; Path=/; Max-Age=0"})
+
+        if path == "/api/movements":
+            user = self.require_login()
+            if not user:
+                return
+            b = self.body_json()
+            res = move_stock(user, b.get("type"), (b.get("sku") or "").strip(), b.get("location"),
+                             b.get("qty"), b.get("batch") or "", b.get("remark") or "")
+            key = "inbound_ok" if res["type"] == "inbound" else "outbound_ok"
+            return self.send_json({"ok": True, "data": res,
+                                   "message": tr(self.lang(), key, name=res["name"], qty=res["qty"],
+                                                 before=res["before"], after=res["after"])})
+
+        if path == "/api/products":
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            b = self.body_json()
+            sku = (b.get("sku") or "").strip().upper()
+            name = (b.get("name") or "").strip()
+            if not sku or not name:
+                raise BizError("sku_name_required")
+            try:
+                safety = int(b.get("safety_stock") or 0)
+            except ValueError:
+                raise BizError("safety_number")
+            conn = db()
+            try:
+                conn.execute("""INSERT INTO products(sku,name,category,unit,safety_stock,status,created_at)
+                                VALUES(?,?,?,?,?,'active',?)""",
+                             (sku, name, b.get("category") or "", b.get("unit") or "件", safety, now()))
+            except sqlite3.IntegrityError:
+                conn.close()
+                raise BizError("sku_exists", sku=sku)
+            conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "product_added", sku=sku)})
+
+        return self.send_error(404, "Not Found")
+
+    # ---------- PUT ----------
+    def route_put(self):
+        path = urlparse(self.path).path
+        if path.startswith("/api/products/"):
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_edit")
+            pid = int(path.rsplit("/", 1)[-1])
+            b = self.body_json()
+            conn = db()
+            p = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+            if not p:
+                conn.close()
+                raise BizError("product_absent")
+            conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=? WHERE id=?""",
+                         (b.get("name") or p["name"], b.get("category") or p["category"],
+                          b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]), pid))
+            conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
+        return self.send_error(404, "Not Found")
+
+
+def main():
+    init_db()
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print("=" * 56)
+    print("  云端仓库出入货管理系统 Demo 已启动")
+    print(f"  打开浏览器： http://localhost:{PORT}")
+    print("  管理员 admin / admin123     仓务员 keeper / keeper123")
+    print("=" * 56)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止")
+
+
+if __name__ == "__main__":
+    main()
