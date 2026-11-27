@@ -130,7 +130,10 @@
 
     <!-- 入库 -->
     <section id="view-inbound" class="view hidden">
-      <header class="view-head"><div><h2 data-i18n="in.title">入库登记</h2><p data-i18n="in.sub">扫码或选择商品，录入入库数量</p></div></header>
+      <header class="view-head">
+        <div><h2 data-i18n="in.title">入库登记</h2><p data-i18n="in.sub">扫码或选择商品，录入入库数量</p></div>
+        <div class="filters"><button type="button" class="btn ghost" id="inAddSpecBtn" data-i18n="in.addSpec">＋ 新颜色/尺码直接入库</button></div>
+      </header>
       <div class="grid2">
         <form class="card form" id="inboundForm" data-type="inbound">
           <h3 data-i18n="in.card">新建入库单</h3>
@@ -358,6 +361,30 @@
     <div class="row end">
       <button type="button" class="btn ghost" data-close="myPwdModal" data-i18n="btn.cancel">取消</button>
       <button type="button" class="btn primary" id="pwdSave" data-i18n="btn.save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 入库页直接加规格并入库 -->
+<div class="modal hidden" id="iasModal">
+  <div class="modal-card form">
+    <h3 data-i18n="ias.title">新颜色 / 新尺码直接入库</h3>
+    <label><span data-i18n="ias.style">款式</span>
+      <select id="iasSpu"></select>
+    </label>
+    <label id="iasNameWrap"><span data-i18n="form.styleName">款式名称</span><input id="iasName" data-i18n-ph="ias.name.ph" placeholder="新建款式时必填"></label>
+    <div class="row2">
+      <label><span data-i18n="th.color">颜色</span><input id="iasColor" data-i18n-ph="form.colorPh" placeholder="黑 Black，多个用逗号"></label>
+      <label><span data-i18n="th.size">尺码</span><input id="iasSize" list="sizeList" data-i18n-ph="form.sizePh" placeholder="S / 28，多个用逗号"></label>
+    </div>
+    <div class="row2">
+      <label><span data-i18n="ias.qty">每个组合数量</span><input id="iasQty" type="number" min="1" step="1" value="10"></label>
+      <label><span data-i18n="loc.label">库位</span><select id="iasLoc"></select></label>
+    </div>
+    <p class="matrix-tip" id="iasTip"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="iasModal" data-i18n="btn.cancel">取消</button>
+      <button type="button" class="btn primary" id="iasSave" data-i18n="ias.save">生成并入库</button>
     </div>
   </div>
 </div>

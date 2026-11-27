@@ -952,6 +952,80 @@ function debounce(fn, ms) { let t2; return (...a) => { clearTimeout(t2); t2 = se
 })();
 
 
+/* ---------------- 入库页：新颜色/尺码直接入库 ---------------- */
+let IAS_SPUS = [];
+
+function iasPairs() {
+  const colors = splitMulti($('#iasColor').value);
+  const sizes = splitMulti($('#iasSize').value);
+  const qty = Math.max(1, parseInt($('#iasQty').value || '10', 10) || 10);
+  const cs = colors.length ? colors : [''];
+  const zs = sizes.length ? sizes : [''];
+  const out = [];
+  cs.forEach(c => zs.forEach(z => out.push({ color: c, size: z, qty })));
+  return out;
+}
+
+function iasTip() {
+  const pairs = iasPairs();
+  const tip = $('#iasTip');
+  if (!pairs.length) { tip.textContent = t('style.willEmpty'); return; }
+  const n = pairs.length;
+  const qty = pairs[0].qty;
+  const sample = pairs.slice(0, 3).map(p => [p.color, p.size].filter(Boolean).join('/')).join('、');
+  tip.textContent = t('ias.preview', { n, qty: n * qty }) + '：' + sample + (n > 3 ? '…' : '');
+}
+
+window.openInAddSpecs = async function () {
+  if (!isAdmin()) return toast(t('toast.adminOnly'), 'err');
+  $('#iasName').value = '';
+  $('#iasColor').value = '';
+  $('#iasSize').value = '';
+  $('#iasQty').value = 10;
+  fillSizeList();
+  await fillLocations('#iasLoc');
+  const r = await api('/api/spus');
+  IAS_SPUS = r.ok ? r.data : [];
+  $('#iasSpu').innerHTML = `<option value="">${t('ias.newStyle')}</option>` +
+    IAS_SPUS.map(x => `<option value="${x.id}">${esc(x.code)} · ${esc(x.name)}</option>`).join('');
+  $('#iasModal').classList.remove('hidden');
+  iasTip();
+  setTimeout(() => $('#iasColor').focus(), 60);
+};
+
+$('#inAddSpecBtn')?.addEventListener('click', openInAddSpecs);
+$('#iasSpu')?.addEventListener('change', () => {
+  const on = !$('#iasSpu').value;
+  $('#iasNameWrap').classList.toggle('hidden', !on);
+});
+['#iasColor', '#iasSize', '#iasQty'].forEach(sel => {
+  $(sel)?.addEventListener('input', iasTip);
+});
+
+$('#iasSave')?.addEventListener('click', async () => {
+  const spuId = $('#iasSpu').value;
+  const name = $('#iasName').value.trim();
+  const pairs = iasPairs();
+  if (!spuId && !name) return toast(t('ias.needStyle'), 'err');
+  if (!pairs.length || (!pairs[0].color && !pairs[0].size)) return toast(t('ias.needAny'), 'err');
+  const loc = $('#iasLoc').value;
+  let sid = spuId ? Number(spuId) : null;
+  if (!sid) {
+    const cr = await api('/api/spus', { method: 'POST', body: { name, category: '', brand: '', unit: '件' } });
+    if (!cr.ok) return toast(cr.error, 'err');
+    sid = cr.data.id;
+  }
+  const r = await api('/api/spus/' + sid + '/variants', {
+    method: 'POST',
+    body: { pairs, location: loc, safety_stock: 0 },
+  });
+  if (!r.ok) return toast(r.error, 'err');
+  toast(r.message || t('ias.done', { n: pairs.length }));
+  $('#iasModal').classList.add('hidden');
+  loadProducts();
+  loadDashboard();
+});
+
 /* ---------------- 扫到未知条码：现场建档 ---------------- */
 window.openQuickCreate = async function (barcode) {
   if (!barcode) return;
