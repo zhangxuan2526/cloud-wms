@@ -434,3 +434,44 @@ table.var-table th { color: #6b7a89; font-weight: 600; background: #f1f5f9; }
 #inCartonRows .c-qty { width:100%; }
 #inNewBox .vrow { grid-template-columns:1fr 1fr 96px 28px; }
 #inCartonInfo { margin-bottom:8px; }
+
+/* 条码列 */
+.bc { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; }
+.bc.miss { color:#98a6b5; }
+.linkbtn.mini { font-size:12px; padding:0; margin-left:6px; }
+.hint.err { color:#b91c1c; }
+
+/* ---------- 3PL portal ---------- */
+.btn.sm{padding:5px 10px;font-size:12px;border-radius:8px}
+.btn.danger{color:var(--danger,#b91c1c);border-color:#f3c9c9;background:#fff}
+.muted{color:var(--muted,#6b7a89)}
+.muted.small,.small{font-size:11.5px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:640px){.two{grid-template-columns:1fr}}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.pill.grey{background:#eef2f6;color:#475569}
+.pill.blue{background:#dbeafe;color:#1e40af}
+.pill.indigo{background:#e0e7ff;color:#3730a3}
+.pill.amber{background:#fef3c7;color:#92400e}
+.pill.ok{background:#d1fae5;color:#065f46}
+.pill.red{background:#fee2e2;color:#991b1b}
+.empty{padding:26px;text-align:center;color:var(--muted,#6b7a89);font-size:13px}
+.lin-head{display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px;font-size:12.5px}
+.lines{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+.lrow{display:flex;gap:8px;align-items:center}
+.lrow .lsku{flex:1;min-width:0}
+.lrow .lqty{width:92px;flex:none}
+.lrow .ldel{padding:4px 9px}
+.rrow{display:grid;grid-template-columns:1fr 110px;gap:10px;padding:8px;border:1px solid var(--line,#e5e9ef);border-radius:10px}
+.linfo{font-size:12.5px;line-height:1.5}
+#mchModal .modal-card .row .btn,#asnModal .modal-card .row .btn,#ordModal .modal-card .row .btn,
+#rcvModal .modal-card .row .btn,#shipModal .modal-card .row .btn,#docModal .modal-card .row .btn{flex:none;min-width:100px}
+#asnModal .modal-card,#ordModal .modal-card,#rcvModal .modal-card,#docModal .modal-card{margin:auto}
+.bars{display:flex;flex-direction:column;gap:7px}
+.bar-row{display:grid;grid-template-columns:52px 1fr 42px 1fr 42px;gap:8px;align-items:center;font-size:12px}
+.bar-date{color:var(--muted,#6b7a89)}
+.bar-track{height:12px;background:#eef2f6;border-radius:6px;overflow:hidden}
+.bar-track i{display:block;height:100%;border-radius:6px}
+.bar-in{background:#0f766e}
+.bar-out{background:#f59e0b}
+.bar-row b{text-align:right;font-weight:600}

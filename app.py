@@ -9,6 +9,7 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 import sqlite3
@@ -129,6 +130,69 @@ def migrate(conn):
         conn.execute("ALTER TABLE products ADD COLUMN size TEXT")
     if "needs_review" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN needs_review INTEGER DEFAULT 0")
+    spu_cols = [r["name"] for r in conn.execute("PRAGMA table_info(spus)")]
+    if "customer_id" not in spu_cols:
+        conn.execute("ALTER TABLE spus ADD COLUMN customer_id INTEGER")
+
+    # ---- 3PL 门户：商家 / ASN 预约收货 / 出库订单 / 审计 ----
+    conn.execute("""CREATE TABLE IF NOT EXISTS customers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT UNIQUE,
+        name TEXT NOT NULL,
+        contact_name TEXT,
+        email TEXT,
+        phone TEXT,
+        address TEXT,
+        status TEXT DEFAULT 'active',
+        created_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS asns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE,
+        customer_id INTEGER,
+        supplier TEXT,
+        eta TEXT,
+        status TEXT DEFAULT 'open',
+        remark TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        closed_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS asn_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asn_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        expected_qty INTEGER DEFAULT 0,
+        received_qty INTEGER DEFAULT 0)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE,
+        customer_id INTEGER,
+        customer_ref TEXT,
+        status TEXT DEFAULT 'draft',
+        carrier TEXT,
+        tracking_no TEXT,
+        remark TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        allocated_at TEXT,
+        shipped_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS order_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        qty INTEGER DEFAULT 0,
+        allocated_qty INTEGER DEFAULT 0,
+        picked_qty INTEGER DEFAULT 0,
+        shipped_qty INTEGER DEFAULT 0)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS audits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT,
+        action TEXT,
+        entity TEXT,
+        entity_id TEXT,
+        detail TEXT,
+        created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_audits_created ON audits(created_at)")
+    conn.commit()
     conn.execute("""CREATE TABLE IF NOT EXISTS spus (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT UNIQUE,
@@ -264,7 +328,7 @@ def seed(conn):
         for c in st["colors"]:
             for z in st["sizes"]:
                 qty = st["stock"].get((c, z), 0)
-                made = add_variant(conn, {"user_id": 1}, spu, c, z,
+                made = add_variant(conn, {"user_id": 1, "username": "seed", "role": "admin"}, spu, c, z,
                                    st["barcodes"].get((c, z), ""), st["safety"], qty, st["loc"])
                 if qty > 0:
                     seed_scripts.append((made["sku"], st["loc"], qty))
@@ -279,6 +343,31 @@ def seed(conn):
                         reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,2,?,?,'warehouse',?)""",
                      (typ, pid, loc, q, "BATCH-0002", "SO-1000%d" % i, "演示数据 Demo",
                       (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d %H:%M:%S")))
+
+    # 3PL 门户演示数据：一个商家、挂两个款式、一张 ASN、一张出库订单
+    cur = conn.execute("""INSERT INTO customers(code,name,contact_name,email,phone,address,status,created_at)
+                          VALUES('C-001','North Peak Apparel','Amy Chan','amy@northpeak.example',
+                                 '+852 3100 2288','Unit 12, Kwai Chung, HK','active',?)""", (t,))
+    cid = cur.lastrowid
+    conn.execute("UPDATE spus SET customer_id=? WHERE id IN (SELECT id FROM spus ORDER BY id LIMIT 2)", (cid,))
+    asn_no = "ASN-0001"
+    cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at)
+                          VALUES(?,?,'North Peak Garment Factory',?,'open','Spring replenishment','admin',?)""",
+                       (asn_no, cid, (datetime.now() + timedelta(days=4)).strftime("%Y-%m-%d"), t))
+    aid = cur.lastrowid
+    for sku, q in [(seed_scripts[0][0], 60), (seed_scripts[4][0], 40)]:
+        pid = conn.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()["id"]
+        conn.execute("INSERT INTO asn_items(asn_id,product_id,expected_qty,received_qty) VALUES(?,?,?,0)",
+                     (aid, pid, q))
+    cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,remark,created_by,created_at)
+                          VALUES('SO-0001',?,?,'draft','Retail allocation','admin',?)""",
+                       (cid, "PO-2026-118", t))
+    oid = cur.lastrowid
+    for sku, q in [(seed_scripts[0][0], 12), (seed_scripts[1][0], 8)]:
+        pid = conn.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()["id"]
+        conn.execute("INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty) VALUES(?,?,?,0,0,0)",
+                     (oid, pid, q))
+    conn.execute("INSERT INTO audits(username,action,entity,entity_id,detail,created_at) VALUES('system','seed','database','0','demo data created',?)", (t,))
 
 
 # ---------------------------------------------------------------- 业务逻辑
@@ -554,6 +643,29 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="",
         conn.close()
 
 
+def doc_no(conn, table, col, prefix, width=4):
+    """下一个单号：ASN-0001 / SO-0001 / C-001"""
+    mx = 0
+    for r in conn.execute("SELECT %s FROM %s WHERE %s LIKE ?" % (col, table, col), (prefix + "%",)):
+        tail = (r[0] or "")[len(prefix):]
+        if tail.isdigit():
+            mx = max(mx, int(tail))
+    return "%s%0*d" % (prefix, width, mx + 1)
+
+
+def audit(conn, user, action, entity, entity_id, detail=""):
+    conn.execute("INSERT INTO audits(username,action,entity,entity_id,detail,created_at) VALUES(?,?,?,?,?,?)",
+                 ((user or {}).get("username") or "system", action, entity,
+                  str(entity_id or ""), detail or "", now()))
+
+
+def _days_since(ts):
+    try:
+        return (datetime.now() - datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")).days
+    except (TypeError, ValueError):
+        return None
+
+
 # ---------------------------------------------------------------- HTTP
 def json_bytes(obj):
     return json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -665,6 +777,9 @@ class Handler(BaseHTTPRequestHandler):
     def route_get(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
+
+        if self.portal_get(path, qs):
+            return
 
         if path == "/" or path == "/index.html":
             return self.send_file(os.path.join(BASE_DIR, "templates", "index.html"), "text/html; charset=utf-8")
@@ -797,13 +912,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             q = (qs.get("q", [""])[0] or "").strip()
             conn = db()
-            sql = """SELECT sp.*,
+            sql = """SELECT sp.*, IFNULL(cu.name,'') AS customer,
                             COUNT(p.id) AS variant_count,
                             COALESCE(SUM(st.qty), 0) AS total_qty,
                             SUM(CASE WHEN COALESCE(st.qty,0) < p.safety_stock THEN 1 ELSE 0 END) AS low_count,
                             COALESCE(GROUP_CONCAT(DISTINCT p.color), '') AS colors,
                             COALESCE(GROUP_CONCAT(DISTINCT p.size), '') AS sizes
                      FROM spus sp
+                     LEFT JOIN customers cu ON cu.id = sp.customer_id
                      LEFT JOIN products p ON p.spu_id = sp.id AND p.status='active'
                      LEFT JOIN (SELECT product_id, SUM(qty) qty FROM stock GROUP BY product_id) st
                             ON st.product_id = p.id
@@ -1003,6 +1119,9 @@ class Handler(BaseHTTPRequestHandler):
     def route_post(self):
         path = urlparse(self.path).path
 
+        if self.portal_post(path):
+            return
+
         if path == "/api/login":
             b = self.body_json()
             conn = db()
@@ -1166,10 +1285,12 @@ class Handler(BaseHTTPRequestHandler):
             review = 0 if user["role"] == "admin" else 1
             conn = db()
             code = next_spu_code(conn)
-            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at,needs_review)
-                                  VALUES(?,?,?,?,?,?,?)""",
+            cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at,needs_review,customer_id,supplier_name,supplier_contact)
+                                  VALUES(?,?,?,?,?,?,?,?,?,?)""",
                                (code, name, b.get("category") or "", b.get("brand") or "",
-                                b.get("unit") or "件", now(), review))
+                                b.get("unit") or "件", now(), review,
+                                b.get("customer_id") or None, b.get("supplier_name") or "",
+                                b.get("supplier_contact") or ""))
             spu_id = cur.lastrowid
             conn.close()
             return self.send_json({"ok": True, "data": {"id": spu_id, "code": code, "name": name}})
@@ -1361,6 +1482,9 @@ class Handler(BaseHTTPRequestHandler):
     def route_put(self):
         path = urlparse(self.path).path
 
+        if self.portal_put(path):
+            return
+
         if path.startswith("/api/users/"):
             user = self.require_login()
             if not user:
@@ -1437,13 +1561,14 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
                 raise BizError("sku_name_required")
             conn.execute("""UPDATE spus SET name=?, category=?, brand=?, supplier_name=?,
-                                   supplier_contact=?, unit=?, needs_review=0 WHERE id=?""",
+                                   supplier_contact=?, unit=?, needs_review=0, customer_id=? WHERE id=?""",
                          (name,
                           (b.get("category") if "category" in b else spu["category"]) or "",
                           (b.get("brand") if "brand" in b else spu["brand"]) or "",
                           (b.get("supplier_name") if "supplier_name" in b else spu["supplier_name"]) or "",
                           (b.get("supplier_contact") if "supplier_contact" in b else spu["supplier_contact"]) or "",
                           (b.get("unit") if "unit" in b else spu["unit"]) or "件",
+                          (b.get("customer_id") if "customer_id" in b else spu["customer_id"]) or None,
                           spu_id))
             # 规格上的名称跟随款式名（规格名 = 款式名）
             conn.execute("UPDATE products SET name=? WHERE spu_id=?", (name, spu_id))
@@ -1491,6 +1616,9 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- DELETE ----------
     def route_delete(self):
         path = urlparse(self.path).path
+
+        if self.portal_delete(path):
+            return
 
         # 删除整个款式（有库存拒绝；有历史流水则停用）
         if path.startswith("/api/spus/") and path.count("/") == 3:
@@ -1570,6 +1698,484 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "archived": True,
                                    "message": tr(self.lang(), "product_archived", sku=p["sku"])})
         return self.send_json({"ok": True, "message": tr(self.lang(), "product_deleted", sku=p["sku"])})
+
+
+    # ================= 3PL portal methods =================
+    def portal_handles(self, path):
+        return (path.startswith("/api/customers") or path.startswith("/api/asns")
+                or path.startswith("/api/orders") or path.startswith("/api/reports")
+                or path.startswith("/api/audits"))
+
+    # ---------------- GET ----------------
+    def portal_get(self, path, qs):
+        if not self.portal_handles(path):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        conn = db()
+        try:
+            if path == "/api/customers":
+                rows = conn.execute("""
+                    SELECT c.*,
+                      (SELECT COUNT(*) FROM spus s WHERE s.customer_id=c.id AND IFNULL(s.status,'active')!='archived') fams,
+                      (SELECT COUNT(*) FROM products p JOIN spus s2 ON s2.id=p.spu_id
+                        WHERE s2.customer_id=c.id AND p.status='active') skus,
+                      (SELECT IFNULL(SUM(st.qty),0) FROM stock st
+                        JOIN products p2 ON p2.id=st.product_id
+                        JOIN spus s3 ON s3.id=p2.spu_id
+                        WHERE s3.customer_id=c.id AND p2.status='active') units
+                    FROM customers c ORDER BY c.name COLLATE NOCASE""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            m = re.match(r"^/api/customers/(\d+)$", path)
+            if m:
+                cid = int(m.group(1))
+                c = conn.execute("SELECT * FROM customers WHERE id=?", (cid,)).fetchone()
+                if not c:
+                    raise BizError("customer_missing")
+                fams = conn.execute("""SELECT id, code, name, category, brand FROM spus
+                                       WHERE customer_id=? AND IFNULL(status,'active')!='archived'
+                                       ORDER BY code""", (cid,)).fetchall()
+                return self.send_json({"ok": True, "data": {"customer": dict(c),
+                                                            "styles": [dict(x) for x in fams]}}) or True
+
+            if path == "/api/asns":
+                st = (qs.get("status") or [""])[0]
+                sql = """SELECT a.*, IFNULL(c.name,'') customer,
+                          (SELECT COUNT(*) FROM asn_items i WHERE i.asn_id=a.id) lines,
+                          (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id) expected,
+                          (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id) received
+                         FROM asns a LEFT JOIN customers c ON c.id=a.customer_id"""
+                args = []
+                if st:
+                    sql += " WHERE a.status=?"
+                    args.append(st)
+                sql += " ORDER BY a.id DESC"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            m = re.match(r"^/api/asns/(\d+)$", path)
+            if m:
+                aid = int(m.group(1))
+                a = conn.execute("""SELECT a.*, IFNULL(c.name,'') customer FROM asns a
+                                    LEFT JOIN customers c ON c.id=a.customer_id WHERE a.id=?""", (aid,)).fetchone()
+                if not a:
+                    raise BizError("asn_missing")
+                items = conn.execute("""
+                    SELECT i.id, i.expected_qty, i.received_qty, p.sku, p.name, p.color, p.size, p.barcode,
+                      (SELECT IFNULL(SUM(st.qty),0) FROM stock st WHERE st.product_id=p.id) on_hand
+                    FROM asn_items i JOIN products p ON p.id=i.product_id
+                    WHERE i.asn_id=? ORDER BY i.id""", (aid,)).fetchall()
+                return self.send_json({"ok": True, "data": {"asn": dict(a),
+                                                            "items": [dict(x) for x in items]}}) or True
+
+            if path == "/api/orders":
+                st = (qs.get("status") or [""])[0]
+                sql = """SELECT o.*, IFNULL(c.name,'') customer,
+                          (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines,
+                          (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) units,
+                          (SELECT IFNULL(SUM(picked_qty),0) FROM order_items i WHERE i.order_id=o.id) picked
+                         FROM orders o LEFT JOIN customers c ON c.id=o.customer_id"""
+                args = []
+                if st:
+                    sql += " WHERE o.status=?"
+                    args.append(st)
+                sql += " ORDER BY o.id DESC"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            m = re.match(r"^/api/orders/(\d+)$", path)
+            if m:
+                oid = int(m.group(1))
+                o = conn.execute("""SELECT o.*, IFNULL(c.name,'') customer FROM orders o
+                                    LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=?""", (oid,)).fetchone()
+                if not o:
+                    raise BizError("order_missing")
+                items = conn.execute("""
+                    SELECT i.*, p.sku, p.name, p.color, p.size, p.barcode,
+                      (SELECT IFNULL(SUM(st.qty),0) FROM stock st WHERE st.product_id=p.id) available
+                    FROM order_items i JOIN products p ON p.id=i.product_id
+                    WHERE i.order_id=? ORDER BY i.id""", (oid,)).fetchall()
+                return self.send_json({"ok": True, "data": {"order": dict(o),
+                                                            "items": [dict(x) for x in items]}}) or True
+
+            if path == "/api/reports/summary":
+                g = lambda sql, a=(): conn.execute(sql, a).fetchone()[0]
+                today = datetime.now().strftime("%Y-%m-%d")
+                d = {
+                    "merchants": g("SELECT COUNT(*) FROM customers WHERE IFNULL(status,'active')='active'"),
+                    "products": g("SELECT COUNT(*) FROM products WHERE status='active'"),
+                    "units": g("SELECT IFNULL(SUM(qty),0) FROM stock"),
+                    "locations": g("SELECT COUNT(DISTINCT location) FROM stock WHERE qty>0"),
+                    "low_stock": g("""SELECT COUNT(*) FROM products p WHERE p.status='active'
+                                      AND (SELECT IFNULL(SUM(qty),0) FROM stock s WHERE s.product_id=p.id) < p.safety_stock"""),
+                    "open_asns": g("SELECT COUNT(*) FROM asns WHERE status!='closed'"),
+                    "open_orders": g("SELECT COUNT(*) FROM orders WHERE status NOT IN ('shipped','cancelled')"),
+                    "today_in": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='inbound' AND substr(created_at,1,10)=?", (today,)),
+                    "today_out": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='outbound' AND substr(created_at,1,10)=?", (today,)),
+                }
+                return self.send_json({"ok": True, "data": d}) or True
+
+            if path == "/api/reports/onhand":
+                cid = (qs.get("customer_id") or [""])[0]
+                group = (qs.get("group") or ["sku"])[0]
+                where, args = "", []
+                if cid:
+                    where = " AND s2.customer_id=?"
+                    args = [int(cid)]
+                if group == "location":
+                    rows = conn.execute("""
+                        SELECT st.location AS k, COUNT(DISTINCT st.product_id) AS skus, SUM(st.qty) AS qty
+                        FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
+                        LEFT JOIN spus s2 ON s2.id=p.spu_id
+                        WHERE st.qty>0%s GROUP BY st.location ORDER BY st.location""" % where, args).fetchall()
+                elif group == "merchant":
+                    rows = conn.execute("""
+                        SELECT IFNULL(c.name,'(unassigned)') AS k, COUNT(DISTINCT p.id) AS skus, SUM(st.qty) AS qty
+                        FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
+                        LEFT JOIN spus s2 ON s2.id=p.spu_id
+                        LEFT JOIN customers c ON c.id=s2.customer_id
+                        WHERE st.qty>0%s GROUP BY s2.customer_id ORDER BY qty DESC""" % where, args).fetchall()
+                else:
+                    rows = conn.execute("""
+                        SELECT p.sku AS k, p.name, p.color, p.size, IFNULL(c.name,'') AS merchant,
+                          SUM(st.qty) AS qty, GROUP_CONCAT(st.location || ':' || st.qty, ', ') AS locations
+                        FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
+                        LEFT JOIN spus s2 ON s2.id=p.spu_id
+                        LEFT JOIN customers c ON c.id=s2.customer_id
+                        WHERE st.qty>0%s GROUP BY p.id ORDER BY qty DESC""" % where, args).fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/reports/aging":
+                rows = conn.execute("""
+                    SELECT p.sku, p.name, p.color, p.size, SUM(st.qty) qty,
+                      (SELECT MAX(m.created_at) FROM movements m
+                        WHERE m.product_id=p.id AND m.type='inbound') last_in
+                    FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
+                    WHERE st.qty>0 GROUP BY p.id ORDER BY qty DESC""").fetchall()
+                out, buckets = [], {"0-30": 0, "31-60": 0, "61-90": 0, "90+": 0, "unknown": 0}
+                for r in rows:
+                    d = _days_since(r["last_in"])
+                    b = "unknown" if d is None else ("0-30" if d <= 30 else "31-60" if d <= 60 else "61-90" if d <= 90 else "90+")
+                    buckets[b] += r["qty"]
+                    out.append({"sku": r["sku"], "name": r["name"], "color": r["color"], "size": r["size"],
+                                "qty": r["qty"], "last_in": r["last_in"], "days": d, "bucket": b})
+                return self.send_json({"ok": True, "data": out, "buckets": buckets}) or True
+
+            if path == "/api/reports/throughput":
+                days = int((qs.get("days") or ["14"])[0])
+                start = (datetime.now() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+                rows = conn.execute("""SELECT substr(created_at,1,10) d, type, SUM(qty) q
+                                       FROM movements WHERE substr(created_at,1,10)>=?
+                                       GROUP BY d, type""", (start,)).fetchall()
+                series = {}
+                for r in rows:
+                    series.setdefault(r["d"], {"date": r["d"], "inbound": 0, "outbound": 0})[r["type"]] = r["q"]
+                out = []
+                for i in range(days):
+                    d = (datetime.now() - timedelta(days=days - 1 - i)).strftime("%Y-%m-%d")
+                    out.append(series.get(d, {"date": d, "inbound": 0, "outbound": 0}))
+                return self.send_json({"ok": True, "data": out}) or True
+
+            if path == "/api/audits":
+                limit = min(int((qs.get("limit") or ["200"])[0]), 500)
+                rows = conn.execute("SELECT * FROM audits ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+        finally:
+            conn.close()
+        return True
+
+    # ---------------- POST ----------------
+    def portal_post(self, path):
+        if not self.portal_handles(path):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        # 先把请求体读干净：否则残留的 body 会污染下一个请求行（501 Unsupported method）
+        body = self.body_json()
+
+        if path == "/api/customers":
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            b = body
+            name = (b.get("name") or "").strip()
+            if not name:
+                raise BizError("cust_name_required")
+            conn = db()
+            try:
+                code = doc_no(conn, "customers", "code", "C-", 3)
+                cur = conn.execute("""INSERT INTO customers(code,name,contact_name,email,phone,address,status,created_at)
+                                      VALUES(?,?,?,?,?,?,'active',?)""",
+                                   (code, name, (b.get("contact_name") or "").strip(),
+                                    (b.get("email") or "").strip(), (b.get("phone") or "").strip(),
+                                    (b.get("address") or "").strip(), now()))
+                audit(conn, user, "create", "customer", cur.lastrowid, name)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "code": code}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/asns":
+            b = body
+            items = b.get("items") or []
+            conn = db()
+            try:
+                rows = []
+                for it in items:
+                    sku = (it.get("sku") or "").strip()
+                    qty = int(it.get("qty") or 0)
+                    if qty <= 0:
+                        continue
+                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'", (sku,)).fetchone()
+                    if not p:
+                        raise BizError("product_not_found", sku=sku)
+                    rows.append((p["id"], qty))
+                if not rows:
+                    raise BizError("asn_need_lines")
+                no = doc_no(conn, "asns", "no", "ASN-", 4)
+                cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at)
+                                      VALUES(?,?,?,?,'open',?,?,?)""",
+                                   (no, b.get("customer_id") or None, (b.get("supplier") or "").strip(),
+                                    (b.get("eta") or "").strip(), (b.get("remark") or "").strip(),
+                                    user["username"], now()))
+                aid = cur.lastrowid
+                for pid, qty in rows:
+                    conn.execute("INSERT INTO asn_items(asn_id,product_id,expected_qty,received_qty) VALUES(?,?,?,0)",
+                                 (aid, pid, qty))
+                audit(conn, user, "create", "asn", aid, no)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": aid, "no": no}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/asns/(\d+)/receive$", path)
+        if m:
+            aid = int(m.group(1))
+            b = body
+            loc = (b.get("location") or "").strip()
+            if not loc:
+                raise BizError("need_location")
+            conn = db()
+            try:
+                a = conn.execute("SELECT * FROM asns WHERE id=?", (aid,)).fetchone()
+                if not a:
+                    raise BizError("asn_missing")
+                if a["status"] == "closed":
+                    raise BizError("asn_closed")
+                done = []
+                for it in (b.get("items") or []):
+                    qty = int(it.get("qty") or 0)
+                    if qty <= 0:
+                        continue
+                    sku = (it.get("sku") or "").strip()
+                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'", (sku,)).fetchone()
+                    if not p:
+                        raise BizError("product_not_found", sku=sku)
+                    row = conn.execute("SELECT * FROM asn_items WHERE asn_id=? AND product_id=?", (aid, p["id"])).fetchone()
+                    if not row:
+                        raise BizError("asn_line_missing", sku=sku)
+                    conn.commit()
+                    res = move_stock(user, "inbound", p["sku"], loc, qty, "", "ASN " + a["no"],
+                                     reference_no=a["no"], channel="asn")
+                    conn.execute("UPDATE asn_items SET received_qty=received_qty+? WHERE id=?", (qty, row["id"]))
+                    done.append(res)
+                tot = conn.execute("""SELECT IFNULL(SUM(expected_qty),0) e, IFNULL(SUM(received_qty),0) r
+                                      FROM asn_items WHERE asn_id=?""", (aid,)).fetchone()
+                status = "closed" if tot["r"] >= tot["e"] and tot["e"] > 0 else ("partial" if tot["r"] > 0 else "open")
+                conn.execute("UPDATE asns SET status=?, closed_at=? WHERE id=?",
+                             (status, now() if status == "closed" else None, aid))
+                audit(conn, user, "receive", "asn", aid, "%s +%d" % (a["no"], sum(x["qty"] for x in done)))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"status": status, "received": tot["r"],
+                                                            "expected": tot["e"], "moves": done}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/asns/(\d+)/close$", path)
+        if m:
+            aid = int(m.group(1))
+            conn = db()
+            try:
+                conn.execute("UPDATE asns SET status='closed', closed_at=? WHERE id=?", (now(), aid))
+                audit(conn, user, "close", "asn", aid, "")
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/orders":
+            b = body
+            conn = db()
+            try:
+                rows = []
+                for it in (b.get("items") or []):
+                    sku = (it.get("sku") or "").strip()
+                    qty = int(it.get("qty") or 0)
+                    if qty <= 0:
+                        continue
+                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'", (sku,)).fetchone()
+                    if not p:
+                        raise BizError("product_not_found", sku=sku)
+                    rows.append((p["id"], qty))
+                if not rows:
+                    raise BizError("order_need_lines")
+                no = doc_no(conn, "orders", "no", "SO-", 4)
+                cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,remark,created_by,created_at)
+                                      VALUES(?,?,?,'draft',?,?,?)""",
+                                   (no, b.get("customer_id") or None, (b.get("customer_ref") or "").strip(),
+                                    (b.get("remark") or "").strip(), user["username"], now()))
+                oid = cur.lastrowid
+                for pid, qty in rows:
+                    conn.execute("INSERT INTO order_items(order_id,product_id,qty) VALUES(?,?,?)", (oid, pid, qty))
+                audit(conn, user, "create", "order", oid, no)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": oid, "no": no}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/orders/(\d+)/(allocate|pick|ship|cancel)$", path)
+        if m:
+            oid, act = int(m.group(1)), m.group(2)
+            b = body
+            conn = db()
+            try:
+                o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                if not o:
+                    raise BizError("order_missing")
+                items = conn.execute("""SELECT i.*, p.sku FROM order_items i JOIN products p ON p.id=i.product_id
+                                        WHERE i.order_id=? ORDER BY i.id""", (oid,)).fetchall()
+
+                if act == "cancel":
+                    if o["status"] in ("shipped", "cancelled"):
+                        raise BizError("order_locked")
+                    conn.execute("UPDATE orders SET status='cancelled' WHERE id=?", (oid,))
+                    audit(conn, user, "cancel", "order", oid, o["no"])
+                    conn.commit()
+                    return self.send_json({"ok": True, "data": {"status": "cancelled"}}) or True
+
+                if act == "allocate":
+                    if o["status"] not in ("draft", "allocated", "partial"):
+                        raise BizError("order_locked")
+                    short = 0
+                    for it in items:
+                        avail = conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
+                                             (it["product_id"],)).fetchone()[0]
+                        alloc = min(it["qty"], avail)
+                        conn.execute("UPDATE order_items SET allocated_qty=? WHERE id=?", (alloc, it["id"]))
+                        short += it["qty"] - alloc
+                    status = "allocated" if short == 0 else "partial"
+                    conn.execute("UPDATE orders SET status=?, allocated_at=? WHERE id=?", (status, now(), oid))
+                    audit(conn, user, "allocate", "order", oid, "%s short=%d" % (o["no"], short))
+                    conn.commit()
+                    return self.send_json({"ok": True, "data": {"status": status, "short": short}}) or True
+
+                if act == "pick":
+                    if o["status"] not in ("allocated", "partial"):
+                        raise BizError("order_need_allocate")
+                    total = 0
+                    for it in items:
+                        conn.execute("UPDATE order_items SET picked_qty=allocated_qty WHERE id=?", (it["id"],))
+                        total += it["allocated_qty"]
+                    if total <= 0:
+                        raise BizError("order_nothing_allocated")
+                    conn.execute("UPDATE orders SET status='picked' WHERE id=?", (oid,))
+                    audit(conn, user, "pick", "order", oid, "%s units=%d" % (o["no"], total))
+                    conn.commit()
+                    return self.send_json({"ok": True, "data": {"status": "picked", "units": total}}) or True
+
+                if act == "ship":
+                    if o["status"] not in ("picked", "packed", "allocated", "partial"):
+                        raise BizError("order_need_pick")
+                    carrier = (b.get("carrier") or "").strip()
+                    tracking = (b.get("tracking_no") or "").strip()
+                    shipped = 0
+                    for it in items:
+                        need = it["picked_qty"] or it["allocated_qty"]
+                        if need <= 0:
+                            continue
+                        conn.commit()
+                        left = need
+                        locs = conn.execute("""SELECT location, qty FROM stock WHERE product_id=? AND qty>0
+                                               ORDER BY qty DESC""", (it["product_id"],)).fetchall()
+                        for L in locs:
+                            if left <= 0:
+                                break
+                            take = min(left, L["qty"])
+                            move_stock(user, "outbound", it["sku"], L["location"], take, "", "SO " + o["no"],
+                                       reference_no=o["no"], channel="order",
+                                       courier=carrier, tracking_no=tracking)
+                            left -= take
+                        if left > 0:
+                            raise BizError("insufficient", name=it["sku"], loc="-", have=need - left,
+                                           unit="pcs", want=need)
+                        conn.execute("UPDATE order_items SET shipped_qty=? WHERE id=?", (need, it["id"]))
+                        shipped += need
+                    conn.execute("""UPDATE orders SET status='shipped', carrier=?, tracking_no=?, shipped_at=?
+                                    WHERE id=?""", (carrier or None, tracking or None, now(), oid))
+                    audit(conn, user, "ship", "order", oid, "%s units=%d %s %s" % (o["no"], shipped, carrier, tracking))
+                    conn.commit()
+                    return self.send_json({"ok": True, "data": {"status": "shipped", "units": shipped}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/orders/pack":
+            return True
+        return True
+
+    # ---------------- PUT / DELETE ----------------
+    def portal_put(self, path):
+        if not self.portal_handles(path):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        m = re.match(r"^/api/customers/(\d+)$", path)
+        if m:
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            cid = int(m.group(1))
+            b = self.body_json()
+            conn = db()
+            try:
+                sets, args = [], []
+                for k in ("name", "contact_name", "email", "phone", "address", "status"):
+                    if k in b:
+                        sets.append("%s=?" % k)
+                        args.append((b.get(k) or "").strip())
+                if not sets:
+                    return self.send_json({"ok": True}) or True
+                args.append(cid)
+                conn.execute("UPDATE customers SET %s WHERE id=?" % ",".join(sets), args)
+                audit(conn, user, "update", "customer", cid, ",".join(s.split("=")[0] for s in sets))
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+        return True
+
+    def portal_delete(self, path):
+        if not self.portal_handles(path):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        m = re.match(r"^/api/customers/(\d+)$", path)
+        if m:
+            if user["role"] != "admin":
+                raise BizError("admin_add")
+            cid = int(m.group(1))
+            conn = db()
+            try:
+                used = conn.execute("SELECT COUNT(*) FROM spus WHERE customer_id=?", (cid,)).fetchone()[0]
+                if used:
+                    raise BizError("customer_has_stock")
+                conn.execute("DELETE FROM customers WHERE id=?", (cid,))
+                audit(conn, user, "delete", "customer", cid, "")
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+        return True
 
 
 def lan_ips():

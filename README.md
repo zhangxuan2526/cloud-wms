@@ -521,3 +521,64 @@ bash restart.sh reset    # 重启并把数据重置成服装种子
 - 查不到才在下方展开建档区，输入框内容保留，条码原样预填（`489000` 这种 6 位短码、
   `BOX8899` 这种字母码都留得住）。
 - 以前只保留 8–14 位纯数字条码，短码会被清空，保存后条码就是空的 —— 这是"录过又没了"的根因，已修。
+
+## 十五、3PL 门户（本轮新增，English first）
+
+原来只有「商品 / 入库 / 出库 / 流水」——那是自用仓，不是接客户生意的仓。这一版补上第三方物流
+（3PL）跑单必需的四块，界面对标货运门户（EverOn 那一类）：左侧 Merchants / Inbound ASN /
+Outbound Orders / Reports / Audit log，**默认语言改成英文**（右上角「中文」可切）。
+
+**商家 Merchants**：库存要先知道「这批货是谁的」。每个款式（SPU）挂一个商家，
+报表能按商家拆库存，以后按月结仓租、按商家算吞吐都靠这个字段。
+
+**入库预约 ASN**：货还在路上就先建单（商家 / 供应商 / ETA / 预计明细）。
+到货扫码或填数量收货，系统算「预计 vs 实收」差异，状态自动走
+`open → partial（有差异）→ closed`。整单一次收不完就分批收，剩余数量一直挂着。
+
+**出库订单 SO**：`draft → allocated → picked → shipped`（可 cancel）。
+分配时按当前库存逐行算可满足数量，不够就落 `partial`；拣货确认后发货，
+发货动作才真正扣库存并写 outbound 流水（单号 = SO 号，带快递公司与运单号）。
+这样「库存什么时候少的、因为哪张单少的」可以一路倒查。
+
+**报表**：在手库存三种切法（按 SKU / 按库位 / 按商家，可筛单一商家）、
+库龄分桶（0–30 / 31–60 / 61–90 / 90+，按每个 SKU 最近一次入库算）、
+近 14 天出入库吞吐（双色条形图）。
+
+**审计日志**：建商家、建 ASN、收货、建单、分配、拣货、发货、改商家、删商家都会落一条
+（谁 / 什么动作 / 哪个对象 / 明细 / 时间），对账和甩锅时用。
+
+### 新增接口
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET/POST | `/api/customers` | 商家列表（带 SKU 数、在库件数）/ 新建 |
+| GET/PUT/DELETE | `/api/customers/<id>` | 详情（含旗下款式）/ 改 / 删（有款式拒删） |
+| GET/POST | `/api/asns` | ASN 列表 / 新建（items: [{sku, qty}]） |
+| GET | `/api/asns/<id>` | 单头 + 明细（预计 / 已收 / 在手） |
+| POST | `/api/asns/<id>/receive` | 收货 {location, items:[{sku, qty}]}，写 inbound 流水 |
+| POST | `/api/asns/<id>/close` | 手工关闭（短装不再等） |
+| GET/POST | `/api/orders` | 订单列表 / 新建（草稿） |
+| GET | `/api/orders/<id>` | 单头 + 明细（含可用库存） |
+| POST | `/api/orders/<id>/allocate` | 按在手库存分配，返回缺口件数 |
+| POST | `/api/orders/<id>/pick` | 确认拣货 |
+| POST | `/api/orders/<id>/ship` | 发货 {carrier, tracking_no}，扣库存 + 写流水 |
+| POST | `/api/orders/<id>/cancel` | 取消（已发货不可取消） |
+| GET | `/api/reports/onhand?group=sku|location|merchant&customer_id=` | 在手库存 |
+| GET | `/api/reports/aging` | 库龄分桶 |
+| GET | `/api/reports/throughput?days=14` | 每日出入库 |
+| GET | `/api/reports/summary` | 门户 KPI |
+| GET | `/api/audits?limit=200` | 审计日志 |
+
+### 权限口径（本轮）
+
+- **管理员**：全部。建商家、改商家、删商家、建 ASN、收货、建单、分配、发货、看审计。
+- **仓务员（operator）**：网页登录直接进 `/w` 扫码页，不开放门户这几页；
+  现场扫码建档/入库的口径不变（建出来打「待完善」，管理员补商务信息）。
+- 收货与发货都会写 `movements`，`reference_no` 分别是 ASN 号 / SO 号，
+  所以「库存流水」页能直接按单号追。
+
+### 演示数据
+
+`bash restart.sh reset` 之后新库自带：1 个商家（North Peak Apparel，挂 2 个款式）、
+1 张 ASN（60 + 40 件待收）、1 张草稿订单（12 + 8 件）。
+打开 Inbound ASN 点 Receive、Outbound Orders 点 Allocate → Pick → Ship 就能走完整条链。

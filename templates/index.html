@@ -53,10 +53,15 @@
       <div><h2 data-i18n="app.title">仓库系统</h2><p id="whoami"></p></div>
     </div>
     <nav>
-      <a href="#dashboard" data-view="dashboard" class="active"><span>▦</span><em data-i18n="nav.dashboard">库存看板</em></a>
-      <a href="#products" data-view="products"><span>▤</span><em data-i18n="nav.products">商品管理</em></a>
-      <a href="#inbound" data-view="inbound"><span>↓</span><em data-i18n="nav.inbound">入库登记</em></a>
-      <a href="#outbound" data-view="outbound"><span>↑</span><em data-i18n="nav.outbound">出库登记</em></a>
+      <a href="#dashboard" data-view="dashboard" class="active"><span>▦</span><em data-i18n="nav.dashboard">Dashboard</em></a>
+      <a href="#merchants" data-view="merchants"><span>◈</span><em data-i18n="nav.merchants">Merchants</em></a>
+      <a href="#asn" data-view="asn"><span>⇩</span><em data-i18n="nav.asn">Inbound ASN</em></a>
+      <a href="#orders" data-view="orders"><span>⇧</span><em data-i18n="nav.orders">Outbound Orders</em></a>
+      <a href="#inbound" data-view="inbound"><span>↓</span><em data-i18n="nav.inbound">Quick receiving</em></a>
+      <a href="#outbound" data-view="outbound"><span>↑</span><em data-i18n="nav.outbound">Quick shipping</em></a>
+      <a href="#products" data-view="products"><span>▤</span><em data-i18n="nav.products">Products</em></a>
+      <a href="#reports" data-view="reports"><span>▥</span><em data-i18n="nav.reports">Reports</em></a>
+      <a href="#audit" data-view="audit" id="navAudit"><span>◷</span><em data-i18n="nav.audit">Audit log</em></a>
       <a href="#movements" data-view="movements"><span>≡</span><em data-i18n="nav.movements">库存流水</em></a>
       <a href="#users" data-view="users" id="navUsers" class="hidden"><span>◍</span><em data-i18n="nav.users">用户管理</em></a>
       <a href="#scan" data-view="scan"><span>▣</span><em data-i18n="nav.scan">扫码作业</em></a>
@@ -319,6 +324,63 @@
       </div>
     </section>
 
+
+    <!-- 商家 Merchants -->
+    <section id="view-merchants" class="view hidden">
+      <header class="view-head">
+        <div><h2 data-i18n="mch.title">Merchants</h2><p data-i18n="mch.sub">3PL clients whose stock you store and ship</p></div>
+        <div class="row">
+          <button class="btn ghost" onclick="loadMerchants()" data-i18n="btn.refresh">Refresh</button>
+          <button class="btn primary" onclick="openMerchantModal()">+ <span data-i18n="mch.new">New merchant</span></button>
+        </div>
+      </header>
+      <div class="kpis" id="mchKpis"></div>
+      <div class="card"><div id="mchTable"></div></div>
+    </section>
+
+    <!-- 入库 ASN -->
+    <section id="view-asn" class="view hidden">
+      <header class="view-head">
+        <div><h2 data-i18n="asn.title">Inbound ASN</h2><p data-i18n="asn.sub">Advance shipping notice: expected vs received, with discrepancy</p></div>
+        <div class="row">
+          <button class="btn ghost" onclick="loadAsns()" data-i18n="btn.refresh">Refresh</button>
+          <button class="btn primary" onclick="openAsnModal()">+ <span data-i18n="asn.new">New ASN</span></button>
+        </div>
+      </header>
+      <div class="kpis" id="asnKpis"></div>
+      <div class="card"><div id="asnTable"></div></div>
+    </section>
+
+    <!-- 出库订单 -->
+    <section id="view-orders" class="view hidden">
+      <header class="view-head">
+        <div><h2 data-i18n="ord.title">Outbound Orders</h2><p data-i18n="ord.sub">Draft → allocated → picked → shipped, stock deducted on ship</p></div>
+        <div class="row">
+          <button class="btn ghost" onclick="loadOrders()" data-i18n="btn.refresh">Refresh</button>
+          <button class="btn primary" onclick="openOrderModal()">+ <span data-i18n="ord.new">New order</span></button>
+        </div>
+      </header>
+      <div class="kpis" id="ordKpis"></div>
+      <div class="card"><div id="ordTable"></div></div>
+    </section>
+
+    <!-- 报表 -->
+    <section id="view-reports" class="view hidden">
+      <header class="view-head">
+        <div><h2 data-i18n="rp.title">Reports</h2><p data-i18n="rp.sub">On-hand by SKU / location / merchant, stock ageing, throughput</p></div>
+        <div class="row" id="rpTabs"></div>
+      </header>
+      <div class="card"><div id="rpBody"></div></div>
+    </section>
+
+    <!-- 审计 -->
+    <section id="view-audit" class="view hidden">
+      <header class="view-head">
+        <div><h2 data-i18n="aud.title">Audit log</h2><p data-i18n="aud.sub">Who changed what — for compliance and dispute handling</p></div>
+        <button class="btn ghost" onclick="loadAudit()" data-i18n="btn.refresh">Refresh</button>
+      </header>
+      <div class="card"><div id="audTable"></div></div>
+    </section>
   </main>
 </div>
 
@@ -340,6 +402,101 @@
     </form>
   </div>
 </div>
+
+<!-- ===== 3PL portal modals ===== -->
+<div class="modal hidden" id="mchModal">
+  <div class="modal-card form">
+    <h3 id="mchModalTitle">New merchant</h3>
+    <label><span data-i18n="mch.name">Company name</span><input id="mchName" required></label>
+    <div class="two">
+      <label><span data-i18n="mch.contact">Contact</span><input id="mchContact"></label>
+      <label><span data-i18n="mch.phone">Phone</span><input id="mchPhone"></label>
+    </div>
+    <label><span data-i18n="mch.email">Email</span><input id="mchEmail" type="email"></label>
+    <label><span data-i18n="mch.address">Address</span><input id="mchAddress"></label>
+    <input type="hidden" id="mchId">
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="mchModal" data-i18n="btn.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="mchSave" data-i18n="btn.save">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="asnModal">
+  <div class="modal-card form wide">
+    <h3 data-i18n="asn.new">New ASN</h3>
+    <div class="two">
+      <label><span data-i18n="fld.merchant">Merchant</span><select id="asnMch"></select></label>
+      <label><span data-i18n="asn.supplier">Supplier</span><input id="asnSupplier"></label>
+    </div>
+    <div class="two">
+      <label><span data-i18n="asn.eta">ETA</span><input id="asnEta" type="date"></label>
+      <label><span data-i18n="fld.remark">Remark</span><input id="asnRemark"></label>
+    </div>
+    <div class="lin-head"><b data-i18n="fld.lines">Lines</b><button type="button" class="btn ghost sm" id="asnAddLine">+ <span data-i18n="btn.addLine">Add line</span></button></div>
+    <div id="asnLines" class="lines"></div>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="asnModal" data-i18n="btn.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="asnSave" data-i18n="btn.create">Create</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="rcvModal">
+  <div class="modal-card form wide">
+    <h3 id="rcvTitle">Receive</h3>
+    <div class="two">
+      <label><span data-i18n="loc.label">Location</span><select id="rcvLoc"></select></label>
+      <label><span data-i18n="rcv.note">Receiving puts stock into the selected location</span><input id="rcvNote" disabled></label>
+    </div>
+    <div id="rcvLines" class="lines"></div>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="rcvModal" data-i18n="btn.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="rcvSave" data-i18n="rcv.confirm">Receive into stock</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="ordModal">
+  <div class="modal-card form wide">
+    <h3 data-i18n="ord.new">New order</h3>
+    <div class="two">
+      <label><span data-i18n="fld.merchant">Merchant</span><select id="ordMch"></select></label>
+      <label><span data-i18n="ord.ref">Customer PO / ref</span><input id="ordRef"></label>
+    </div>
+    <label><span data-i18n="fld.remark">Remark</span><input id="ordRemark"></label>
+    <div class="lin-head"><b data-i18n="fld.lines">Lines</b><button type="button" class="btn ghost sm" id="ordAddLine">+ <span data-i18n="btn.addLine">Add line</span></button></div>
+    <div id="ordLines" class="lines"></div>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="ordModal" data-i18n="btn.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="ordSave" data-i18n="btn.create">Create</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="shipModal">
+  <div class="modal-card form">
+    <h3 id="shipTitle">Ship order</h3>
+    <label><span data-i18n="ship.carrier">Carrier</span><input id="shipCarrier" placeholder="SF Express / DHL / Local van"></label>
+    <label><span data-i18n="ship.tracking">Tracking no.</span><input id="shipTracking"></label>
+    <input type="hidden" id="shipOrderId">
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="shipModal" data-i18n="btn.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="shipSave" data-i18n="ship.confirm">Ship & deduct stock</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="docModal">
+  <div class="modal-card form wide">
+    <h3 id="docTitle">Detail</h3>
+    <div id="docBody"></div>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close="docModal" data-i18n="btn.close">Close</button>
+    </div>
+  </div>
+</div>
+<datalist id="skuDL"></datalist>
 
 <!-- 编辑商品弹窗 -->
 <!-- 调整库存（盘点） -->
@@ -399,6 +556,22 @@
     <div class="row end">
       <button type="button" class="btn ghost" data-close="myPwdModal" data-i18n="btn.cancel">取消</button>
       <button type="button" class="btn primary" id="pwdSave" data-i18n="btn.save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 绑定 / 修改单个规格的条码 -->
+<div class="modal hidden" id="bcModal">
+  <div class="modal-card form">
+    <h3 data-i18n="bc.title">绑定商品条码</h3>
+    <p class="hint" style="margin:0 0 10px">SKU <b id="bcSku">—</b></p>
+    <label><span data-i18n="bc.label">条码（EAN-13 / UPC / 自定义数字或字母码）</span>
+      <input id="bcInput" placeholder="6901234567890" autocomplete="off"></label>
+    <p class="hint" data-i18n="bc.hint">绑定后，扫码或输入这个条码就能直接找到这个规格；二维码标签也会印这个条码。</p>
+    <p class="hint err" id="bcTip"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" id="bcClose" data-i18n="btn.cancel">取消</button>
+      <button type="button" class="btn primary" id="bcSave" data-i18n="btn.save">保存</button>
     </div>
   </div>
 </div>
@@ -527,5 +700,6 @@
 <script src="/static/vendor/html5-qrcode.min.js"></script>
 <script src="/static/i18n.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/portal.js"></script>
 </body>
 </html>

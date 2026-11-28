@@ -77,7 +77,7 @@ $('#logoutBtn').addEventListener('click', async () => {
 });
 
 /* ---------------- 路由 ---------------- */
-const VIEWS = ['dashboard', 'products', 'inbound', 'outbound', 'movements', 'users', 'scan'];
+const VIEWS = ['dashboard', 'merchants', 'asn', 'orders', 'reports', 'products', 'inbound', 'outbound', 'movements', 'audit', 'users', 'scan'];
 function syncAdminUI() {
   const addBtn = $('#addProductBtn');
   if (addBtn) addBtn.style.display = isAdmin() ? '' : 'none';
@@ -109,6 +109,11 @@ function route() {
   if (view === 'inbound') { fillLocations('#inLoc'); loadRecent('inbound'); }
   if (view === 'outbound') { fillLocations('#outLoc'); loadRecent('outbound'); }
   if (view === 'movements') loadMovements();
+  if (view === 'merchants') loadMerchants();
+  if (view === 'asn') loadAsns();
+  if (view === 'orders') loadOrders();
+  if (view === 'reports') loadReports();
+  if (view === 'audit') loadAudit();
   if (view === 'scan') { $('#scanResult').textContent = t('scan.none'); $('#scanActions').innerHTML = ''; }
 }
 window.addEventListener('hashchange', route);
@@ -204,7 +209,10 @@ async function renderVariants(spuId) {
             <td data-label="SKU"><b>${esc(p.sku)}</b></td>
             <td data-label="${t('th.color')}">${esc(p.color || '-')}</td>
             <td data-label="${t('th.size')}">${esc(p.size || '-')}</td>
-            <td data-label="条码">${esc(p.barcode || '-')}</td>
+            <td data-label="条码">${p.barcode
+              ? `<span class="bc">${esc(p.barcode)}</span>`
+              : `<span class="bc miss">${t('bc.missing')}</span>${isAdmin()
+                  ? ` <button class="linkbtn mini" onclick="bindBarcode(${p.id},'${esc(p.sku)}')">${t('bc.bind')}</button>` : ''}`}</td>
             <td class="num" data-label="库存">${p.total_qty}</td>
             <td data-label="库位">${(p.locs || []).map(l => esc(l.location) + ':' + l.qty).join(' · ') || '-'}</td>
             <td data-label="操作">
@@ -1274,6 +1282,37 @@ $('#quickSave')?.addEventListener('click', async () => {
   loadProducts();
   loadDashboard();
 });
+
+/* ---------------- 单个规格绑定 / 改条码 ---------------- */
+let BC_TARGET = null;
+window.bindBarcode = function (pid, sku) {
+  if (!isAdmin()) return toast(t('toast.adminOnly'), 'err');
+  BC_TARGET = pid;
+  const p = (PROD_CACHE || {})[pid] || {};
+  $('#bcSku').textContent = sku || p.sku || '';
+  $('#bcInput').value = p.barcode || '';
+  $('#bcTip').textContent = '';
+  $('#bcModal').classList.remove('hidden');
+  setTimeout(() => $('#bcInput').focus(), 60);
+};
+$('#bcSave')?.addEventListener('click', async () => {
+  const code = $('#bcInput').value.trim();
+  if (!code) return toast(t('bc.need'), 'err');
+  const r = await api('/api/products/' + BC_TARGET, { method: 'PUT', body: { barcode: code } });
+  if (!r.ok) { $('#bcTip').textContent = r.error || ''; return; }
+  toast(t('bc.saved'));
+  $('#bcModal').classList.add('hidden');
+  const hit = Object.values(PROD_CACHE || {}).find(p => p.id === BC_TARGET);
+  const spuId = hit ? hit.spu_id : null;
+  if (spuId) SPU_OPEN[spuId] = 1;
+  await loadProducts();
+  if (spuId) {
+    const wrap = document.querySelector(`.var-wrap[data-wrap="${spuId}"]`);
+    if (wrap && wrap.classList.contains('hidden')) toggleSpu(spuId);   // 展开并重渲染
+    else if (wrap) renderVariants(spuId);
+  }
+});
+$('#bcClose')?.addEventListener('click', () => $('#bcModal').classList.add('hidden'));
 
 /* ---------------- 库存调整（盘点） ---------------- */
 let adjTarget = null;
