@@ -1992,7 +1992,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/wms/logs":
                 rows = conn.execute("""
                     SELECT m.created_at, m.type, m.qty, m.location, m.reference_no, m.remark,
-                           m.courier, m.tracking_no, p.sku, p.name, IFNULL(u.name,u.username,'') operator
+                           m.courier, m.tracking_no, p.sku, p.name, COALESCE(NULLIF(u.name,''), u.username, '') operator
                     FROM movements m JOIN products p ON p.id=m.product_id
                     LEFT JOIN users u ON u.id=m.operator_id
                     ORDER BY m.id DESC LIMIT 500""").fetchall()
