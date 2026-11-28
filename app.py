@@ -192,6 +192,58 @@ def migrate(conn):
         detail TEXT,
         created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_audits_created ON audits(created_at)")
+    ord_cols = [r["name"] for r in conn.execute("PRAGMA table_info(orders)")]
+    if "batch_id" not in ord_cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN batch_id INTEGER")
+    if "load_id" not in ord_cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN load_id INTEGER")
+    conn.execute("""CREATE TABLE IF NOT EXISTS batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE,
+        customer_id INTEGER,
+        carrier TEXT,
+        type TEXT,
+        priority TEXT,
+        status TEXT DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        created_by TEXT,
+        picked_at TEXT,
+        packed_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS loads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE,
+        customer_id INTEGER,
+        carrier TEXT,
+        status TEXT DEFAULT 'pending',
+        bol_no TEXT,
+        scheduled_pickup TEXT,
+        created_at TEXT NOT NULL,
+        created_by TEXT,
+        completed_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS returns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE,
+        customer_id INTEGER,
+        tracking_no TEXT,
+        sku TEXT,
+        qty INTEGER,
+        status TEXT DEFAULT 'received',
+        decision TEXT,
+        note TEXT,
+        lpn TEXT,
+        location TEXT,
+        received_at TEXT,
+        reviewed_at TEXT,
+        created_by TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS exports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT,
+        filename TEXT,
+        rows INTEGER,
+        status TEXT,
+        content TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL)""")
     conn.commit()
     conn.execute("""CREATE TABLE IF NOT EXISTS spus (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -667,6 +719,16 @@ def _days_since(ts):
 
 
 # ---------------------------------------------------------------- HTTP
+def _csv_bytes(rows, head):
+    import io as _io, csv as _csv
+    buf = _io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(head)
+    for r in rows:
+        w.writerow(r)
+    return buf.getvalue().encode("utf-8-sig")
+
+
 def json_bytes(obj):
     return json.dumps(obj, ensure_ascii=False).encode("utf-8")
 
@@ -779,6 +841,8 @@ class Handler(BaseHTTPRequestHandler):
         path, qs = u.path, parse_qs(u.query)
 
         if self.portal_get(path, qs):
+            return
+        if self.wms_get(path, qs):
             return
 
         if path == "/" or path == "/index.html":
@@ -1120,6 +1184,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
 
         if self.portal_post(path):
+            return
+        if self.wms_post(path):
             return
 
         if path == "/api/login":
@@ -1707,6 +1773,513 @@ class Handler(BaseHTTPRequestHandler):
                 or path.startswith("/api/audits"))
 
     # ---------------- GET ----------------
+    # ================= EverOn-style WMS API =================
+    def wms_handles(self, path):
+        return path.startswith("/api/wms/")
+
+    def _order_items(self, conn, oid):
+        return conn.execute("""SELECT i.*, p.sku, p.barcode, p.name, p.color, p.size
+                               FROM order_items i JOIN products p ON p.id=i.product_id
+                               WHERE i.order_id=? ORDER BY i.id""", (oid,)).fetchall()
+
+    def _allocated_qty(self, conn, product_id):
+        return conn.execute("""SELECT IFNULL(SUM(i.allocated_qty - i.shipped_qty),0) q
+                               FROM order_items i JOIN orders o ON o.id=i.order_id
+                               WHERE i.product_id=? AND o.status NOT IN ('loaded','shipped','cancelled')""",
+                            (product_id,)).fetchone()["q"]
+
+    def _order_status_map(self, st):
+        return {"draft": "created", "partial": "allocated", "picked": "picked",
+                "shipped": "loaded", "closed": "loaded"}.get(st, st)
+
+    def wms_get(self, path, qs):
+        if not self.wms_handles(path):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        if path == "/api/wms/logout":
+            return False
+        conn = db()
+        try:
+            if path == "/api/wms/home":
+                g = lambda q, a=(): conn.execute(q, a).fetchone()[0]
+                d = {
+                    "in_flight": g("SELECT COUNT(*) FROM orders WHERE status NOT IN ('loaded','shipped','cancelled')"),
+                    "awaiting_batch": g("SELECT COUNT(*) FROM orders WHERE status IN ('created','draft','allocated','partial')"),
+                    "picking": g("SELECT COUNT(*) FROM orders WHERE status='batched'"),
+                    "awaiting_pack": g("SELECT COUNT(*) FROM orders WHERE status='picked'"),
+                    "awaiting_load": g("SELECT COUNT(*) FROM orders WHERE status='packed'"),
+                    "awaiting_pickup": g("SELECT COUNT(*) FROM loads WHERE status='pending'"),
+                    "today_in": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='inbound' AND substr(created_at,1,10)=date('now','localtime')"),
+                    "today_out": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='outbound' AND substr(created_at,1,10)=date('now','localtime')"),
+                }
+                loads = conn.execute("""
+                    SELECT l.*, IFNULL(c.name,'') customer,
+                      (SELECT COUNT(*) FROM orders o WHERE o.load_id=l.id) orders,
+                      (SELECT IFNULL(SUM(i.qty),0) FROM order_items i JOIN orders o2 ON o2.id=i.order_id
+                         WHERE o2.load_id=l.id) qty
+                    FROM loads l LEFT JOIN customers c ON c.id=l.customer_id
+                    WHERE l.status!='departed' ORDER BY l.id DESC LIMIT 100""").fetchall()
+                orders = conn.execute("""
+                    SELECT o.no, o.status, IFNULL(c.name,'') customer, o.carrier, o.created_at,
+                      (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
+                      (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines
+                    FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
+                    WHERE o.status NOT IN ('loaded','shipped','cancelled')
+                    ORDER BY o.id DESC LIMIT 100""").fetchall()
+                return self.send_json({"ok": True, "data": d,
+                                       "loads": [dict(r) for r in loads],
+                                       "orders": [dict(r) for r in orders]}) or True
+
+            if path == "/api/wms/items":
+                q = (qs.get("q") or [""])[0].strip()
+                sql = """
+                  SELECT p.sku, p.barcode, p.name, p.color, p.size, p.safety_stock,
+                    IFNULL(c.name,'') customer, IFNULL(st.qty,0) on_hand,
+                    GROUP_CONCAT(st.location || ':' || st.qty, ', ') locations
+                  FROM products p
+                  LEFT JOIN spus s ON s.id=p.spu_id
+                  LEFT JOIN customers c ON c.id=s.customer_id
+                  LEFT JOIN stock st ON st.product_id=p.id AND st.qty>0
+                  WHERE p.status='active'"""
+                args = []
+                if q:
+                    sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR p.barcode LIKE ?)"
+                    args = ["%%%s%%" % q] * 3
+                sql += " GROUP BY p.id ORDER BY p.sku"
+                rows = conn.execute(sql, args).fetchall()
+                out = []
+                for r in rows:
+                    d = dict(r)
+                    d["allocated"] = self._allocated_qty(conn, conn.execute(
+                        "SELECT id FROM products WHERE sku=?", (r["sku"],)).fetchone()["id"])
+                    d["available"] = d["on_hand"] - d["allocated"]
+                    out.append(d)
+                return self.send_json({"ok": True, "data": out}) or True
+
+            if path == "/api/wms/locations":
+                rows = conn.execute("""
+                    SELECT l.code, COALESCE(l.description_en,l.description) descr,
+                      (SELECT COUNT(DISTINCT st.product_id) FROM stock st WHERE st.location=l.code AND st.qty>0) skus,
+                      (SELECT IFNULL(SUM(st.qty),0) FROM stock st WHERE st.location=l.code) qty
+                    FROM locations l ORDER BY l.code""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/asns":
+                st = (qs.get("status") or [""])[0]
+                sql = """SELECT a.*, IFNULL(c.name,'') customer,
+                          (SELECT COUNT(*) FROM asn_items i WHERE i.asn_id=a.id) lines,
+                          (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id) expected,
+                          (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id) received
+                         FROM asns a LEFT JOIN customers c ON c.id=a.customer_id WHERE 1=1"""
+                args = []
+                if st:
+                    sql += " AND a.status=?"
+                    args.append(st)
+                sql += " ORDER BY a.id DESC"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            if path == "/api/wms/orders":
+                st = (qs.get("status") or [""])[0]
+                sql = """SELECT o.*, IFNULL(c.name,'') customer,
+                          (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines,
+                          (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
+                          (SELECT IFNULL(SUM(picked_qty),0) FROM order_items i WHERE i.order_id=o.id) picked,
+                          (SELECT IFNULL(SUM(shipped_qty),0) FROM order_items i WHERE i.order_id=o.id) shipped,
+                          (SELECT no FROM batches b WHERE b.id=o.batch_id) batch_no
+                         FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE 1=1"""
+                args = []
+                if st:
+                    sql += " AND o.status=?"
+                    args.append(st)
+                sql += " ORDER BY o.id DESC"
+                rows = [dict(r) for r in conn.execute(sql, args)]
+                for r in rows:
+                    r["status"] = self._order_status_map(r["status"])
+                return self.send_json({"ok": True, "data": rows}) or True
+
+            m = re.match(r"^/api/wms/orders/(\d+)$", path)
+            if m:
+                oid = int(m.group(1))
+                o = conn.execute("""SELECT o.*, IFNULL(c.name,'') customer FROM orders o
+                                    LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=?""", (oid,)).fetchone()
+                if not o:
+                    raise BizError("order_missing")
+                d = dict(o)
+                d["status"] = self._order_status_map(d["status"])
+                items = [dict(x) for x in self._order_items(conn, oid)]
+                return self.send_json({"ok": True, "data": d, "items": items}) or True
+
+            if path == "/api/wms/pool":
+                rows = conn.execute("""
+                    SELECT o.id, o.no, o.customer_id, o.carrier, IFNULL(c.name,'') customer,
+                      (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines,
+                      (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
+                      (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) skus,
+                      (SELECT IFNULL(SUM(qty),0)*0.005 FROM order_items i WHERE i.order_id=o.id) cbm
+                    FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
+                    WHERE o.status IN ('created','draft','allocated','partial')
+                    ORDER BY o.id DESC""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/batches":
+                rows = conn.execute("""
+                    SELECT b.*, IFNULL(c.name,'') customer,
+                      (SELECT COUNT(*) FROM orders o WHERE o.batch_id=b.id) orders,
+                      (SELECT IFNULL(SUM(i.qty),0) FROM order_items i JOIN orders o2 ON o2.id=i.order_id
+                        WHERE o2.batch_id=b.id) qty,
+                      (SELECT COUNT(DISTINCT i.product_id) FROM order_items i JOIN orders o3 ON o3.id=i.order_id
+                        WHERE o3.batch_id=b.id) skus
+                    FROM batches b LEFT JOIN customers c ON c.id=b.customer_id
+                    ORDER BY b.id DESC""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            m = re.match(r"^/api/wms/batches/(\d+)$", path)
+            if m:
+                bid = int(m.group(1))
+                b = conn.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone()
+                if not b:
+                    raise BizError("batch_missing")
+                items = conn.execute("""
+                    SELECT p.sku, p.name, p.color, p.size, p.barcode,
+                      IFNULL(SUM(i.qty),0) qty, IFNULL(SUM(i.picked_qty),0) picked,
+                      GROUP_CONCAT(o.no) orders
+                    FROM order_items i JOIN products p ON p.id=i.product_id
+                    JOIN orders o ON o.id=i.order_id
+                    WHERE o.batch_id=? GROUP BY p.id ORDER BY p.sku""", (bid,)).fetchall()
+                return self.send_json({"ok": True, "data": dict(b), "items": [dict(x) for x in items]}) or True
+
+            if path == "/api/wms/loads":
+                rows = conn.execute("""
+                    SELECT l.*, IFNULL(c.name,'') customer,
+                      (SELECT COUNT(*) FROM orders o WHERE o.load_id=l.id) orders,
+                      (SELECT IFNULL(SUM(i.qty),0) FROM order_items i JOIN orders o2 ON o2.id=i.order_id
+                        WHERE o2.load_id=l.id) qty
+                    FROM loads l LEFT JOIN customers c ON c.id=l.customer_id
+                    ORDER BY l.id DESC""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/inventory":
+                q = (qs.get("q") or [""])[0].strip()
+                sql = """SELECT p.sku, p.name, p.color, p.size, IFNULL(c.name,'') customer,
+                           st.location, st.qty total, IFNULL(loc.description_en,'') loc_desc
+                         FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
+                         LEFT JOIN spus s ON s.id=p.spu_id LEFT JOIN customers c ON c.id=s.customer_id
+                         LEFT JOIN locations loc ON loc.code=st.location
+                         WHERE st.qty>0"""
+                args = []
+                if q:
+                    sql += " AND (p.sku LIKE ? OR st.location LIKE ?)"
+                    args = ["%%%s%%" % q] * 2
+                sql += " ORDER BY p.sku LIMIT 2000"
+                rows = []
+                seen = {}
+                for r in conn.execute(sql, args):
+                    d = dict(r)
+                    if r["sku"] in seen:
+                        alloc = 0
+                    else:
+                        pid = conn.execute("SELECT id FROM products WHERE sku=?", (r["sku"],)).fetchone()["id"]
+                        alloc = self._allocated_qty(conn, pid)
+                        seen[r["sku"]] = alloc
+                    d["allocated"] = alloc
+                    d["available"] = max(0, (r["total"] or 0) - alloc)
+                    d["status"] = "Good"
+                    rows.append(d)
+                return self.send_json({"ok": True, "data": rows}) or True
+
+            if path == "/api/wms/logs":
+                rows = conn.execute("""
+                    SELECT m.created_at, m.type, m.qty, m.location, m.reference_no, m.remark,
+                           m.courier, m.tracking_no, p.sku, p.name, IFNULL(u.name,u.username,'') operator
+                    FROM movements m JOIN products p ON p.id=m.product_id
+                    LEFT JOIN users u ON u.id=m.operator_id
+                    ORDER BY m.id DESC LIMIT 500""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/returns":
+                rows = conn.execute("""SELECT r.*, IFNULL(c.name,'') customer FROM returns r
+                                       LEFT JOIN customers c ON c.id=r.customer_id
+                                       ORDER BY r.id DESC""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/exports":
+                rows = conn.execute("SELECT * FROM exports ORDER BY id DESC LIMIT 200").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            m = re.match(r"^/api/wms/exports/(\d+)/file$", path)
+            if m:
+                e = conn.execute("SELECT * FROM exports WHERE id=?", (int(m.group(1)),)).fetchone()
+                if not e:
+                    return self.send_error(404)
+                data = e["content"].encode("utf-8-sig") if e["content"] else b""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % e["filename"])
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return True
+        finally:
+            conn.close()
+        return True
+
+    def wms_post(self, path):
+        if not self.wms_handles(path):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        body = self.body_json()
+
+        if path == "/api/wms/orders":
+            items = [x for x in (body.get("items") or []) if int(x.get("qty") or 0) > 0]
+            if not items:
+                raise BizError("order_need_lines")
+            conn = db()
+            try:
+                rows = []
+                for it in items:
+                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'",
+                                     ((it.get("sku") or "").strip(),)).fetchone()
+                    if not p:
+                        raise BizError("product_not_found", sku=it.get("sku"))
+                    rows.append((p["id"], int(it["qty"])))
+                no = doc_no(conn, "orders", "no", "T", 6)
+                no = no.replace("T", "T", 1)
+                cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,carrier,remark,created_by,created_at)
+                                      VALUES(?,?,?,'created',?,?,?,?)""",
+                                   (no, body.get("customer_id") or None, (body.get("customer_ref") or "").strip(),
+                                    (body.get("carrier") or "Default").strip(),
+                                    (body.get("remark") or "").strip(), user["username"], now()))
+                oid = cur.lastrowid
+                for pid, q in rows:
+                    conn.execute("INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty) VALUES(?,?,?,0,0,0)",
+                                 (oid, pid, q))
+                audit(conn, user, "create", "order", oid, no)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": oid, "no": no}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/orders/(\d+)/allocate$", path)
+        if m:
+            oid = int(m.group(1))
+            conn = db()
+            try:
+                o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                if not o:
+                    raise BizError("order_missing")
+                short = 0
+                for it in self._order_items(conn, oid):
+                    avail = conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
+                                         (it["product_id"],)).fetchone()[0]
+                    used = self._allocated_qty(conn, it["product_id"])
+                    free = max(0, avail - used)
+                    alloc = min(it["qty"], free)
+                    conn.execute("UPDATE order_items SET allocated_qty=? WHERE id=?", (alloc, it["id"]))
+                    short += it["qty"] - alloc
+                conn.execute("UPDATE orders SET status='allocated' WHERE id=?", (oid,))
+                audit(conn, user, "allocate", "order", oid, "%s short=%d" % (o["no"], short))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"short": short}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/batches":
+            ids = [int(x) for x in (body.get("order_ids") or [])]
+            if not ids:
+                raise BizError("batch_need_orders")
+            conn = db()
+            try:
+                no = doc_no(conn, "batches", "no", "B", 6)
+                customer = conn.execute("SELECT customer_id FROM orders WHERE id=?", (ids[0],)).fetchone()["customer_id"]
+                cur = conn.execute("""INSERT INTO batches(no,customer_id,carrier,type,priority,status,created_at,created_by)
+                                      VALUES(?,?,?,?,?,'pending',?,?)""",
+                                   (no, customer, (body.get("carrier") or "Default").strip(),
+                                    (body.get("type") or "Single").strip(),
+                                    (body.get("priority") or "Normal").strip(), now(), user["username"]))
+                bid = cur.lastrowid
+                for oid in ids:
+                    o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                    if not o or o["status"] in ("loaded", "shipped", "cancelled"):
+                        continue
+                    conn.execute("UPDATE orders SET batch_id=?, status='batched' WHERE id=?", (bid, oid))
+                    for it in self._order_items(conn, oid):
+                        if not it["allocated_qty"]:
+                            avail = conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
+                                                 (it["product_id"],)).fetchone()[0]
+                            conn.execute("UPDATE order_items SET allocated_qty=? WHERE id=?",
+                                         (min(it["qty"], avail), it["id"]))
+                audit(conn, user, "create", "batch", bid, no)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": bid, "no": no}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/batches/(\d+)/(pick|pack)$", path)
+        if m:
+            bid, act = int(m.group(1)), m.group(2)
+            conn = db()
+            try:
+                b = conn.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone()
+                if not b:
+                    raise BizError("batch_missing")
+                if act == "pick":
+                    for o in conn.execute("SELECT id FROM orders WHERE batch_id=?", (bid,)):
+                        conn.execute("UPDATE order_items SET picked_qty=allocated_qty WHERE order_id=?", (o["id"],))
+                        conn.execute("UPDATE orders SET status='picked' WHERE id=?", (o["id"],))
+                    conn.execute("UPDATE batches SET status='picked', picked_at=? WHERE id=?", (now(), bid))
+                else:
+                    for o in conn.execute("SELECT id FROM orders WHERE batch_id=?", (bid,)):
+                        conn.execute("UPDATE orders SET status='packed' WHERE id=?", (o["id"],))
+                    conn.execute("UPDATE batches SET status='packed', packed_at=? WHERE id=?", (now(), bid))
+                audit(conn, user, act, "batch", bid, b["no"])
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/loads":
+            ids = [int(x) for x in (body.get("order_ids") or [])]
+            conn = db()
+            try:
+                if not ids:
+                    ids = [r["id"] for r in conn.execute("SELECT id FROM orders WHERE status='packed'")]
+                if not ids:
+                    raise BizError("load_need_orders")
+                no = doc_no(conn, "loads", "no", "FL-", 4)
+                customer = conn.execute("SELECT customer_id FROM orders WHERE id=?", (ids[0],)).fetchone()["customer_id"]
+                cur = conn.execute("""INSERT INTO loads(no,customer_id,carrier,status,bol_no,scheduled_pickup,created_at,created_by)
+                                      VALUES(?,?,?,'pending',?,?,?,?)""",
+                                   (no, customer, (body.get("carrier") or "Default").strip(),
+                                    (body.get("bol_no") or "").strip(), (body.get("scheduled_pickup") or "").strip(),
+                                    now(), user["username"]))
+                lid = cur.lastrowid
+                for oid in ids:
+                    conn.execute("UPDATE orders SET load_id=? WHERE id=?", (lid, oid))
+                audit(conn, user, "create", "load", lid, no)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": lid, "no": no}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/loads/(\d+)/depart$", path)
+        if m:
+            lid = int(m.group(1))
+            conn = db()
+            try:
+                l = conn.execute("SELECT * FROM loads WHERE id=?", (lid,)).fetchone()
+                if not l:
+                    raise BizError("load_missing")
+                moved = 0
+                for o in conn.execute("SELECT * FROM orders WHERE load_id=? AND status NOT IN ('loaded','cancelled')", (lid,)):
+                    for it in self._order_items(conn, o["id"]):
+                        need = it["picked_qty"] or it["allocated_qty"] or it["qty"]
+                        if need <= 0:
+                            continue
+                        conn.commit()
+                        left = need
+                        locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 ORDER BY qty DESC",
+                                            (it["product_id"],)).fetchall()
+                        for L in locs:
+                            if left <= 0:
+                                break
+                            take = min(left, L["qty"])
+                            move_stock(user, "outbound", it["sku"], L["location"], take, "", "Load " + l["no"],
+                                       reference_no=l["no"], channel="order", courier=l["carrier"] or "",
+                                       tracking_no=l["bol_no"] or "")
+                            left -= take
+                        if left > 0:
+                            raise BizError("insufficient", name=it["sku"], loc="-", have=need - left,
+                                           unit="pcs", want=need)
+                        conn.execute("UPDATE order_items SET shipped_qty=? WHERE id=?", (need, it["id"]))
+                        moved += need
+                    conn.execute("UPDATE orders SET status='loaded', shipped_at=? WHERE id=?", (now(), o["id"]))
+                conn.execute("UPDATE loads SET status='departed', completed_at=? WHERE id=?", (now(), lid))
+                audit(conn, user, "depart", "load", lid, "%s units=%d" % (l["no"], moved))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"units": moved}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/returns":
+            sku = (body.get("sku") or "").strip()
+            qty = int(body.get("qty") or 0)
+            if not sku or qty <= 0:
+                raise BizError("return_need_sku")
+            conn = db()
+            try:
+                p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'", (sku,)).fetchone()
+                if not p:
+                    raise BizError("product_not_found", sku=sku)
+                no = doc_no(conn, "returns", "no", "RT-", 4)
+                decision = (body.get("decision") or "restock").strip()
+                cur = conn.execute("""INSERT INTO returns(no,customer_id,tracking_no,sku,qty,status,decision,note,lpn,location,received_at,created_by)
+                                      VALUES(?,?,?,?,?,'received',?,?,?,?,?,?)""",
+                                   (no, body.get("customer_id") or None, (body.get("tracking_no") or "").strip(),
+                                    p["sku"], qty, decision, (body.get("note") or "").strip(),
+                                    "RLP-" + str(int(datetime.now().timestamp()))[-8:],
+                                    (body.get("location") or "").strip(), now(), user["username"]))
+                if decision == "restock":
+                    conn.commit()
+                    move_stock(user, "inbound", p["sku"], (body.get("location") or "").strip(), qty, "",
+                               "Return " + no, reference_no=no, channel="return")
+                audit(conn, user, "create", "return", cur.lastrowid, no)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "no": no}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/returns/(\d+)/review$", path)
+        if m:
+            rid = int(m.group(1))
+            conn = db()
+            try:
+                conn.execute("UPDATE returns SET status='reviewed', reviewed_at=? WHERE id=?", (now(), rid))
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/exports":
+            kind = (body.get("kind") or "orders").strip()
+            conn = db()
+            try:
+                if kind == "orders":
+                    rows = conn.execute("""SELECT o.no, IFNULL(c.name,''), o.carrier, o.status, o.created_at,
+                                             (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id)
+                                           FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC""").fetchall()
+                    head = ["Order #", "Customer", "Carrier", "Status", "Created", "Units"]
+                elif kind == "asn":
+                    rows = conn.execute("""SELECT a.no, IFNULL(c.name,''), a.supplier, a.eta, a.status,
+                                             (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
+                                             (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id)
+                                           FROM asns a LEFT JOIN customers c ON c.id=a.customer_id ORDER BY a.id DESC""").fetchall()
+                    head = ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received"]
+                elif kind == "inventory":
+                    rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
+                                             JOIN products p ON p.id=st.product_id WHERE st.qty>0 ORDER BY p.sku""").fetchall()
+                    head = ["SKU", "Item", "Location", "Qty"]
+                else:
+                    rows = conn.execute("""SELECT m.created_at, m.type, p.sku, m.qty, m.location, m.reference_no
+                                             FROM movements m JOIN products p ON p.id=m.product_id
+                                             ORDER BY m.id DESC""").fetchall()
+                    head = ["Time", "Type", "SKU", "Qty", "Location", "Reference"]
+                content = _csv_bytes([list(r) for r in rows], head).decode("utf-8-sig")
+                fn = "%s_%s.csv" % (kind, datetime.now().strftime("%Y%m%d_%H%M%S"))
+                cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at)
+                                      VALUES(?,?,?,'Done',?,?,?)""",
+                                   (kind, fn, len(rows), content, user["username"], now()))
+                audit(conn, user, "export", "export", cur.lastrowid, fn)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "filename": fn, "rows": len(rows)}}) or True
+            finally:
+                conn.close()
+
+        return True
+
     def portal_get(self, path, qs):
         if not self.portal_handles(path):
             return False

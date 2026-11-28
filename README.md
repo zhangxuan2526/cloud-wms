@@ -582,3 +582,21 @@ Outbound Orders / Reports / Audit log，**默认语言改成英文**（右上角
 `bash restart.sh reset` 之后新库自带：1 个商家（North Peak Apparel，挂 2 个款式）、
 1 张 ASN（60 + 40 件待收）、1 张草稿订单（12 + 8 件）。
 打开 Inbound ASN 点 Receive、Outbound Orders 点 Allocate → Pick → Ship 就能走完整条链。
+
+## 第十六节 · 控制台改版（对齐 EverOn WMS）
+
+登录后进入 **Supply Chain Workstation** 启动页（OMS / WMS / DUAL-MONITOR），WMS 侧为深色六组侧栏 + 顶部标签页 + 绿色页头条 + 筛选行 + 分页表格的布局，英文优先。
+
+| 菜单 | 页面 | 数据来源 |
+| --- | --- | --- |
+| Master Data | Item / Location | products / locations + stock |
+| Inbound | ASN | asns / asn_items（抽屉内可整单收货） |
+| Outbound | Order / Order Pool / Batch / Pick Confirm / Pack / Freight Load | orders / batches / loads |
+| Inventory | Inventory Query / Inventory Log | stock / movements |
+| Return | Return Record | returns |
+| System | Export Task / User / Audit Log | exports / users / audits |
+
+新增表：`batches`、`loads`、`returns`、`exports`，`orders` 增加 `batch_id`、`load_id`。
+新增接口全在 `/api/wms/*` 前缀下（home / items / locations / asns / orders / orders/<id>/allocate / pool / batches / batches/<id>/{pick,pack} / loads / loads/<id>/depart / inventory / logs / returns / returns/<id>/review / exports / exports/<id>/file）。
+
+作业链路：下单 → Allocate → Run Batching → Pick Done → Pack Done → Create Load → Depart（Depart 时才真正扣减库存并写流水）。
