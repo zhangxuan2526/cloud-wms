@@ -8,7 +8,6 @@ services:
     autoDeploy: true
     healthCheckPath: /
     envVars:
-      - key: PORT
-        value: "8000"
+      # 不要写死 PORT：Render 会注入自己的端口，写死会和平台探活冲突
       - key: TZ
         value: Asia/Hong_Kong

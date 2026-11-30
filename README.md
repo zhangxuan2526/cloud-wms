@@ -700,3 +700,28 @@ Outbound Orders / Reports / Audit log，**默认语言改成英文**（右上角
 - 改名会级联搬 `stock`、`movements`、`stocktake_items`、`qc_records`、`defect_stock` 里的旧库位码，历史不断
 - 删除保护：库位里还有库存直接拦住（提示还剩多少件）；至少保留一个库位
 - `GET|POST /api/wms/locations`、`POST /api/wms/locations/<code>`（`op=update|delete`）
+
+## 第二十一节 · 怎么把系统发给别人看（不用给 GitHub 账号）
+
+**方式 A：Codespaces 公开端口（两分钟，最快）**
+1. Codespace 里先跑起来：`bash restart.sh reset`
+2. 下方 **PORTS** 面板 → 找到 `8000` → 右键 → **Port Visibility → Public**
+3. 复制 `https://<codespace名>-8000.app.github.dev`
+4. 把「链接 + `admin / admin123`（或 `keeper / keeper123`）」发给对方
+
+- 仓库可以保持私有，公开的只是这一个端口链接，别人点开就能用
+- 缺点：Codespace 一停（默认 30 分钟无操作会休眠）链接就失效；挂着不动会吃免费额度，讲完记得 Stop
+
+**方式 B：Render 免费部署（长期有效，推荐给同学慢慢试）**
+仓库里已经有 `Dockerfile` 和 `render.yaml`，不用改代码：
+1. 注册 https://render.com （邮箱就行，免费版不要信用卡）
+2. New → **Blueprint** → 连接 GitHub → 选中 `cloud-wms`（可以只授权这一个私有仓库，不必把仓库公开）
+3. Render 自动读 `render.yaml`，点 **Apply**，等 3–5 分钟
+4. 拿到 `https://cloud-wms-xxxx.onrender.com`，这就是可以长期转发的链接
+5. 把链接 + `admin / admin123` 发出去即可
+
+- 免费版 15 分钟没人访问会休眠，第一次打开等 30 秒左右唤醒，之后正常
+- 免费版没有持久磁盘，重新部署会重置成演示数据（对展示反而方便）
+- 想保留数据：Render 加一个 Disk 挂到 `/app/data`（付费），`Dockerfile` 里的 `WMS_DB` 已经指向那里
+
+**不建议**：把 GitHub 账号密码给对方、把仓库转公开再让对方跑（没必要，且会把代码暴露给全网）。
