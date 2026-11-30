@@ -314,3 +314,44 @@ table.wt{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px}
 .ubox:hover{background:#eef2f7}
 .drawer h3{background:#1b2434}
 .tab .x:hover{color:#4f46e5}
+
+/* ============ 扫码弹层（扁长框 · 吊牌一维码） ============ */
+.scan-mask{position:fixed;inset:0;background:rgba(15,23,42,.62);display:flex;align-items:center;justify-content:center;z-index:9999}
+.scan-panel{width:min(760px,94vw);background:#0f172a;border-radius:16px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.scan-top{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;color:#e2e8f0}
+.scan-top b{font-size:15px}
+.scan-sub{font-size:12px;color:#94a3b8;margin-left:10px}
+.scan-x{background:transparent;border:0;color:#cbd5e1;font-size:18px;cursor:pointer}
+.scan-stage{position:relative;background:#000;height:min(58vh,420px);overflow:hidden}
+#scanReader{width:100%;height:100%}
+#scanReader video{width:100%!important;height:100%!important;object-fit:cover}
+/* 扁长取景框：4:1，横着铺满，专门对吊牌条码 */
+.scan-frame{position:absolute;left:9%;top:50%;transform:translateY(-50%);width:82%;aspect-ratio:4/1;
+  border-radius:6px;pointer-events:none;box-shadow:0 0 0 2px rgba(99,102,241,.85) inset}
+.scan-frame i{position:absolute;width:26px;height:26px;border:3px solid #818cf8;border-radius:3px}
+.scan-frame i:nth-child(1){left:-3px;top:-3px;border-right:0;border-bottom:0}
+.scan-frame i:nth-child(2){right:-3px;top:-3px;border-left:0;border-bottom:0}
+.scan-frame i:nth-child(3){left:-3px;bottom:-3px;border-right:0;border-top:0}
+.scan-frame i:nth-child(4){right:-3px;bottom:-3px;border-left:0;border-top:0}
+.scan-laser{position:absolute;left:9%;width:82%;top:50%;height:2px;background:linear-gradient(90deg,transparent,#818cf8,transparent);opacity:.55}
+.scan-status{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:#e2e8f0;font-size:12.5px;text-shadow:0 1px 3px #000}
+.scan-btns{display:flex;gap:10px;padding:12px 18px}
+.scan-b{flex:1;height:38px;border-radius:9px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:13px;cursor:pointer}
+.scan-b:hover{background:#273449}
+.scan-tip{padding:0 18px 16px;color:#64748b;font-size:11.5px}
+
+/* ============ 通用弹窗（库位新增/编辑） ============ */
+.dlg-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9998}
+.dlg{width:min(520px,94vw);background:#fff;border-radius:14px;box-shadow:0 22px 60px rgba(15,23,42,.28);overflow:hidden}
+.dlg-head{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--line)}
+.dlg-head b{font-size:15px}
+.dlg-body{padding:16px 18px}
+.dlg-body .f-item input{width:100%}
+.dlg-foot{display:flex;justify-content:flex-end;gap:10px;padding:12px 18px;border-top:1px solid var(--line);background:#f8fafc}
+
+.btn-brand{background:var(--brand);border:1px solid var(--brand);color:#fff;border-radius:7px;padding:8px 16px;font-size:13px;font-weight:600;cursor:pointer}
+.btn-brand:hover{background:var(--brand-d)}
+.dlg-foot .btn-o{background:#fff;border:1px solid #cbd5e1;color:#334155;border-radius:7px;padding:8px 16px;font-size:13px;font-weight:600}
+.dlg-foot .btn-o:hover{background:#f1f5f9}
+.dlg-body .f-item label{display:block;font-size:12.5px;color:#64748b;margin-bottom:5px}
+.dlg-body .f-item input,.dlg-body .f-item textarea{width:100%;border:1px solid #d8dfe5;border-radius:9px;padding:9px 11px;font:13.5px/1.5 inherit;background:#fff}

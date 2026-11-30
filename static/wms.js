@@ -185,7 +185,9 @@ const ZH = {
   'Picked, not packed': '已拣未打包', 'Packed, not loaded': '已打包未装车', 'Loads booked': '已预约车次',
   'Open freight loads': '未完成装车单', 'Loads': '装车单', 'Today': '今日', 'Tomorrow': '明日',
   'Load / Order / Customer': '装车单 / 订单 / 客户',
-  'Scan & Lookup': '扫码看货', 'Barcode Labels': '条码标签', 'Look up': '查询',
+  'Scan & Lookup': '扫码看货', '＋ 新增库位': '＋ 新增库位', '⧉ 批量新增': '⧉ 批量新增',
+  'New location': '新增库位', 'Edit location': '编辑库位', 'Location code': '库位码',
+  'Description (EN)': '描述（英文）', 'Barcode Labels': '条码标签', 'Look up': '查询',
   'Barcode / SKU': '条码 / SKU', 'Move stock': '出入库操作', 'Quantity': '数量',
   'Same style · colour × size': '同款 · 颜色 × 尺码', 'Colour / Size': '颜色／尺码',
   'on hand': '在库', 'Outbound': '出库', 'Inbound': '入库', 'Colour \\ Size': '颜色／尺码',
@@ -290,7 +292,7 @@ const MENU = [
   { key: 'inventory', label: 'Inventory', icon: '📦', items: [{ k: 'invq', t: 'Inventory Query' }, { k: 'invlog', t: 'Inventory Log' }, { k: 'stocktake', t: 'Stocktake' }] },
   { key: 'return', label: 'Return', icon: '↩', items: [{ k: 'ret', t: 'Return Record' }] },
   { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
-  { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }, { k: 'lookup', t: 'Scan & Lookup' }, { k: 'labels', t: 'Barcode Labels' }] },
+  { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }, { k: 'lookup', t: 'Scan & Lookup' }] },
 ];
 const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
 
@@ -324,7 +326,6 @@ function paintTabs() {
 }
 function go(k, keep) {
   if (k === 'scan') { window.open('/w', '_blank'); return; }
-  if (k === 'labels') { window.open('/labels', '_blank'); return; }
   if (!TITLES[k]) k = 'home';
   if (!keep) {
     if (!S.tabs.includes(k)) S.tabs.push(k);
@@ -633,17 +634,22 @@ const PAGES = {
     const d = await load('location');
     const q = S.q.location || {};
     const rows = filt(d.data, q, [['code', (r, v) => (r.code || '').toLowerCase().includes(v.toLowerCase())]]);
-    let h = head('Location', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>`);
+    let h = head('Location', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>
+      <button class="btn-o" data-act="locBatchAdd">⧉ 批量新增</button>
+      <button class="btn-solid" data-act="locAdd">＋ 新增库位</button>`);
     h += filterBar([fText('Location', 'code', 'Fuzzy search', 200)], 'location');
+    h += `<div style="padding:0 22px 10px;font-size:12.5px;color:#64748b">
+      库位码随便起：A-01、C区-3架-2层、COLD-01 都行；改名会把在库、流水、盘点记录一起迁过去，不会断历史。</div>`;
     h += table({
       id: 'location', rows, key: 'code', select: true, selLabel: 'locations selected',
       cols: [
         { t: 'Location', k: 'code', render: r => `<span class="link">${esc(r.code)}</span>` },
-        { t: 'Description', k: 'descr', render: r => esc(r.descr || '-') },
+        { t: 'Description', k: 'descr', render: r => `${esc(r.descr || '-')}${r.descr_en ? ` <span class="sub" style="color:#94a3b8">${esc(r.descr_en)}</span>` : ''}` },
         { t: 'SKU Count', k: 'skus', cls: 'num', render: r => num(r.skus) },
         { t: 'On Hand', k: 'qty', cls: 'num', render: r => num(r.qty) },
       ],
-      actions: r => `<button class="kebab" data-act="kebab" data-t="location">⋮</button><span class="chev">›</span>`,
+      actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="locEdit" data-code="${esc(r.code)}" data-desc="${esc(r.descr || '')}" data-descen="${esc(r.descr_en || '')}">编辑</span>
+        <span class="link" style="font-size:12px;color:#b91c1c" data-act="locDel" data-code="${esc(r.code)}" data-qty="${r.qty}">删除</span>`,
     });
     return h;
   },
@@ -1559,20 +1565,237 @@ document.addEventListener('keydown', e => {
 /* boot */
 boot();
 
+
+/* ================= 摄像头扫码弹层（扁长框 · 服装吊牌一维码） =================
+   取景框按吊牌条码的实际比例做成 4:1 的扁长条：条码横着铺满框，上下留白刚好，
+   ZXing 按行扫描一维码，框越扁越不容易把旁边吊牌文字、价格贴纸扫进来。 */
+let scanQr = null;
+
+function scanFormats() {
+  const F = window.Html5QrcodeSupportedFormats || {};
+  // 服装吊牌以 CODE128 / EAN / UPC / ITF 为主，二维码只作兜底
+  return [F.CODE_128, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_39, F.CODE_93,
+          F.ITF, F.CODABAR, F.QR_CODE, F.DATA_MATRIX].filter(v => v !== undefined);
+}
+
+function openScanModal() {
+  if (document.getElementById('scanModal')) return;
+  const el = document.createElement('div');
+  el.id = 'scanModal';
+  el.className = 'scan-mask';
+  el.innerHTML = `
+    <div class="scan-panel">
+      <div class="scan-top">
+        <div><b>扫码看货</b><span class="scan-sub">吊牌条码横向铺满框内 · 框是扁长条</span></div>
+        <button class="scan-x" data-act="stopScan">✕</button>
+      </div>
+      <div class="scan-stage">
+        <div id="scanReader"></div>
+        <div class="scan-frame"><i></i><i></i><i></i><i></i></div>
+        <div class="scan-laser"></div>
+        <div class="scan-status" id="scanStatus">正在打开摄像头…</div>
+      </div>
+      <div class="scan-btns">
+        <button class="scan-b" data-act="scanTorch">🔆 手电</button>
+        <button class="scan-b" data-act="scanFilePick">🖼 用照片识别</button>
+        <button class="scan-b" data-act="stopScan">关闭</button>
+        <input type="file" id="scanFile" accept="image/*" hidden>
+      </div>
+      <div class="scan-tip">相机打不开？检查浏览器是否允许摄像头；没有摄像头就直接在上方输入框输条码。</div>
+    </div>`;
+  document.body.appendChild(el);
+  el.addEventListener('click', e => { if (e.target === el) closeScanModal(); });
+  const file = document.getElementById('scanFile');
+  file.addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    await usePhoto(f);
+  });
+  startCamera();
+}
+
+async function startCamera() {
+  const status = document.getElementById('scanStatus');
+  if (!window.Html5Qrcode) {
+    status.textContent = '相机组件没加载出来，请刷新页面或直接输条码';
+    return;
+  }
+  try {
+    scanQr = new Html5Qrcode('scanReader', {
+      verbose: false,
+      experimentalFeatures: { useBarCodeDetectorIfSupported: false }, // 一维码必须走 ZXing
+      formatsToSupport: scanFormats(),
+    });
+    await scanQr.start({ facingMode: 'environment' }, {
+      fps: 12,
+      // 不传 qrbox：让 ZXing 扫整帧（一维码扫整帧命中率更高），
+      // 视觉框由上面的 .scan-frame 画成 4:1 扁长条，跟吊牌条码同比例
+      aspectRatio: 1.7778,
+      videoConstraints: {
+        facingMode: 'environment',
+        width: { ideal: 1920 }, height: { ideal: 1080 },
+        advanced: [{ focusMode: 'continuous' }],
+      },
+      disableFlip: true,
+    }, onScanDecoded, () => {});
+    if (status) status.textContent = '对准吊牌条码，横向铺满框';
+    await tuneScanTrack();
+    if (window.Scan1D) {
+      const v = document.querySelector('#scanReader video');
+      if (v) scanState.itf = Scan1D.attach(v, onScanDecoded);
+    }
+  } catch (e) {
+    if (status) status.textContent = '摄像头打不开（可能没授权或被占用），可直接输条码';
+  }
+}
+
+async function tuneScanTrack() {
+  try {
+    const v = document.querySelector('#scanReader video');
+    const track = v && v.srcObject && v.srcObject.getVideoTracks()[0];
+    if (!track) return;
+    scanState.track = track;
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    scanState.caps = caps;
+    if (caps.focusMode && caps.focusMode.includes('continuous')) {
+      await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    }
+    if (caps.zoom) {
+      const z = Math.min(Math.max(1.8, caps.zoom.min), caps.zoom.max);
+      try { await track.applyConstraints({ advanced: [{ zoom: z }] }); scanState.zoom = z; } catch (e) {}
+    }
+  } catch (e) {}
+}
+const scanState = { track: null, caps: null, zoom: 1, itf: null };
+
+async function scanTorch() {
+  const t = scanState.track;
+  if (!t) return toast('这台设备没有可用的手电', 'warn');
+  try {
+    scanState.torch = !scanState.torch;
+    await t.applyConstraints({ advanced: [{ torch: scanState.torch }] });
+  } catch (e) { toast('这台设备不支持手电', 'warn'); }
+}
+
+async function usePhoto(file) {
+  const status = document.getElementById('scanStatus');
+  let box = document.getElementById('scanFileBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'scanFileBox';
+    box.style.cssText = 'position:fixed;left:-9999px;top:0;width:360px;height:240px;overflow:hidden';
+    document.body.appendChild(box);
+  }
+  try {
+    if (status) status.textContent = '识别照片中…';
+    const sc = new Html5Qrcode('scanFileBox', {
+      verbose: false,
+      experimentalFeatures: { useBarCodeDetectorIfSupported: false },
+      formatsToSupport: scanFormats(),
+    });
+    const r = await sc.scanFileV2(file, false);
+    await onScanDecoded(r.decodedText);
+    try { sc.clear(); } catch (e) {}
+  } catch (e) {
+    // ZXing 认不出时走自研 ITF 解码（吊牌码常见情况）
+    try {
+      if (window.Scan1D) {
+        const code = await Scan1D.decodeImage(file);
+        await onScanDecoded(code);
+        return;
+      }
+    } catch (e2) {}
+    if (status) status.textContent = '这张图里没认出条码，靠近一点、让条码占满画面重拍';
+  }
+}
+
+async function onScanDecoded(text) {
+  if (!text) return;
+  const status = document.getElementById('scanStatus');
+  if (status) status.textContent = '识别到 ' + text + '，正在查询…';
+  beep(980);
+  await closeScanModal();
+  const inp = document.getElementById('scanCode');
+  if (inp) inp.value = text;
+  ACT.scanLookup();
+}
+
+async function closeScanModal() {
+  const el = document.getElementById('scanModal');
+  if (el) el.remove();
+  if (scanState.itf) { try { Scan1D.stop(scanState.itf); } catch (e) {} scanState.itf = null; }
+  if (scanQr) {
+    try { await scanQr.stop(); } catch (e) {}
+    try { scanQr.clear(); } catch (e) {}
+    scanQr = null;
+  }
+  scanState.track = null;
+}
+
+function beep(freq) {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = new C(), o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = freq || 900; o.connect(g); g.connect(c.destination);
+    g.gain.setValueAtTime(0.06, c.currentTime);
+    o.start(); o.stop(c.currentTime + 0.07);
+    setTimeout(() => c.close(), 200);
+  } catch (e) {}
+}
+
+
+/* ================= 库位新增 / 改名 / 批量新增 ================= */
+function locDialog(row) {
+  const edit = !!row;
+  const el = document.createElement('div');
+  el.id = 'locDlg';
+  el.className = 'dlg-mask';
+  el.innerHTML = `
+    <div class="dlg">
+      <div class="dlg-head"><b>${edit ? '编辑库位 Edit location' : '新增库位 New location'}</b>
+        <button class="scan-x" data-act="locDlgClose" style="color:#94a3b8">✕</button></div>
+      <div class="dlg-body">
+        <div class="f-item"><label>库位码 Location code</label>
+          <input id="locCode" value="${edit ? esc(row.code) : ''}" placeholder="例如 C-01 / C区-3架-2层 / COLD-01"></div>
+        <div class="f-item" style="margin-top:10px"><label>描述（中文）</label>
+          <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>
+        <div class="f-item" style="margin-top:10px"><label>Description (EN)</label>
+          <input id="locDescEn" value="${edit ? esc(row.descr_en || '') : ''}" placeholder="e.g. Zone C · Row 1"></div>
+        ${edit ? '' : `<div style="margin-top:16px;border-top:1px dashed var(--line);padding-top:12px">
+          <div style="font-size:12.5px;color:#64748b;margin-bottom:6px">一次加一批（每行一个：库位码,描述）</div>
+          <textarea id="locBatch" rows="5" style="width:100%;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:13px/1.6 ui-monospace,monospace" placeholder="C-01,C区 第1排
+C-02,C区 第2排
+D-01,D区 第1排"></textarea>
+        </div>`}
+      </div>
+      <div class="dlg-foot">
+        <button class="btn-o" data-act="locDlgClose">取消</button>
+        ${edit ? `<button class="btn-brand" data-act="locSave" data-old="${esc(row.code)}">保存</button>`
+                : `<button class="btn-o" data-act="locBatchSave">批量保存</button>
+                   <button class="btn-brand" data-act="locSave" data-old="">保存</button>`}
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.addEventListener('click', e => { if (e.target === el) el.remove(); });
+  const first = document.getElementById('locCode');
+  if (first) first.focus();
+}
+
 /* ================= Scan & Lookup（桌面端扫码看货） ================= */
 Object.assign(PAGES, {
   async lookup() {
     const d = S.lookupData;
-    let h = head('Scan & Lookup', `<button class="btn-o" data-act="openLabels">🏷 Barcode Labels</button>
-      <button class="btn-o" data-act="openWorker">📱 Scan Workstation</button>`);
+    let h = head('Scan & Lookup', `<button class="btn-o" data-act="openWorker">📱 Scan Workstation</button>`);
     h += `<div style="padding:16px 22px">
       <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
         <div class="f-item" style="flex:1;min-width:280px"><label>Barcode / SKU</label>
           <input id="scanCode" placeholder="Scan the hangtag barcode or type SKU, then Enter" style="width:100%" value="${d ? esc(d.data.sku) : ''}" onkeydown="if(event.key==='Enter'){event.preventDefault();ACT.scanLookup()}"></div>
-        <button class="btn-solid" data-act="scanLookup">Look up</button>
+        <button class="btn-brand" data-act="startScan">📷 开始扫码 Start Scan</button>
+        <button class="btn-o" data-act="scanLookup">Look up</button>
       </div>`;
     if (!d) {
-      h += `<div class="empty" style="margin-top:18px">Scan a garment hangtag barcode — you will see the item, the company behind it, and every colour / size in stock.</div></div>`;
+      h += `<div class="empty" style="margin-top:18px">点「开始扫码 Start Scan」拉出摄像头，把吊牌条码横向铺满框里（框是扁长条，专门照吊牌做的）；没有摄像头就直接输条码回车。</div></div>`;
       return h;
     }
     const p = d.data, vs = d.variants || [], mv = d.moves || [];
@@ -1602,6 +1825,16 @@ Object.assign(PAGES, {
           <div class="k">HS code</div><div>${esc(p.hs_code || '-')}</div>
           <div class="k">Declared name</div><div>${esc(p.declared_name || '-')}</div>
           <div class="k">Location</div><div>${(p.locs || []).map(l => esc(l.location) + ' <b>' + num(l.qty) + '</b>').join(' · ') || '-'}</div>
+        </div>
+        <div style="margin-top:12px;border-top:1px dashed var(--line);padding-top:10px">
+          <div style="font-size:12px;color:#64748b;margin-bottom:6px">厂商吊牌条码 Vendor hangtag barcodes</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${(p.ext_barcodes || []).map(b => `<span class="pill" style="background:#eef2ff;color:#4338ca;font-family:ui-monospace,monospace">${esc(b.barcode)}<span class="link" style="margin-left:6px" data-act="delBarcode" data-id="${b.id}" data-sku="${esc(p.sku)}">✕</span></span>`).join('') || '<span style="font-size:12px;color:#94a3b8">还没有绑定厂商码</span>'}
+          </div>
+          <div style="display:flex;gap:6px;margin-top:8px">
+            <input id="newBarcode" placeholder="吊牌上扫出来的一串数字，如 01887782250101" style="flex:1;height:32px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-size:12.5px">
+            <button class="btn-o" data-act="addBarcode" data-pid="${p.id}" data-sku="${esc(p.sku)}">绑定</button>
+          </div>
         </div>
       </div>
       <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px">
@@ -1901,8 +2134,70 @@ Object.assign(ACT, {
       closeDrawer(); refresh('item'); toast('Customs attributes saved');
     } catch (e) { toast(e.message, 'err'); }
   },
-  openLabels: () => window.open('/labels', '_blank'),
-  openWorker: () => window.open('/w', '_blank'),
+  locAdd: () => locDialog(null),
+  locEdit: (el) => locDialog({ code: el.dataset.code, desc: el.dataset.desc, descr_en: el.dataset.descen }),
+  locDlgClose: () => { const d = document.getElementById('locDlg'); if (d) d.remove(); },
+  locSave: async (el) => {
+    const oldCode = el.dataset.old || '';
+    const code = (($('#locCode') || {}).value || '').trim();
+    const description = (($('#locDesc') || {}).value || '').trim();
+    const description_en = (($('#locDescEn') || {}).value || '').trim();
+    if (!code) return toast('库位码不能为空', 'warn');
+    try {
+      if (oldCode) await api('/api/wms/locations/' + encodeURIComponent(oldCode), { method: 'POST', body: { code, description, description_en } });
+      else await api('/api/wms/locations', { method: 'POST', body: { code, description, description_en } });
+      ACT.locDlgClose();
+      toast(oldCode ? '库位已更新' : '库位已新增');
+      S.cache.location = null; S.cache.invq = null; S.cache.item = null;
+      await openPage('location');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  locBatchSave: async () => {
+    const txt = (($('#locBatch') || {}).value || '').trim();
+    if (!txt) return toast('先粘一行一个库位', 'warn');
+    const items = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+      const [code, ...rest] = l.split(/[,，\t]/);
+      return { code: (code || '').trim(), description: rest.join(',').trim() };
+    }).filter(i => i.code);
+    if (!items.length) return toast('没解析出库位码', 'warn');
+    try {
+      const r = await api('/api/wms/locations', { method: 'POST', body: { items } });
+      ACT.locDlgClose();
+      toast('新增 ' + r.data.added.length + ' 个库位' + (r.data.skipped.length ? '，跳过已存在 ' + r.data.skipped.length + ' 个' : ''));
+      S.cache.location = null;
+      await openPage('location');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  locDel: async (el) => {
+    const code = el.dataset.code;
+    if (!window.confirm('删除库位 ' + code + '？库位里还有货会被拦下来。')) return;
+    try {
+      await api('/api/wms/locations/' + encodeURIComponent(code), { method: 'POST', body: { op: 'delete' } });
+      toast('库位 ' + code + ' 已删除');
+      S.cache.location = null;
+      await openPage('location');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  startScan: () => openScanModal(),
+  scanTorch: () => scanTorch(),
+  scanFilePick: () => { const f = document.getElementById('scanFile'); if (f) f.click(); },
+  stopScan: () => closeScanModal(),
+  addBarcode: async (el) => {
+    const code = (($('#newBarcode') || {}).value || '').trim();
+    if (!code) return toast('先输入或扫一个吊牌条码', 'warn');
+    try {
+      await api('/api/wms/barcodes', { method: 'POST', body: { product_id: Number(el.dataset.pid), barcode: code } });
+      toast('已绑定 ' + code);
+      await ACT.scanSku({ dataset: { sku: el.dataset.sku } });
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  delBarcode: async (el) => {
+    try {
+      await api('/api/wms/barcodes/' + el.dataset.id, { method: 'POST', body: {} });
+      toast('已解绑');
+      await ACT.scanSku({ dataset: { sku: el.dataset.sku } });
+    } catch (e) { toast(e.message, 'err'); }
+  },  openWorker: () => window.open('/w', '_blank'),
   scanLookup: async () => {
     const code = (($('#scanCode') || {}).value || '').trim();
     if (!code) return toast('Enter a barcode or SKU', 'warn');

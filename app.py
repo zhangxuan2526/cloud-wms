@@ -134,6 +134,16 @@ def migrate(conn):
     if "customer_id" not in spu_cols:
         conn.execute("ALTER TABLE spus ADD COLUMN customer_id INTEGER")
 
+    # ---- 外部吊牌条码：一个 SKU 可绑多条厂商原始吊牌码 ----
+    conn.execute("""CREATE TABLE IF NOT EXISTS product_barcodes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        barcode TEXT NOT NULL UNIQUE,
+        source TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_pb_product ON product_barcodes(product_id)")
+
     # ---- 3PL 门户：商家 / ASN 预约收货 / 出库订单 / 审计 ----
     conn.execute("""CREATE TABLE IF NOT EXISTS customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -444,6 +454,21 @@ def seed(conn):
                       for n, q in zip(["28", "29", "30", "31", "32"], qs)},
             "barcodes": {},
         },
+        {
+            # 对照用户实拍吊牌：ART. 1887/782/250，尺码 140cm，条码 01887782250101
+            "name": "儿童纯棉印花T恤 Kids Cotton Tee", "category": "服装", "brand": "ART 1887",
+            "colors": ["白 White", "藏青 Navy"], "sizes": ["110", "120", "130", "140", "150"],
+            "loc": "B-01", "safety": 6,
+            "supplier_name": "东莞童装厂 Dongguan Kidswear", "supplier_contact": "+86 769 8888 1234",
+            "stock": {("白 White", "110"): 12, ("白 White", "120"): 18, ("白 White", "130"): 22,
+                      ("白 White", "140"): 26, ("白 White", "150"): 14,
+                      ("藏青 Navy", "110"): 9, ("藏青 Navy", "120"): 15, ("藏青 Navy", "130"): 20,
+                      ("藏青 Navy", "140"): 24, ("藏青 Navy", "150"): 11},
+            "barcodes": {},
+            # 厂商吊牌原码（不占系统条码，单独存 product_barcodes）
+            "ext_barcodes": {("白 White", "140"): ["01887782250101"]},
+            "trade": ("6111.20", "CN", "Kids cotton knitted T-shirt", 0.12, 0.0016),
+        },
     ]
     seed_scripts = []
     for st in demo_styles:
@@ -453,6 +478,11 @@ def seed(conn):
                            (code, st["name"], st["category"], st["brand"],
                             st.get("supplier_name", ""), st.get("supplier_contact", ""), "件", t))
         spu = conn.execute("SELECT * FROM spus WHERE id=?", (cur.lastrowid,)).fetchone()
+        if st.get("trade"):
+            hs, origin, declared, nw, cbm = st["trade"]
+            conn.execute("""UPDATE spus SET hs_code=?, origin_country=?, declared_name=?,
+                              net_weight=?, cbm=? WHERE id=?""", (hs, origin, declared, nw, cbm, spu["id"]))
+            spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu["id"],)).fetchone()
         for c in st["colors"]:
             for z in st["sizes"]:
                 qty = st["stock"].get((c, z), 0)
@@ -460,6 +490,13 @@ def seed(conn):
                                    st["barcodes"].get((c, z), ""), st["safety"], qty, st["loc"])
                 if qty > 0:
                     seed_scripts.append((made["sku"], st["loc"], qty))
+                for ext in (st.get("ext_barcodes") or {}).get((c, z), []):
+                    try:
+                        conn.execute("""INSERT OR IGNORE INTO product_barcodes
+                                          (product_id,barcode,source,note,created_at) VALUES(?,?,?,?,?)""",
+                                     (made["id"], ext, "vendor", "厂商吊牌原码", t))
+                    except Exception:
+                        pass
 
     # 造几笔近几天的出入库，让仪表盘有数据
     demo_moves = []
@@ -482,7 +519,7 @@ def seed(conn):
     trade_meta = [("1001", "6109.10", "CN", "Cotton knitted T-shirt, men's", 0.18, 0.0021),
                   ("1002", "6203.42", "VN", "Cotton trousers, woven", 0.42, 0.0048),
                   ("1003", "6201.40", "CN", "Fleece hoodie", 0.62, 0.0062),
-                  ("1004", "6204.53", "CN", "Skirt, synthetic fibre", 0.28, 0.0031),
+                  ("1004", "6111.20", "CN", "Kids cotton knitted T-shirt", 0.12, 0.0016),
                   ("1005", "6110.20", "BD", "Knitted pullover", 0.35, 0.0038),
                   ("1006", "6205.20", "VN", "Men's shirt, cotton", 0.24, 0.0026)]
     for tail, hs, origin, declared, nw, cbm in trade_meta:
@@ -633,6 +670,10 @@ MSG = {
         "sku_exists": "SKU {sku} 已存在",
         "barcode_exists": "条码 {code} 已绑定到其他商品",
         "barcode_digits": "这是商品条码（{code}），请先在商品管理里把它绑定到某个 SKU",
+        "location_dup": "库位 {codes} 已存在",
+        "location_not_found": "找不到库位 {code}",
+        "location_in_use": "库位 {code} 里还有 {qty} 件货，先把货移走再删",
+        "location_last": "至少要留一个库位",
         "product_added": "商品 {sku} 已新增",
         "product_absent": "商品不存在",
         "product_not_found": "找不到商品 {sku}",
@@ -698,6 +739,10 @@ MSG = {
         "sku_exists": "SKU {sku} already exists",
         "barcode_exists": "Barcode {code} is already bound to another product",
         "barcode_digits": "This looks like a retail barcode ({code}). Bind it to a SKU in Products first",
+        "location_dup": "Location {codes} already exists",
+        "location_not_found": "Location {code} not found",
+        "location_in_use": "Location {code} still holds {qty} pcs — move the stock before deleting",
+        "location_last": "Keep at least one location",
         "product_added": "Product {sku} has been added",
         "product_absent": "Product not found",
         "product_not_found": "Product {sku} not found",
@@ -1291,69 +1336,6 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
-        if path == "/labels":
-            if not self.current_user():
-                data = ("""<!doctype html><meta charset="utf-8"><title>请先登录</title>
-                <body style="font-family:-apple-system,sans-serif;padding:40px;text-align:center">
-                <p>打印条码标签需要先登录。</p><p><a href="/w">去扫码作业页登录 →</a></p></body>""").encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-                return
-            loc = (qs.get("loc", [""])[0] or "").strip()
-            conn = db()
-            sql = """SELECT p.sku, p.name, p.color, p.size, p.barcode,
-                            IFNULL((SELECT SUM(qty) FROM stock st WHERE st.product_id=p.id),0) qty,
-                            IFNULL(sp.code,'') spu, IFNULL(sp.name,'') spu_name, IFNULL(sp.brand,'') brand
-                     FROM products p LEFT JOIN spus sp ON sp.id=p.spu_id WHERE p.status='active'"""
-            args = []
-            if loc:
-                sql += """ AND p.id IN (SELECT product_id FROM stock WHERE location=? AND qty>0)"""
-                args.append(loc)
-            sql += " ORDER BY p.sku"
-            rows = [dict(r) for r in conn.execute(sql, args)]
-            conn.close()
-            cards = ""
-            for r in rows:
-                svg = ean13_svg(r["barcode"], 2, 64) or ""
-                cards += """
-                <div class="label">
-                  <div class="ln">%s</div>
-                  <div class="ls">%s / %s</div>
-                  %s
-                  <div class="lc">%s · %s</div>
-                </div>""" % (r["name"], r["color"] or "-", r["size"] or "-", svg,
-                             r["sku"], r["barcode"] or "")
-            html = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<title>条码标签 Barcode labels</title>
-<style>
- body{font-family:-apple-system,"PingFang HK","Microsoft YaHei",sans-serif;background:#f1f5f9;margin:0;padding:18px}
- .bar{display:flex;gap:10px;align-items:center;margin-bottom:14px}
- h1{font-size:17px;margin:0}
- .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
- .label{background:#fff;border:1px dashed #cbd5e1;border-radius:8px;padding:8px;text-align:center;page-break-inside:avoid}
- .ln{font-size:11px;font-weight:700;line-height:1.3;height:28px;overflow:hidden}
- .ls{font-size:10px;color:#64748b;margin:2px 0 4px}
- .lc{font-size:9.5px;color:#475569;margin-top:3px}
- svg{max-width:100%;height:auto}
- @media print{body{background:#fff;padding:0}.bar{display:none}.grid{grid-template-columns:repeat(3,1fr);gap:4px}
-   .label{border:1px solid #e2e8f0}}
-</style></head><body>
-<div class="bar"><h1>条码标签 · 共 __COUNT__ 个 SKU</h1>
- <button onclick="window.print()" style="padding:7px 12px;border-radius:8px;border:0;background:#4f46e5;color:#fff;cursor:pointer">打印</button>
- <a href="/w" style="font-size:13px">← 扫码作业</a></div>
-<div class="grid">__CARDS__</div></body></html>"""
-            html = html.replace("__COUNT__", str(len(rows))).replace("__CARDS__", cards)
-            data = html.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return
-
         if path.startswith("/qr/"):
             sku = unquote(path[len("/qr/"):])
             if sku.lower().endswith(".png"):
@@ -1568,8 +1550,10 @@ class Handler(BaseHTTPRequestHandler):
                                     FROM products p
                                     LEFT JOIN spus sp ON sp.id=p.spu_id
                                     LEFT JOIN customers cu ON cu.id=sp.customer_id
-                                    WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?) AND p.status='active'""",
-                                 (code, code)).fetchone()
+                                    WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?
+                                           OR p.id IN (SELECT product_id FROM product_barcodes WHERE barcode=?))
+                                      AND p.status='active'""",
+                                 (code, code, code)).fetchone()
                 if not p:
                     return self.send_json({"ok": False, "error": "not_found", "code": code}, 404)
                 d = dict(p)
@@ -1591,6 +1575,12 @@ class Handler(BaseHTTPRequestHandler):
                     FROM movements m LEFT JOIN users u ON u.id=m.operator_id
                     WHERE m.product_id=? ORDER BY m.id DESC LIMIT 5""", (p["id"],))]
                 d["variant_total"] = sum(v["qty"] for v in variants)
+                d["ext_barcodes"] = [dict(r) for r in conn.execute(
+                    "SELECT id, barcode, source FROM product_barcodes WHERE product_id=? ORDER BY id", (p["id"],))]
+                d["spu_ext_barcodes"] = [dict(r) for r in conn.execute(
+                    """SELECT pb.id, pb.barcode, pb.source, p2.sku FROM product_barcodes pb
+                       JOIN products p2 ON p2.id=pb.product_id WHERE p2.spu_id=? ORDER BY pb.id""",
+                    (p["spu_id"],))] if p["spu_id"] else []
                 return self.send_json({"ok": True, "data": d, "variants": variants,
                                        "moves": moves}) or True
             finally:
@@ -1603,8 +1593,10 @@ class Handler(BaseHTTPRequestHandler):
             conn = db()
             p = conn.execute("""SELECT p.*, sp.code AS spu_code, sp.name AS spu_name, sp.brand AS spu_brand
                           FROM products p LEFT JOIN spus sp ON sp.id = p.spu_id
-                          WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?) AND p.status='active'""",
-                         (sku, sku)).fetchone()
+                          WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?
+                                 OR p.id IN (SELECT product_id FROM product_barcodes WHERE barcode=?))
+                            AND p.status='active'""",
+                         (sku, sku, sku)).fetchone()
             if not p:
                 conn.close()
                 return self.send_json({"ok": False, "error": tr(self.lang(), "product_not_found", sku=sku)}, 404)
@@ -2341,6 +2333,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
         conn = db()
         try:
+            if path == "/api/wms/barcodes":
+                pid = int((qs.get("product_id", ["0"])[0] or 0))
+                rows = conn.execute("""SELECT id, product_id, barcode, source, note, created_at
+                                       FROM product_barcodes WHERE product_id=? ORDER BY id""", (pid,)).fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
             if path == "/api/wms/home":
                 g = lambda q, a=(): conn.execute(q, a).fetchone()[0]
                 d = {
@@ -2402,7 +2400,7 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/wms/locations":
                 rows = conn.execute("""
-                    SELECT l.code, COALESCE(l.description_en,l.description) descr,
+                    SELECT l.code, COALESCE(l.description,'') descr, COALESCE(l.description_en,'') descr_en,
                       (SELECT COUNT(DISTINCT st.product_id) FROM stock st WHERE st.location=l.code AND st.qty>0) skus,
                       (SELECT IFNULL(SUM(st.qty),0) FROM stock st WHERE st.location=l.code) qty
                     FROM locations l ORDER BY l.code""").fetchall()
@@ -2576,6 +2574,101 @@ class Handler(BaseHTTPRequestHandler):
         body = self.body_json()
         if self.wms_qc_post(path, body, user):
             return True
+
+        if path == "/api/wms/locations":
+            conn = db()
+            try:
+                items = body.get("items")
+                if not items:
+                    items = [{"code": body.get("code"), "description": body.get("description"),
+                              "description_en": body.get("description_en")}]
+                added, skipped = [], []
+                for it in items:
+                    code = (it.get("code") or "").strip()
+                    if not code:
+                        continue
+                    if conn.execute("SELECT 1 FROM locations WHERE code=?", (code,)).fetchone():
+                        skipped.append(code)
+                        continue
+                    conn.execute("INSERT INTO locations(code,description,description_en) VALUES(?,?,?)",
+                                 (code, (it.get("description") or "").strip(),
+                                  (it.get("description_en") or "").strip()))
+                    added.append(code)
+                conn.commit()
+                if not added:
+                    raise BizError("location_dup", codes=", ".join(skipped) or "-")
+                return self.send_json({"ok": True, "data": {"added": added, "skipped": skipped}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/locations/(.+)$", path)
+        if m:
+            old_code = unquote(m.group(1))
+            conn = db()
+            try:
+                row = conn.execute("SELECT * FROM locations WHERE code=?", (old_code,)).fetchone()
+                if not row:
+                    raise BizError("location_not_found", code=old_code)
+                if (body.get("op") or "update") == "delete":
+                    used = conn.execute("SELECT IFNULL(SUM(qty),0) q FROM stock WHERE location=?", (old_code,)).fetchone()["q"]
+                    if used:
+                        raise BizError("location_in_use", code=old_code, qty=used)
+                    total = conn.execute("SELECT COUNT(*) c FROM locations").fetchone()["c"]
+                    if total <= 1:
+                        raise BizError("location_last")
+                    conn.execute("DELETE FROM locations WHERE code=?", (old_code,))
+                    conn.commit()
+                    return self.send_json({"ok": True}) or True
+                new_code = (body.get("code") or old_code).strip()
+                if new_code != old_code and conn.execute("SELECT 1 FROM locations WHERE code=?", (new_code,)).fetchone():
+                    raise BizError("location_dup", codes=new_code)
+                conn.execute("UPDATE locations SET code=?, description=?, description_en=? WHERE code=?",
+                             (new_code, (body.get("description", row["description"]) or "").strip(),
+                              (body.get("description_en", row["description_en"]) or "").strip(), old_code))
+                if new_code != old_code:
+                    # 改名必须把库存 / 流水 / 盘点行一起搬，否则历史全断
+                    conn.execute("UPDATE stock SET location=? WHERE location=?", (new_code, old_code))
+                    conn.execute("UPDATE movements SET location=? WHERE location=?", (new_code, old_code))
+                    for tbl in ("stocktake_items", "qc_records", "defect_stock"):
+                        cols = [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % tbl)]
+                        if "location" in cols:
+                            conn.execute("UPDATE %s SET location=? WHERE location=?" % tbl, (new_code, old_code))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"code": new_code}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/barcodes":
+            conn = db()
+            try:
+                pid = int(body.get("product_id") or 0)
+                if not pid:
+                    raise BizError("need_product")
+                code = (body.get("barcode") or "").strip()
+                if not code:
+                    raise BizError("need_barcode")
+                if conn.execute("SELECT 1 FROM product_barcodes WHERE barcode=?", (code,)).fetchone():
+                    raise BizError("barcode_dup", code=code)
+                if conn.execute("SELECT 1 FROM products WHERE barcode=?", (code,)).fetchone():
+                    raise BizError("barcode_dup", code=code)
+                conn.execute("""INSERT INTO product_barcodes(product_id,barcode,source,note,created_at)
+                              VALUES(?,?,?,?,?)""",
+                             (pid, code, (body.get("source") or "vendor").strip(),
+                              (body.get("note") or "厂商吊牌原码").strip(), now()))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": conn.execute("SELECT last_insert_rowid() i").fetchone()["i"]}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/barcodes/(\d+)$", path)
+        if m:
+            conn = db()
+            try:
+                conn.execute("DELETE FROM product_barcodes WHERE id=?", (int(m.group(1)),))
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
 
         m = re.match(r"^/api/wms/items/(.+)$", path)
         if m:

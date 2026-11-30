@@ -1,7 +1,7 @@
 /* 工人作业页：正常字号，入库/出库 + 扫码 + 未建档现场新建 */
 (function () {
   const $ = (id) => document.getElementById(id);
-  const S = { user: null, mode: 'inbound', product: null, qty: 1, scanner: null, busy: false, locs: [] };
+  const S = { user: null, mode: 'inbound', product: null, qty: 1, scanner: null, busy: false, locs: [], itf: null };
 
   function toast(msg, kind) {
     const t = $('toast');
@@ -120,14 +120,9 @@
       });
       await S.scanner.start({ facingMode: 'environment' },
         {
-          fps: 8,
-          // 宽扁取景框：一维码横放也留够余量；比整屏更容易对上焦
-          qrbox: (vw, vh) => {
-            const w = Math.min(vw * 0.92, 640);
-            const h = Math.min(vh * 0.5, 260);
-            return { width: Math.round(w), height: Math.round(h) };
-          },
-          aspectRatio: 1.777,
+          fps: 12,
+          // 不传 qrbox：ZXing 扫整帧；视觉上的 4:1 扁长框由 #reader::after 画
+          aspectRatio: 1.7778,
           videoConstraints: {
             facingMode: 'environment',
             width: { ideal: 1920 }, height: { ideal: 1080 },
@@ -137,6 +132,11 @@
         },
         onDecoded, () => {});
       applyTrackTuning();
+      // 吊牌 ITF-14 兜底：ZXing 读不出时用自研游程解码再扫一遍
+      if (window.Scan1D) {
+        const v = document.querySelector('#reader video');
+        if (v) S.itf = Scan1D.attach(v, onDecoded);
+      }
     } catch (e) {
       toast('相机打不开，请允许使用相机或用输入框', 'err');
     }
@@ -167,6 +167,9 @@
       const r = await sc.scanFileV2(f, false);
       await lookup(r.decodedText);
     } catch (err) {
+      try {
+        if (window.Scan1D) { const c = await Scan1D.decodeImage(f); await lookup(c); return; }
+      } catch (e2) {}
       toast('这张图里没认出条码，靠近一点重拍', 'err');
     }
   });
@@ -210,6 +213,7 @@
 
   async function closeCam() {
     $('camOverlay').classList.add('hidden');
+    if (S.itf) { try { Scan1D.stop(S.itf); } catch (e) {} S.itf = null; }
     if (S.scanner) { try { await S.scanner.stop(); S.scanner.clear(); } catch (e) {} S.scanner = null; }
   }
   async function onDecoded(text) {
