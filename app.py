@@ -291,6 +291,44 @@ def migrate(conn):
         conn.execute("ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'active'")
     if "must_change_password" not in u_cols:
         conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0")
+    # ---- 外贸字段（Trade / cross-border）----
+    def _cols(t):
+        return [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % t)]
+
+    spu_c = _cols("spus")
+    for col, decl in [("hs_code", "TEXT"), ("origin_country", "TEXT"), ("declared_name", "TEXT"),
+                      ("net_weight", "REAL"), ("cbm", "REAL")]:
+        if col not in spu_c:
+            conn.execute("ALTER TABLE spus ADD COLUMN %s %s" % (col, decl))
+
+    asn_c = _cols("asns")
+    for col, decl in [("container_no", "TEXT"), ("bl_no", "TEXT"), ("trade_mode", "TEXT"),
+                      ("origin_country", "TEXT"), ("port_of_loading", "TEXT")]:
+        if col not in asn_c:
+            conn.execute("ALTER TABLE asns ADD COLUMN %s %s" % (col, decl))
+
+    ord_c = _cols("orders")
+    for col, decl in [("dest_country", "TEXT"), ("incoterm", "TEXT"), ("customs_status", "TEXT DEFAULT 'pending'")]:
+        if col not in ord_c:
+            conn.execute("ALTER TABLE orders ADD COLUMN %s %s" % (col, decl))
+
+    load_c = _cols("loads")
+    for col, decl in [("container_no", "TEXT"), ("seal_no", "TEXT"), ("vessel", "TEXT")]:
+        if col not in load_c:
+            conn.execute("ALTER TABLE loads ADD COLUMN %s %s" % (col, decl))
+
+    qc_c = _cols("qc_records")
+    for col, decl in [("inspect_type", "TEXT"), ("aql_sample", "INTEGER"), ("disposition", "TEXT")]:
+        if col not in qc_c:
+            conn.execute("ALTER TABLE qc_records ADD COLUMN %s %s" % (col, decl))
+    ds_c = _cols("defect_stock")
+    if "disposition" not in ds_c:
+        conn.execute("ALTER TABLE defect_stock ADD COLUMN disposition TEXT")
+
+    sti_c = _cols("stocktake_items")
+    if "reason" not in sti_c:
+        conn.execute("ALTER TABLE stocktake_items ADD COLUMN reason TEXT")
+
     mv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(movements)")]
     if "courier" not in mv_cols:
         conn.execute("ALTER TABLE movements ADD COLUMN courier TEXT")
@@ -424,17 +462,31 @@ def seed(conn):
                                  '+852 3100 2288','Unit 12, Kwai Chung, HK','active',?)""", (t,))
     cid = cur.lastrowid
     conn.execute("UPDATE spus SET customer_id=? WHERE id IN (SELECT id FROM spus ORDER BY id LIMIT 2)", (cid,))
+    # 外贸属性：HS 编码 / 原产地 / 单件净重与体积
+    trade_meta = [("1001", "6109.10", "CN", "Cotton knitted T-shirt, men's", 0.18, 0.0021),
+                  ("1002", "6203.42", "VN", "Cotton trousers, woven", 0.42, 0.0048),
+                  ("1003", "6201.40", "CN", "Fleece hoodie", 0.62, 0.0062),
+                  ("1004", "6204.53", "CN", "Skirt, synthetic fibre", 0.28, 0.0031),
+                  ("1005", "6110.20", "BD", "Knitted pullover", 0.35, 0.0038),
+                  ("1006", "6205.20", "VN", "Men's shirt, cotton", 0.24, 0.0026)]
+    for tail, hs, origin, declared, nw, cbm in trade_meta:
+        conn.execute("""UPDATE spus SET hs_code=?, origin_country=?, declared_name=?, net_weight=?, cbm=?
+                        WHERE code=?""", (hs, origin, declared, nw, cbm, "SPU-" + tail))
+
     asn_no = "ASN-0001"
-    cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at)
-                          VALUES(?,?,'North Peak Garment Factory',?,'open','Spring replenishment','admin',?)""",
+    cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at,
+                            container_no,bl_no,trade_mode,origin_country,port_of_loading)
+                          VALUES(?,?,'North Peak Garment Factory',?,'open','Spring replenishment','admin',?,
+                            'MSKU 4712 883','BL-SHA-2026-0118','general','CN','Shanghai (CNSHA)')""",
                        (asn_no, cid, (datetime.now() + timedelta(days=4)).strftime("%Y-%m-%d"), t))
     aid = cur.lastrowid
     for sku, q in [(seed_scripts[0][0], 60), (seed_scripts[4][0], 40)]:
         pid = conn.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()["id"]
         conn.execute("INSERT INTO asn_items(asn_id,product_id,expected_qty,received_qty) VALUES(?,?,?,0)",
                      (aid, pid, q))
-    cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,remark,created_by,created_at)
-                          VALUES('SO-0001',?,?,'draft','Retail allocation','admin',?)""",
+    cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,remark,created_by,created_at,
+                            dest_country,incoterm,customs_status)
+                          VALUES('SO-0001',?,?,'draft','Retail allocation','admin',?,'US','FOB','pending')""",
                        (cid, "PO-2026-118", t))
     oid = cur.lastrowid
     for sku, q in [(seed_scripts[0][0], 12), (seed_scripts[1][0], 8)]:
@@ -901,6 +953,38 @@ class Handler(BaseHTTPRequestHandler):
                     FROM stocktakes s ORDER BY s.id DESC""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
+            m = re.match(r"^/api/wms/stocktakes/(\d+)/variance$", path)
+            if m:
+                tid = int(m.group(1))
+                t = conn.execute("SELECT * FROM stocktakes WHERE id=?", (tid,)).fetchone()
+                if not t:
+                    raise BizError("take_missing")
+                items = conn.execute("""
+                    SELECT i.*, p.sku, p.name, p.color, p.size
+                    FROM stocktake_items i JOIN products p ON p.id=i.product_id
+                    WHERE i.take_id=? AND i.counted_qty IS NOT NULL
+                    ORDER BY ABS(IFNULL(i.diff,0)) DESC, p.sku""", (tid,)).fetchall()
+                rows = []
+                for r in items:
+                    d = dict(r)
+                    d["diff"] = d["counted_qty"] - d["system_qty"]
+                    d["variance_pct"] = round(d["diff"] * 100.0 / d["system_qty"], 1) if d["system_qty"] else None
+                    rows.append(d)
+                total = conn.execute("SELECT COUNT(*) c FROM stocktake_items WHERE take_id=?", (tid,)).fetchone()["c"]
+                counted = len(rows)
+                diff_rows = [x for x in rows if x["diff"] != 0]
+                gain = sum(x["diff"] for x in diff_rows if x["diff"] > 0)
+                loss = -sum(x["diff"] for x in diff_rows if x["diff"] < 0)
+                net = sum(x["diff"] for x in diff_rows)
+                units = conn.execute("SELECT IFNULL(SUM(system_qty),0) s FROM stocktake_items WHERE take_id=?",
+                                     (tid,)).fetchone()["s"]
+                acc = round((1 - (abs(net) * 1.0 / units)) * 100, 2) if units else 100.0
+                return self.send_json({"ok": True, "data": {
+                    "id": tid, "no": t["no"], "type": t["type"], "scope": t["scope_location"],
+                    "status": t["status"], "lines": total, "counted": counted,
+                    "diff_lines": len(diff_rows), "gain": gain, "loss": loss, "net": net,
+                    "accuracy": acc}, "items": rows}) or True
+
             m = re.match(r"^/api/wms/stocktakes/(\d+)$", path)
             if m:
                 tid = int(m.group(1))
@@ -931,6 +1015,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 no = doc_no(conn, "qc_records", "no", "QC-", 4)
                 asn_id = body.get("asn_id") or None
+                itype = (body.get("inspect_type") or "self").strip()
+                aql = int(body.get("aql_sample") or 0)
+                disp = (body.get("disposition") or "rework").strip()
                 done = 0
                 for i, ln in enumerate(lines):
                     p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'",
@@ -940,11 +1027,12 @@ class Handler(BaseHTTPRequestHandler):
                     qpass = int(ln.get("pass") or 0)
                     qfail = int(ln.get("fail") or 0)
                     dno = no if i == 0 else "%s-%d" % (no, i + 1)
-                    conn.execute("""INSERT INTO qc_records(no,asn_id,sku,qty_checked,qty_pass,qty_fail,defect_type,note,location,status,inspector,created_at)
-                                    VALUES(?,?,?,?,?,?,?,?,?, 'passed', ?, ?)""",
+                    conn.execute("""INSERT INTO qc_records(no,asn_id,sku,qty_checked,qty_pass,qty_fail,defect_type,note,location,status,inspector,created_at,
+                                              inspect_type,aql_sample,disposition)
+                                    VALUES(?,?,?,?,?,?,?,?,?, 'passed', ?, ?,?,?,?)""",
                                  (dno, asn_id, p["sku"], qpass + qfail, qpass, qfail,
                                   (ln.get("defect_type") or "").strip(), (ln.get("note") or "").strip(),
-                                  loc, user["username"], now()))
+                                  loc, user["username"], now(), itype, aql, disp))
                     if qfail > 0:
                         left = qfail
                         spots = [loc] + [r["location"] for r in conn.execute(
@@ -966,10 +1054,10 @@ class Handler(BaseHTTPRequestHandler):
                         if left > 0:
                             raise BizError("insufficient", name=p["name"], loc=loc,
                                            have=qfail - left, unit=p["unit"], want=qfail)
-                        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,status,created_at)
-                                        VALUES(?,?,?,?,?, 'open', ?)""",
+                        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,status,created_at,disposition)
+                                        VALUES(?,?,?,?,?, 'open', ?,?)""",
                                      (p["id"], qfail, (ln.get("defect_type") or "unspecified").strip(),
-                                      dno, (ln.get("note") or "").strip(), now()))
+                                      dno, (ln.get("note") or "").strip(), now(), disp))
                     done += qfail
                 audit(conn, user, "qc", "qc", 0, "%s pass lines=%d fail=%d" % (no, len(lines), done))
                 conn.commit()
@@ -1051,8 +1139,10 @@ class Handler(BaseHTTPRequestHandler):
                                          ORDER BY id LIMIT 1""", (tid, p["id"])).fetchone()
                     if not it:
                         raise BizError("take_sku_missing", sku=sku)
-                    conn.execute("""UPDATE stocktake_items SET counted_qty=?, diff=?-system_qty, counted_at=?
-                                    WHERE id=?""", (qty, qty, now(), it["id"]))
+                    reason = (body.get("reason") or "").strip()
+                    conn.execute("""UPDATE stocktake_items SET counted_qty=?, diff=?-system_qty, counted_at=?,
+                                    reason=COALESCE(NULLIF(?,''), reason) WHERE id=?""",
+                                 (qty, qty, now(), reason, it["id"]))
                     audit(conn, user, "count", "stocktake", tid, "%s=%d" % (p["sku"], qty))
                     conn.commit()
                     return self.send_json({"ok": True, "data": {"system": it["system_qty"], "counted": qty,
@@ -2091,6 +2181,9 @@ class Handler(BaseHTTPRequestHandler):
                 q = (qs.get("q") or [""])[0].strip()
                 sql = """
                   SELECT p.sku, p.barcode, p.name, p.color, p.size, p.safety_stock,
+                    IFNULL(s.hs_code,'') hs_code, IFNULL(s.origin_country,'') origin_country,
+                    IFNULL(s.declared_name,'') declared_name, IFNULL(s.net_weight,0) net_weight,
+                    IFNULL(s.cbm,0) cbm, IFNULL(s.code,'') spu,
                     IFNULL(c.name,'') customer, IFNULL(st.qty,0) on_hand,
                     GROUP_CONCAT(st.location || ':' || st.qty, ', ') locations
                   FROM products p
@@ -2290,6 +2383,36 @@ class Handler(BaseHTTPRequestHandler):
         if self.wms_qc_post(path, body, user):
             return True
 
+        m = re.match(r"^/api/wms/items/(.+)$", path)
+        if m:
+            sku = m.group(1)
+            conn = db()
+            try:
+                p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?)", (sku,)).fetchone()
+                if not p:
+                    raise BizError("product_not_found", sku=sku)
+                f = ["hs_code", "origin_country", "declared_name"]
+                sets, args = [], []
+                for k in f:
+                    if k in body:
+                        sets.append("%s=?" % k)
+                        args.append((body.get(k) or "").strip())
+                for k in ["net_weight", "cbm"]:
+                    if k in body:
+                        sets.append("%s=?" % k)
+                        args.append(float(body.get(k) or 0))
+                if sets and p["spu_id"]:
+                    args.append(p["spu_id"])
+                    conn.execute("UPDATE spus SET %s WHERE id=?" % ",".join(sets), args)
+                if body.get("safety_stock") is not None:
+                    conn.execute("UPDATE products SET safety_stock=? WHERE id=?",
+                                 (int(body["safety_stock"]), p["id"]))
+                audit(conn, user, "update", "item", sku, "trade attributes")
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+
         if path == "/api/wms/orders":
             items = [x for x in (body.get("items") or []) if int(x.get("qty") or 0) > 0]
             if not items:
@@ -2305,11 +2428,14 @@ class Handler(BaseHTTPRequestHandler):
                     rows.append((p["id"], int(it["qty"])))
                 no = doc_no(conn, "orders", "no", "T", 6)
                 no = no.replace("T", "T", 1)
-                cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,carrier,remark,created_by,created_at)
-                                      VALUES(?,?,?,'created',?,?,?,?)""",
+                cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,carrier,remark,created_by,created_at,
+                                        dest_country,incoterm,customs_status)
+                                      VALUES(?,?,?,'created',?,?,?,?,?,?,'pending')""",
                                    (no, body.get("customer_id") or None, (body.get("customer_ref") or "").strip(),
                                     (body.get("carrier") or "Default").strip(),
-                                    (body.get("remark") or "").strip(), user["username"], now()))
+                                    (body.get("remark") or "").strip(), user["username"], now(),
+                                    (body.get("dest_country") or "").strip(),
+                                    (body.get("incoterm") or "").strip()))
                 oid = cur.lastrowid
                 for pid, q in rows:
                     conn.execute("INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty) VALUES(?,?,?,0,0,0)",
@@ -2408,11 +2534,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise BizError("load_need_orders")
                 no = doc_no(conn, "loads", "no", "FL-", 4)
                 customer = conn.execute("SELECT customer_id FROM orders WHERE id=?", (ids[0],)).fetchone()["customer_id"]
-                cur = conn.execute("""INSERT INTO loads(no,customer_id,carrier,status,bol_no,scheduled_pickup,created_at,created_by)
-                                      VALUES(?,?,?,'pending',?,?,?,?)""",
+                cur = conn.execute("""INSERT INTO loads(no,customer_id,carrier,status,bol_no,scheduled_pickup,created_at,created_by,
+                                        container_no,seal_no,vessel)
+                                      VALUES(?,?,?,'pending',?,?,?,?,?,?,?)""",
                                    (no, customer, (body.get("carrier") or "Default").strip(),
                                     (body.get("bol_no") or "").strip(), (body.get("scheduled_pickup") or "").strip(),
-                                    now(), user["username"]))
+                                    now(), user["username"],
+                                    (body.get("container_no") or "").strip(), (body.get("seal_no") or "").strip(),
+                                    (body.get("vessel") or "").strip()))
                 lid = cur.lastrowid
                 for oid in ids:
                     conn.execute("UPDATE orders SET load_id=? WHERE id=?", (lid, oid))
@@ -2506,26 +2635,44 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if kind == "orders":
                     rows = conn.execute("""SELECT o.no, IFNULL(c.name,''), o.carrier, o.status, o.created_at,
-                                             (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id)
+                                             (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id),
+                                             IFNULL(o.dest_country,''), IFNULL(o.incoterm,''), IFNULL(o.customs_status,'')
                                            FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC""").fetchall()
-                    head = ["Order #", "Customer", "Carrier", "Status", "Created", "Units"]
+                    head = ["Order #", "Customer", "Carrier", "Status", "Created", "Units",
+                            "Destination", "Incoterm", "Customs"]
                 elif kind == "asn":
                     rows = conn.execute("""SELECT a.no, IFNULL(c.name,''), a.supplier, a.eta, a.status,
                                              (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
-                                             (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id)
+                                             (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
+                                             IFNULL(a.container_no,''), IFNULL(a.bl_no,''), IFNULL(a.trade_mode,''),
+                                             IFNULL(a.origin_country,''), IFNULL(a.port_of_loading,'')
                                            FROM asns a LEFT JOIN customers c ON c.id=a.customer_id ORDER BY a.id DESC""").fetchall()
-                    head = ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received"]
+                    head = ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received",
+                            "Container", "B/L", "Trade mode", "Origin", "POL"]
                 elif kind == "qc":
                     rows = conn.execute("""SELECT no, IFNULL(asn_id,''), sku, qty_checked, qty_pass, qty_fail,
-                                             IFNULL(defect_type,''), IFNULL(location,''), IFNULL(inspector,''), created_at
+                                             IFNULL(defect_type,''), IFNULL(location,''), IFNULL(inspector,''),
+                                             IFNULL(inspect_type,''), IFNULL(aql_sample,0), IFNULL(disposition,''), created_at
                                            FROM qc_records ORDER BY id DESC""").fetchall()
-                    head = ["QC #", "ASN id", "SKU", "Checked", "Pass", "Fail", "Defect", "Location", "Inspector", "Date"]
+                    head = ["QC #", "ASN id", "SKU", "Checked", "Pass", "Fail", "Defect", "Location", "Inspector",
+                            "Inspection", "AQL sample", "Disposition", "Date"]
                 elif kind == "defect":
                     rows = conn.execute("""SELECT p.sku, p.name, d.qty, IFNULL(d.defect_type,''), IFNULL(d.source_no,''),
                                              d.status, d.created_at
                                            FROM defect_stock d JOIN products p ON p.id=d.product_id
                                            WHERE d.qty>0 ORDER BY d.id DESC""").fetchall()
                     head = ["SKU", "Item", "Qty", "Defect", "Source", "Status", "Received"]
+                elif kind == "variance":
+                    tid = int(body.get("ref") or 0)
+                    rows = conn.execute("""SELECT t.no, p.sku, p.name, i.location, i.system_qty,
+                                             IFNULL(i.counted_qty,''), IFNULL(i.counted_qty-i.system_qty,''),
+                                             IFNULL(i.reason,''), IFNULL(i.counted_at,'')
+                                           FROM stocktake_items i
+                                           JOIN stocktakes t ON t.id=i.take_id
+                                           JOIN products p ON p.id=i.product_id
+                                           WHERE i.take_id=? AND i.counted_qty IS NOT NULL
+                                           ORDER BY ABS(IFNULL(i.diff,0)) DESC""", (tid,)).fetchall()
+                    head = ["Stocktake", "SKU", "Item", "Location", "System", "Counted", "Variance", "Reason", "Counted at"]
                 elif kind == "inventory":
                     rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
                                              JOIN products p ON p.id=st.product_id WHERE st.qty>0 ORDER BY p.sku""").fetchall()
@@ -2774,11 +2921,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not rows:
                     raise BizError("asn_need_lines")
                 no = doc_no(conn, "asns", "no", "ASN-", 4)
-                cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at)
-                                      VALUES(?,?,?,?,'open',?,?,?)""",
+                cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at,
+                                        container_no,bl_no,trade_mode,origin_country,port_of_loading)
+                                      VALUES(?,?,?,?,'open',?,?,?,?,?,?,?,?)""",
                                    (no, b.get("customer_id") or None, (b.get("supplier") or "").strip(),
                                     (b.get("eta") or "").strip(), (b.get("remark") or "").strip(),
-                                    user["username"], now()))
+                                    user["username"], now(),
+                                    (b.get("container_no") or "").strip(), (b.get("bl_no") or "").strip(),
+                                    (b.get("trade_mode") or "general").strip(),
+                                    (b.get("origin_country") or "").strip(), (b.get("port_of_loading") or "").strip()))
                 aid = cur.lastrowid
                 for pid, qty in rows:
                     conn.execute("INSERT INTO asn_items(asn_id,product_id,expected_qty,received_qty) VALUES(?,?,?,0)",
@@ -2808,13 +2959,21 @@ class Handler(BaseHTTPRequestHandler):
                     qty = int(it.get("qty") or 0)
                     if qty <= 0:
                         continue
+                    row = None
+                    if it.get("item_id"):
+                        row = conn.execute("SELECT * FROM asn_items WHERE asn_id=? AND id=?",
+                                           (aid, int(it["item_id"]))).fetchone()
                     sku = (it.get("sku") or "").strip()
-                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'", (sku,)).fetchone()
-                    if not p:
-                        raise BizError("product_not_found", sku=sku)
-                    row = conn.execute("SELECT * FROM asn_items WHERE asn_id=? AND product_id=?", (aid, p["id"])).fetchone()
-                    if not row:
-                        raise BizError("asn_line_missing", sku=sku)
+                    if row is None and sku:
+                        p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'",
+                                         (sku,)).fetchone()
+                        if not p:
+                            raise BizError("product_not_found", sku=sku)
+                        row = conn.execute("SELECT * FROM asn_items WHERE asn_id=? AND product_id=?",
+                                           (aid, p["id"])).fetchone()
+                    if row is None:
+                        raise BizError("asn_line_missing", sku=sku or "?")
+                    p = conn.execute("SELECT * FROM products WHERE id=?", (row["product_id"],)).fetchone()
                     conn.commit()
                     res = move_stock(user, "inbound", p["sku"], loc, qty, "", "ASN " + a["no"],
                                      reference_no=a["no"], channel="asn")

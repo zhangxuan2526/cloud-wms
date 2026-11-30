@@ -66,7 +66,9 @@ async function boot() {
   const _ur=$('#uRole'); if(_ur) _ur.textContent = (S.user.role || 'user');
   $('#uAv').textContent = (S.user.name || S.user.username || 'S').slice(0, 1).toUpperCase();
   $('#desk').classList.remove('hidden');
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
   renderMenu();
+  applyLang(document.body);
 }
 document.querySelectorAll('.desk-tile,.desk-dual').forEach(el => el.addEventListener('click', () => {
   $('#desk').classList.add('hidden');
@@ -75,8 +77,202 @@ document.querySelectorAll('.desk-tile,.desk-dual').forEach(el => el.addEventList
 }));
 
 /* ---------------- menu ---------------- */
+/* ================= 中英双语（EN ⇄ 中文） ================= */
+const ZH = {
+  /* 菜单 / 标签页 / 标题 */
+  'Home': '首页', 'Master Data': '基础数据', 'Item': '商品', 'Location': '库位',
+  'Inbound': '入库', 'ASN': '入库通知单', 'Quality': '质检', 'QC Check': '质检单',
+  'Defect Stock': '不良品库', 'Outbound': '出库', 'Order': '出库订单', 'Order Pool': '订单池',
+  'Batch': '波次', 'Pick Confirm': '拣货确认', 'Pack': '打包', 'Freight Load': '装车发运',
+  'Inventory': '库存', 'Inventory Query': '库存查询', 'Inventory Log': '库存流水',
+  'Stocktake': '盘点', 'Return': '退货', 'Return Record': '退货记录', 'System': '系统',
+  'Export Task': '导出任务', 'User': '用户', 'Audit Log': '操作日志',
+  'Scan Station': '扫码工作站', 'Scan Workstation': '扫码作业',
+  'Variance Report': '差异报表', 'Variance Report ·': '差异报表 ·',
+  /* 通用按钮 / 动作 */
+  'Export': '导出', 'Create ASN': '新建入库通知', 'Create Order': '新建出库订单',
+  'Create Freight Load': '新建装车单', 'New QC Check': '新建质检单', 'New Stocktake': '新建盘点单',
+  'New Return': '新建退货单', 'New User': '新建用户', 'Create Load': '创建装车单',
+  'Create & Start': '创建并开始', 'Close': '关闭', 'Cancel': '取消', 'Save': '保存',
+  'Save Count': '保存实盘数', 'Submit for Review': '提交复核', 'Approve & Post': '审批并过账',
+  'Receive All': '整单收货', 'Post QC Result': '提交质检结果', 'Depart / Ship': '发运出仓',
+  'Pick Done': '拣货完成', 'Pack Done': '打包完成', 'Allocate': '分配库存',
+  'Create Batch': '生成波次', 'Mark Reviewed': '标记已复核', 'Restock to good': '转回良品',
+  'Scrap': '报废', 'Back': '返回', 'Open stocktake': '打开盘点单', 'Export CSV': '导出 CSV',
+  'Add line': '添加行', 'More Filters': '更多筛选', 'Reset': '重置', 'Search': '查询',
+  'Batching Mode': '波次模式', 'Run Batching': '执行波次', 'Print ASN Label': '打印入库标签',
+  /* 表头 / 字段 */
+  'SKU': 'SKU', 'Item': '品名', 'Barcode': '条码', 'HS Code': 'HS 编码', 'Origin': '原产地',
+  'Customer': '客户', 'Supplier': '供应商', 'Locations': '库位', 'On Hand': '在库',
+  'Allocated': '已分配', 'Available': '可用', 'Safety': '安全库存', 'Safety stock': '安全库存',
+  'SKU Count': 'SKU 数', 'Description': '描述', 'WMS Number': 'WMS 单号',
+  'WMS #': 'WMS 单号', 'WMS# / OMS#': 'WMS 单号 / 客户单号', 'Lines · Qty': '行数 · 数量',
+  'Received': '已收', 'Container / B/L': '柜号 / 提单号', 'Trade Mode': '贸易方式',
+  'ETA Date': '预计到港', 'ETA date': '预计到港', 'ETA': '预计到港', 'Status': '状态',
+  'Order #': '订单号', 'Batch Number': '波次号', 'Carrier': '承运商', 'SKU · PCS': 'SKU · 件数',
+  'Destination': '目的国', 'Customs': '报关状态', 'Created': '创建时间', 'Created At': '创建时间',
+  'Created From': '开始日期', 'Created To': '结束日期', 'Action': '操作', 'Detail': '明细',
+  'QC #': '质检单号', 'Checked': '检验数', 'Pass': '合格', 'Fail': '不合格', 'Defect': '缺陷',
+  'Inspection': '检验方', 'Disposition': '处理方式', 'Inspector': '检验员', 'Date': '日期',
+  'Qty': '数量', 'Defect Type': '缺陷类型', 'Source': '来源', 'Stocktake #': '盘点单号',
+  'Type': '类型', 'Scope': '范围', 'Lines': '行数', 'Counted': '已盘', 'Variance': '差异',
+  'System': '系统数', 'Counted At': '盘点时间', 'Var %': '差异率', 'Reason': '原因',
+  'Load #': '装车单号', 'Load # / BOL #': '装车单 / 提单号', 'BOL #': '提单号',
+  'Scheduled pickup': '预约提货', 'Scheduled Pickup': '预约提货', 'Units shipped': '已发件数',
+  'Units received': '已收件数', 'Orders': '订单数', 'Pick Progress %': '拣货进度',
+  'Pack Progress %': '打包进度', 'Batch #': '波次号', 'Batch Type': '波次类型',
+  'Batch # / Pick Task #': '波次号 / 拣货任务号', 'Priority': '优先级', 'CBM': '体积(CBM)',
+  'Volume · PCS': '体积 · 件数', 'Batch Limit · CBM ≤': '波次上限 · 体积 ≤',
+  'Batch Limit · Orders ≤': '波次上限 · 订单 ≤', 'Allocation Rule': '分配规则',
+  'Event Type': '事件类型', 'Event Date': '事件时间', 'Operator': '操作人', 'Reference': '关联单号',
+  'Return #': '退货单号', 'Tracking #': '物流单号', 'Decision': '处理决定', 'LPN': 'LPN 标签',
+  'Return# / Tracking# / SKU': '退货单 / 物流单 / SKU', 'Reviewed': '已复核',
+  'Entity': '对象', 'Role': '角色', 'Username': '账号', 'Password (min 6)': '密码（至少 6 位）',
+  'Full name': '姓名', 'File': '文件', 'Rows': '行数', 'Total': '合计', 'Time': '时间',
+  'Note': '备注', 'Remark': '备注', 'Name': '名称', 'Number': '单号', 'Quantity': '数量',
+  'Batch Limit': '波次上限', 'SKU · Qty': 'SKU · 数量', 'Data set': '数据集',
+  'Total Results': '总记录',
+  /* 筛选标签 */
+  'SKU / Barcode': 'SKU / 条码', 'SKU / Barcode / HS': 'SKU / 条码 / HS 编码',
+  'QC # / SKU': '质检单号 / SKU', 'Fuzzy search': '模糊搜索', 'Created To': '至',
+  'View batch': '查看波次', 'View details': '查看明细', 'View load': '查看装车单',
+  'View order': '查看订单', 'View return': '查看退货单', 'Trucking Carrier': '承运商',
+  /* 状态词 */
+  'created': '已创建', 'allocated': '已分配', 'batched': '已批次', 'picked': '已拣货',
+  'packed': '已打包', 'loaded': '已装车', 'cancelled': '已取消', 'draft': '草稿',
+  'pending': '待处理', 'departed': '已发运', 'open': '未完成', 'partial': '部分收货',
+  'closed': '已关闭', 'received': '已收货', 'reviewed': '已复核', 'arrived': '已到港',
+  'active': '启用', 'counting': '盘点中', 'review': '待复核', 'cycle': '循环盘点', 'full': '全仓盘点',
+  'Done': '完成', 'Empty': '空闲', 'Receiving': '收货中', 'In Progress': '进行中',
+  'Restock': '转回良品', 'Normal': '普通', 'Hot': '加急', 'Bulk': '批量', 'Single': '单票',
+  /* 贸易 / 报关 */
+  'Pending': '待报关', 'Declared': '已申报', 'Cleared': '已放行', 'Held': '查验扣留',
+  'General trade': '一般贸易', 'Bonded': '保税仓', 'Re-export': '转口贸易', 'Transit': '过境',
+  'Self': '自检', 'Client': '客检', 'CIQ': '商检', 'Rework': '返工',
+  'RTV': '退供应商', 'Concession': '让步接收',
+  /* 抽屉 / 提示 */
+  'Cross-border': '跨境信息', 'Customs attributes': '报关属性', 'Inspection type': '检验类型',
+  'Inspection location': '检验库位', 'Inspection lines': '检验明细',
+  'Failed goods disposition': '不合格品处理', 'Put-away location': '上架库位',
+  'Scan / Type SKU': '扫码 / 输入 SKU', 'Counted qty': '实盘数',
+  'Location (cycle only)': '库位（循环盘点）', 'Location (restock)': '库位（转良品）',
+  'Whole warehouse': '全仓', 'Stocktake ·': '盘点单 ·', 'No records found': '没有符合条件的记录',
+  'No freight loads — create one from Freight Load page': '暂无装车单 — 请到「装车发运」创建',
+  'No open orders': '暂无进行中订单', 'No lines in scope': '盘点范围内没有库存行',
+  'Select an ASN': '请选择入库通知单', 'This ASN has no lines': '该入库通知单没有明细',
+  'No packed orders. Pack a batch first.': '没有已打包订单，请先完成打包',
+  'No orders': '没有订单', 'No ASN': '无入库通知单',
+  'Lines': '明细', 'Scan with a PDA / phone camera on the Scan Workstation, or type the SKU.': '可用 PDA / 手机在「扫码作业」扫，也可直接输入 SKU。',
+  'Pass qty stays in stock. Fail qty is moved out of stock into Defect Stock and flagged with the disposition above.': '合格品留在库存；不合格品自动从库存扣出、转入不良品库，并记录上面的处理方式。',
+  'Variance report is read-only. Approving the stocktake posts every variance to stock and writes an adjust movement per line, so the audit trail stays intact.': '差异报表只读。审批盘点单后，每条差异都会写回库存并生成一条 adjust 流水，审计记录完整保留。',
+  'While a stocktake is open the location is frozen: inbound and outbound movements are blocked until it is approved or cancelled.': '盘点进行中该库位会被冻结：审批或取消之前，出入库都会被拦截。',
+  'Auto-calculated from received qty (GB/T 2828.1 table, level II).': '按收货数量自动计算（GB/T 2828.1 一般检验水平 II）。',
+  'Counted lines': '已盘行数', 'Variance lines': '差异行数', 'Over / Short': '盘盈 / 盘亏',
+  'Net variance': '净差异', 'Stock accuracy': '库存准确率',
+  'lines with a physical count': '已录入实盘数的行', 'SKU × location mismatches': 'SKU × 库位 不符的行',
+  'pcs found vs missing': '多出 / 缺少件数', 'pcs': '件', '1 − |net| ÷ system qty': '1 − |净差异| ÷ 账面数',
+  'Export ready ·': '导出完成 ·', 'Reason saved': '原因已保存',
+  'Self-inspection (warehouse)': '自检（仓库）', 'Client / buyer inspection': '客检（买家）',
+  'CIQ / customs inspection': '商检 / 海关查验', 'Rework in-house': '厂内返工',
+  'Return to supplier (RTV)': '退供应商 (RTV)', 'Concession / sell as B-grade': '让步接收 / 降级销售',
+  'Counting error': '计数错误', 'Wrong putaway': '上错库位', 'Pick error': '拣货错误',
+  'Mis-shipment': '错发/漏发', 'Damaged in storage': '仓储损坏', 'Held by customs': '海关扣留',
+  'Unknown': '原因不明',
+  'Priority Orders': '优先处理订单', 'Awaiting batch': '待生成波次', 'Picking': '拣货中',
+  'Awaiting pack': '待打包', 'Awaiting load': '待装车', 'Awaiting pickup': '待提货',
+  'Today inbound': '今日入库', 'Today outbound': '今日出库', 'Loads in queue': '排队装车单',
+  'Freight Loads': '装车发运', 'Order Operation': '按订单作业', 'Batches in progress': '进行中波次',
+  'Picked, not packed': '已拣未打包', 'Packed, not loaded': '已打包未装车', 'Loads booked': '已预约车次',
+  'Open freight loads': '未完成装车单', 'Loads': '装车单', 'Today': '今日', 'Tomorrow': '明日',
+  'Load / Order / Customer': '装车单 / 订单 / 客户',
+  'Container no.': '柜号', 'B/L no.': '提单号', 'Trade mode': '贸易方式',
+  'Origin / Port of loading': '原产地 / 装运港', 'Destination / Incoterm': '目的国 / 贸易术语',
+  'Container / Seal': '柜号 / 封条', 'Vessel / Flight': '船名 / 航班',
+  'Customer reference': '客户单号', 'Supplier name': '供应商名称', 'BOL number': '提单号',
+  'SKU e.g. SPU-1006-01': 'SKU，例如 SPU-1006-01', 'Scan or type SKU': '扫码或输入 SKU',
+  'OMS order #': '客户订单号', 'Reason / shift': '原因 / 班次', 'Seal no.': '封条号',
+  'MSKU 4712 883': 'MSKU 4712 883', 'BL-SHA-2026-0118': 'BL-SHA-2026-0118',
+  'CN / Shanghai (CNSHA)': 'CN / Shanghai (CNSHA)', 'US / EU / JP': 'US / EU / JP',
+  'MSC ARIES / V.214E': 'MSC ARIES / V.214E', 'A-01': 'A-01', 'Cycle count (by location)': '循环盘点（按库位）',
+  'Full stocktake (whole warehouse)': '全仓盘点', 'Reason / shift': '原因 / 班次',
+  'Bonded warehouse': '保税仓', 'Transit': '过境', 'General trade': '一般贸易',
+  'Create & Start': '创建并开始', 'Depart / Ship': '发运出仓', 'Restock from defect': '不良品转良品',
+  'Search Menu...': '搜索菜单…', 'Collapse': '收起菜单', 'Home': '首页',
+  'Items': '商品', '- All -': '全部', 'All': '全部',
+  'items selected': '个商品已选', 'ASNs selected': '张入库通知已选', 'orders selected': '个订单已选',
+  'QC records selected': '条质检记录已选', 'defect lines selected': '条不良品已选',
+  'stocktakes selected': '张盘点单已选', 'locations selected': '个库位已选',
+  'loads selected': '张装车单已选', 'returns selected': '条退货已选', 'rows selected': '行已选',
+  'batches selected': '个波次已选', 'Blocked': '锁定',
+};
+const ZH_RULES = [
+  [/^Total (\d+) Results$/, '共 $1 条'],
+  [/^(\d+) Results$/, '$1 条'],
+  [/^(\d+) \/ page$/, '$1 条/页'],
+  [/^(\d+) \/ (\d+)$/, '$1 / $2'],
+  [/^(\d+) (.+?) selected$/, '已选 $1 项'],
+  [/^(\d+) items selected$/, '已选 $1 个商品'],
+  [/^(\d+) lines · (\d+) pcs$/, '$1 行 · $2 件'],
+  [/^(\d+) orders · (\d+) pcs$/, '$1 单 · $2 件'],
+  [/^Pending (.+) Loads$/, '待发运 $1 车'],
+  [/^In-flight (.+) Orders$/, '在途 $1 个订单'],
+  [/^Lines (\d+)$/, '验货 $1 行'],
+  [/^Order (\d+) Today (\d+) Tomorrow (\d+)$/, '普通 $1 · 今日 $2 · 明日 $3'],
+  [/^(\d+) orders in flight$/, '$1 个订单在途'],
+  [/^Pending (\d+) Loads$/, '待发运 $1 票'],
+  [/^Variance Report · (.+)$/, '差异报表 · $1'],
+  [/^Stocktake · (.+)$/, '盘点单 · $1'],
+  [/^AQL 2\.5 · sample size (\d+)/, 'AQL 2.5 · 抽检数 $1'],
+  [/^⬇ Export selected \((\d+)\)$/, '⬇ 导出所选 ($1)'],
+  [/^Print ASN Label \((\d+)\)$/, '打印入库标签 ($1)'],
+  [/^Batch selected \((\d+)\)$/, '所选订单生成波次 ($1)'],
+  [/^Export selected \((\d+)\)$/, '导出所选 ($1)'],
+  [/^Packed orders \((\d+)\)$/, '已打包订单 ($1)'],
+  [/^QC (QC-\S+) posted · (\d+) pcs to defect stock$/, '质检 $1 已提交 · $2 件转不良品'],
+];
+let LANG = (localStorage.getItem('wms_lang') || 'en');
+function zhOfText(t) {
+  const k = t.trim();
+  if (!k) return null;
+  if (ZH[k]) return ZH[k];
+  const m = k.match(/^([⬇＋+⚙📊🖨🚚✕✓›‹…⏻]+)\s*(.+)$/);
+  if (m && ZH[m[2]]) return m[1] + ' ' + ZH[m[2]];
+  for (const [re, rep] of ZH_RULES) if (re.test(k)) return k.replace(re, rep);
+  return null;
+}
+function applyLang(root) {
+  if (LANG !== 'zh' || !root) return;
+  const scope = root.nodeType === 1 ? root : document.body;
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+    acceptNode(n) {
+      const p = n.parentElement;
+      if (!p) return NodeFilter.FILTER_REJECT;
+      if (['SCRIPT', 'STYLE', 'TEXTAREA'].includes(p.tagName)) return NodeFilter.FILTER_REJECT;
+      if (p.classList && p.classList.contains('no-i18n')) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(n => {
+    const v = zhOfText(n.nodeValue);
+    if (v != null) n.nodeValue = n.nodeValue.replace(n.nodeValue.trim(), v);
+  });
+  scope.querySelectorAll && scope.querySelectorAll('[placeholder]').forEach(el => {
+    const v = zhOfText(el.placeholder);
+    if (v) el.placeholder = v;
+  });
+}
+let _langTimer = null;
+const langObserver = new MutationObserver(() => {
+  if (LANG !== 'zh') return;
+  clearTimeout(_langTimer);
+  _langTimer = setTimeout(() => applyLang(document.body), 16);
+});
+langObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+
 const MENU = [
-  { key: 'master', label: 'Master Data', icon: '🗂', items: [{ k: 'item', t: 'Item' }, { k: 'location', t: 'Location' }] },
+  { key: 'master', label: 'Master Data', icon: '🗂', items: [{ k: 'item', t: 'Items' }, { k: 'location', t: 'Location' }] },
   { key: 'inbound', label: 'Inbound', icon: '📥', items: [{ k: 'asn', t: 'ASN' }] },
   { key: 'quality', label: 'Quality', icon: '🔎', items: [{ k: 'qc', t: 'QC Check' }, { k: 'defect', t: 'Defect Stock' }] },
   { key: 'outbound', label: 'Outbound', icon: '📤', items: [{ k: 'order', t: 'Order' }, { k: 'pool', t: 'Order Pool' }, { k: 'batch', t: 'Batch' }, { k: 'pick', t: 'Pick Confirm' }, { k: 'pack', t: 'Pack' }, { k: 'freight', t: 'Freight Load' }] },
@@ -85,7 +281,7 @@ const MENU = [
   { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
   { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }] },
 ];
-const TITLES = { home: 'Home', item: 'Item', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
+const TITLES = { home: 'Home', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
 
 function renderMenu() {
   const q = ($('#menuSearch').value || '').toLowerCase();
@@ -327,6 +523,13 @@ const statusPill = s => {
     Restock: 'green', Scrap: 'red', Normal: 'grey', Hot: 'red', Bulk: 'blue', Single: 'grey' };
   return `<span class="pill ${map[s] || 'grey'}">${esc(s || '-')}</span>`;
 };
+const TRADE_LABEL = { general: 'General trade', bonded: 'Bonded', reexport: 'Re-export', transit: 'Transit' };
+const tradeLabel = v => TRADE_LABEL[(v || 'general')] || (v || 'General trade');
+const CUSTOMS = { pending: ['Pending', 'amber'], declared: ['Declared', 'blue'], cleared: ['Cleared', 'green'], held: ['Held', 'red'] };
+const customsPill = v => {
+  const [t, c] = CUSTOMS[(v || 'pending')] || [v || 'Pending', 'grey'];
+  return `<span class="pill ${c}">${t}</span>`;
+};
 const custName = c => c && c.name ? c.name : '-';
 const fmtDate = t => (t || '').replace('T', ' ').slice(0, 16);
 
@@ -360,7 +563,7 @@ const PAGES = {
     const mode = (S.q.home && S.q.home.mode) || 'load';
     if (mode === 'load') {
       const rows = (d.loads || []).filter(r => !q || [r.no, r.customer, r.carrier].join(' ').toLowerCase().includes(q));
-      h += `<div class="group"><div class="gh">▾ Pending <span class="cnt-pill">${rows.length}</span> Loads</div><div class="gbody">
+      h += `<div class="group"><div class="gh">▾ Pending loads <span class="cnt-pill">${rows.length}</span> Loads</div><div class="gbody">
         ${rows.length ? rows.map(r => `<div class="lrow"><span class="link" data-act="loadDetail" data-id="${r.id}">${esc(r.no)}</span>
           <span><span class="truck">🚚</span> ${esc(r.carrier || '-')} · ${num(r.orders)} orders · ${num(r.qty)} pcs</span>
           <span class="cust">${esc(r.customer || '-')}</span><span class="age">${statusPill(r.status)}</span></div>`).join('')
@@ -384,12 +587,12 @@ const PAGES = {
     const d = await load('item');
     const q = S.q.item || {};
     const rows = filt(d.data, q, [
-      ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase()) || (r.barcode || '').includes(v) || (r.name || '').toLowerCase().includes(v.toLowerCase())],
+      ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase()) || (r.barcode || '').includes(v) || (r.name || '').toLowerCase().includes(v.toLowerCase()) || (r.hs_code || '').includes(v) || (r.declared_name || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
     ]);
-    let h = head('Item', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>`);
+    let h = head('Items', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>`);
     h += filterBar([
-      fText('SKU / Barcode', 'sku', 'Fuzzy search', 180),
+      fText('SKU / Barcode / HS', 'sku', 'Fuzzy search', 200),
       fSel('Customer', 'customer', ['- All -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
     ], 'item');
     h += table({
@@ -399,6 +602,8 @@ const PAGES = {
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
         { t: 'Item', k: 'name', render: r => `${esc(r.name || '-')}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
         { t: 'Barcode', k: 'barcode', render: r => r.barcode ? esc(r.barcode) : '<span style="color:#94a3b8">-</span>' },
+        { t: 'HS Code', k: 'hs_code', render: r => r.hs_code ? `<span class="mono">${esc(r.hs_code)}</span>` : '<span style="color:#94a3b8">-</span>' },
+        { t: 'Origin', k: 'origin_country', render: r => r.origin_country ? `<span class="pill blue">${esc(r.origin_country)}</span>` : '<span style="color:#94a3b8">-</span>' },
         { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
         { t: 'Location', k: 'locations', render: r => `<span class="sub" style="color:#334155;font-size:11.5px">${esc((r.locations || '-').replace(/:([0-9]+)/g, ' ($1)'))}</span>` },
         { t: 'On Hand', k: 'on_hand', cls: 'num', render: r => num(r.on_hand) },
@@ -456,6 +661,8 @@ const PAGES = {
         { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
         { t: 'Lines · Qty', k: 'lines', render: r => `${num(r.lines)} · ${num(r.expected)}` },
         { t: 'Received', k: 'received', cls: 'num', render: r => num(r.received) },
+        { t: 'Container / B/L', k: 'container_no', render: r => `${esc(r.container_no || '-')}<div class="sub">${esc(r.bl_no || '')}</div>` },
+        { t: 'Trade Mode', k: 'trade_mode', render: r => statusPill(tradeLabel(r.trade_mode)) },
         { t: 'ETA Date', k: 'eta', render: r => esc(r.eta || '-') },
         { t: 'Status', k: 'status', render: r => statusPill(r.status) },
       ],
@@ -492,6 +699,8 @@ const PAGES = {
         { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
         { t: 'Carrier', k: 'carrier', render: r => esc(r.carrier || '-') },
         { t: 'SKU · PCS', k: 'qty', render: r => `${num(r.lines)} · ${num(r.qty)}` },
+        { t: 'Destination', k: 'dest_country', render: r => r.dest_country ? `<span class="pill blue">${esc(r.dest_country)}</span> <span class="sub">${esc(r.incoterm || '')}</span>` : '<span style="color:#94a3b8">-</span>' },
+        { t: 'Customs', k: 'customs_status', render: r => customsPill(r.customs_status) },
         { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
         { t: 'Status', k: 'status', render: r => statusPill(r.status) },
       ],
@@ -831,6 +1040,7 @@ Object.assign(PAGES, {
 
 /* ================= open page ================= */
 async function openPage(k) {
+  setTimeout(() => applyLang(document.querySelector('#page')), 0);
   S.cur = k;
   const page = PAGES[k] || PAGES.home;
   $('#page').innerHTML = `<div class="empty">Loading…</div>`;
@@ -874,9 +1084,22 @@ async function itemDrawer(sku) {
       <div class="k">On hand</div><div>${num(r.on_hand)}</div>
       <div class="k">Allocated</div><div>${num(r.allocated)}</div>
       <div class="k">Available</div><div><b>${num(r.available)}</b></div>
-      <div class="k">Safety stock</div><div>${num(r.safety_stock)}</div></div>`,
+      <div class="k">HS code</div><div>${r.hs_code ? `<b class="mono">${esc(r.hs_code)}</b>` : '<span style="color:#94a3b8">not set</span>'}</div>
+      <div class="k">Declared name</div><div>${esc(r.declared_name || '-')}</div>
+      <div class="k">Origin</div><div>${r.origin_country ? `<span class="pill blue">${esc(r.origin_country)}</span>` : '-'}</div>
+      <div class="k">Net weight</div><div>${r.net_weight ? num(r.net_weight) + ' kg/pc' : '-'}</div>
+      <div class="k">CBM</div><div>${r.cbm ? num(r.cbm) + ' cbm/pc' : '-'}</div>
+      ${r.safety_stock < r.on_hand ? '' : ''}</div>
+    <div style="border-top:1px solid var(--line);margin:14px 0 10px"></div>
+    <div style="font-weight:600;margin-bottom:8px">Customs attributes</div>
+    <div class="field"><span>HS code</span><input id="itHs" value="${esc(r.hs_code || '')}" placeholder="6109.10"></div>
+    <div class="field"><span>Declared name (EN)</span><input id="itDecl" value="${esc(r.declared_name || '')}" placeholder="Cotton knitted T-shirt"></div>
+    <div class="field"><span>Country of origin</span><input id="itOrigin" value="${esc(r.origin_country || '')}" placeholder="CN / VN / BD"></div>
+    <div class="field"><span>Net weight (kg/pc)</span><input id="itNet" type="number" step="0.001" value="${r.net_weight || 0}"></div>
+    <div class="field"><span>CBM (per pc)</span><input id="itCbm" type="number" step="0.0001" value="${r.cbm || 0}"></div>`,
     `<a class="btn-ghost" href="/qr/${encodeURIComponent(r.sku)}.png" target="_blank">QR label</a>
-     <button class="btn-green" data-act="closeDrawer">Close</button>`);
+     <button class="btn-green" data-act="saveItemTrade" data-sku="${esc(r.sku)}">Save</button>
+     <button class="btn-ghost" data-act="closeDrawer">Close</button>`);
 }
 
 async function orderDrawer(no) {
@@ -892,6 +1115,8 @@ async function orderDrawer(no) {
       <div class="k">Carrier</div><div>${esc(o.carrier || '-')}</div>
       <div class="k">Status</div><div>${statusPill(o.status)}</div>
       <div class="k">Batch</div><div>${esc(o.batch_no || '-')}</div>
+      <div class="k">Destination</div><div>${esc([o.dest_country, o.incoterm].filter(Boolean).join(' · ') || '-')}</div>
+      <div class="k">Customs</div><div>${customsPill(o.customs_status)}</div>
       <div class="k">Created</div><div>${esc(fmtDate(o.created_at))}</div></div>
     <div style="font-weight:600;margin-bottom:8px">Lines</div>
     <table class="wt" style="font-size:12px"><thead><tr><th>SKU</th><th>Item</th><th class="num">Qty</th><th class="num">Allocated</th><th class="num">Picked</th></tr></thead>
@@ -905,18 +1130,24 @@ async function orderDrawer(no) {
 async function asnDrawer(id) {
   const r = await api('/api/asns/' + id);
   const a = r.data.asn, items = r.data.items || [];
-  S.asnItemsCache = items.filter(i => i.expected_qty > i.received_qty).map(i => ({ sku: i.sku, qty: i.expected_qty - i.received_qty }));
+  S.asnItemsCache = items.filter(i => i.expected_qty > i.received_qty).map(i => ({ item_id: i.id, sku: i.sku, qty: i.expected_qty - i.received_qty }));
   openDrawer('ASN · ' + esc(a.no), `
     <div class="kv"><div class="k">ASN Number</div><div><b>${esc(a.no)}</b></div>
       <div class="k">Customer</div><div>${esc(a.customer || '-')}</div>
       <div class="k">Supplier</div><div>${esc(a.supplier || '-')}</div>
       <div class="k">ETA</div><div>${esc(a.eta || '-')}</div>
       <div class="k">Status</div><div>${statusPill(a.status)}</div></div>
+    <div style="font-weight:600;margin:12px 0 8px">Cross-border</div>
+    <div class="kv"><div class="k">Container no.</div><div>${esc(a.container_no || '-')}</div>
+      <div class="k">B/L no.</div><div>${esc(a.bl_no || '-')}</div>
+      <div class="k">Trade mode</div><div>${statusPill(tradeLabel(a.trade_mode))}</div>
+      <div class="k">Origin / POL</div><div>${esc([a.origin_country, a.port_of_loading].filter(Boolean).join(' · ') || '-')}</div>
+      <div class="k">Inspection</div><div>${esc(a.inspection || 'Pending QC')}</div></div>
     <div style="font-weight:600;margin-bottom:8px">Lines</div>
     <table class="wt" style="font-size:12px"><thead><tr><th>SKU</th><th>Item</th><th class="num">Expected</th><th class="num">Received</th><th class="num">On hand</th></tr></thead>
       <tbody>${items.map(i => `<tr><td>${esc(i.sku)}</td><td>${esc(i.name)}<div class="sub">${esc([i.color, i.size].filter(Boolean).join(' / '))}</div></td>
         <td class="num">${num(i.expected_qty)}</td><td class="num">${num(i.received_qty)}</td><td class="num">${num(i.on_hand)}</td></tr>`).join('')}</tbody></table>
-    <div class="field" style="margin-top:16px"><span>Put-away location</span><input id="asnLoc" value="A-01-01"></div>`,
+    <div class="field" style="margin-top:16px"><span>Put-away location</span><input id="asnLoc" value="A-01"></div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Close</button>
      ${a.status !== 'closed' ? `<button class="btn-ghost" data-act="receiveAll" data-id="${id}">Receive All</button>` : ''}
      <button class="btn-green" data-act="qcForAsn" data-id="${id}">QC Check</button>`);
@@ -952,6 +1183,8 @@ async function loadDrawer(id) {
       <div class="k">Customer</div><div>${esc(l.customer || '-')}</div>
       <div class="k">Carrier</div><div>${esc(l.carrier || '-')}</div>
       <div class="k">BOL #</div><div>${esc(l.bol_no || '-')}</div>
+      <div class="k">Container / Seal</div><div>${esc([l.container_no, l.seal_no].filter(Boolean).join(' / ') || '-')}</div>
+      <div class="k">Vessel / Flight</div><div>${esc(l.vessel || '-')}</div>
       <div class="k">Scheduled pickup</div><div>${esc(l.scheduled_pickup || '-')}</div>
       <div class="k">Status</div><div>${statusPill(l.status)}</div></div>
     <div style="font-weight:600;margin-bottom:8px">Orders on this load</div>
@@ -986,6 +1219,9 @@ async function newOrderDrawer() {
     <div class="field"><span>Customer</span><select id="o_cust">${c.cust.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
     <div class="field"><span>Carrier</span><select id="o_carrier"><option>Fedex</option><option>UPS</option><option>Amazon</option><option>Freight</option><option>Default</option></select></div>
     <div class="field"><span>Customer reference</span><input id="o_ref" placeholder="OMS order #"></div>
+    <div class="field"><span>Destination / Incoterm</span>
+      <div style="display:flex;gap:8px"><input id="o_dest" placeholder="US / EU / JP" style="flex:1">
+      <select id="o_inco" style="width:130px"><option>FOB</option><option>CIF</option><option>CFR</option><option>EXW</option><option>DDP</option><option>DAP</option></select></div></div>
     <div style="font-weight:600;margin:16px 0 8px">Lines</div>
     <div class="lines" id="oLines">${orderLine()}</div>
     <button class="btn-dash" style="margin-top:10px" data-act="addOrderLine">＋ Add line</button>
@@ -1001,6 +1237,11 @@ async function newAsnDrawer() {
     <div class="field"><span>Customer</span><select id="a_cust">${c.cust.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
     <div class="field"><span>Supplier</span><input id="a_supplier" placeholder="Supplier name"></div>
     <div class="field"><span>ETA date</span><input id="a_eta" type="date"></div>
+    <div style="font-weight:600;margin:16px 0 8px">Cross-border</div>
+    <div class="field"><span>Container no.</span><input id="a_ctr" placeholder="MSKU 4712 883"></div>
+    <div class="field"><span>B/L no.</span><input id="a_bl" placeholder="BL-SHA-2026-0118"></div>
+    <div class="field"><span>Trade mode</span><select id="a_mode"><option value="general">General trade</option><option value="bonded">Bonded warehouse</option><option value="reexport">Re-export</option><option value="transit">Transit</option></select></div>
+    <div class="field"><span>Origin / Port of loading</span><input id="a_origin" placeholder="CN / Shanghai (CNSHA)"></div>
     <div style="font-weight:600;margin:16px 0 8px">Lines</div>
     <div class="lines" id="aLines">${orderLine()}</div>
     <button class="btn-dash" style="margin-top:10px" data-act="addAsnLine">＋ Add line</button>`,
@@ -1014,6 +1255,10 @@ async function newLoadDrawer() {
   openDrawer('Create Freight Load', `
     <div class="field"><span>Carrier</span><select id="l_carrier"><option>Fedex</option><option>UPS</option><option>Amazon</option><option>Freight</option><option>Default</option></select></div>
     <div class="field"><span>BOL #</span><input id="l_bol" placeholder="BOL number"></div>
+    <div class="field"><span>Container / Seal</span>
+      <div style="display:flex;gap:8px"><input id="l_ctr" placeholder="MSKU 4712 883" style="flex:1">
+      <input id="l_seal" placeholder="Seal no." style="width:140px"></div></div>
+    <div class="field"><span>Vessel / Flight</span><input id="l_vessel" placeholder="MSC ARIES / V.214E"></div>
     <div class="field"><span>Scheduled pickup</span><input id="l_pickup" type="date"></div>
     <div style="font-weight:600;margin:16px 0 8px">Packed orders (${packed.length})</div>
     ${packed.length ? packed.map(o => `<label style="display:flex;gap:9px;align-items:center;padding:7px 0;font-size:12.5px;border-bottom:1px solid #f1f5f9">
@@ -1032,7 +1277,7 @@ async function newReturnDrawer() {
     <div class="field"><span>Customer</span><select id="r_cust">${c.cust.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
     <div class="field"><span>Tracking #</span><input id="r_track"></div>
     <div class="field"><span>Decision</span><select id="r_decision"><option value="restock">Restock</option><option value="scrap">Scrap</option></select></div>
-    <div class="field"><span>Location (restock)</span><input id="r_loc" value="A-01-01"></div>
+    <div class="field"><span>Location (restock)</span><input id="r_loc" value="A-01"></div>
     <div class="field"><span>Note</span><input id="r_note"></div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
      <button class="btn-green" data-act="submitReturn">Create Return</button>`);
@@ -1125,7 +1370,7 @@ const ACT = {
       sku: l.querySelector('.l-sku').value.trim(), qty: Number(l.querySelector('.l-qty').value || 0)
     })).filter(x => x.sku && x.qty > 0);
     try {
-      const r = await api('/api/wms/orders', { method: 'POST', body: { customer_id: Number($('#o_cust').value), carrier: $('#o_carrier').value, customer_ref: $('#o_ref').value, remark: $('#o_remark').value, items } });
+      const r = await api('/api/wms/orders', { method: 'POST', body: { customer_id: Number($('#o_cust').value), carrier: $('#o_carrier').value, customer_ref: $('#o_ref').value, remark: $('#o_remark').value, dest_country: $('#o_dest').value, incoterm: $('#o_inco').value, items } });
       closeDrawer(); clearCache(); toast('Order ' + r.data.no + ' created'); S.cur = 'order'; go('order');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -1134,14 +1379,15 @@ const ACT = {
       sku: l.querySelector('.l-sku').value.trim(), qty: Number(l.querySelector('.l-qty').value || 0)
     })).filter(x => x.sku && x.qty > 0);
     try {
-      const r = await api('/api/asns', { method: 'POST', body: { customer_id: Number($('#a_cust').value), supplier: $('#a_supplier').value, eta: $('#a_eta').value, items } });
+      const v = $('#a_origin').value.trim().split('/');
+      const r = await api('/api/asns', { method: 'POST', body: { customer_id: Number($('#a_cust').value), supplier: $('#a_supplier').value, eta: $('#a_eta').value, container_no: $('#a_ctr').value, bl_no: $('#a_bl').value, trade_mode: $('#a_mode').value, origin_country: (v[0] || '').trim(), port_of_loading: (v[1] || '').trim(), items } });
       closeDrawer(); clearCache(); toast('ASN ' + r.data.no + ' created'); go('asn');
     } catch (e) { toast(e.message, 'err'); }
   },
   submitLoad: async () => {
     const ids = Array.from(document.querySelectorAll('.l-order:checked')).map(x => Number(x.value));
     try {
-      const r = await api('/api/wms/loads', { method: 'POST', body: { carrier: $('#l_carrier').value, bol_no: $('#l_bol').value, scheduled_pickup: $('#l_pickup').value, order_ids: ids } });
+      const r = await api('/api/wms/loads', { method: 'POST', body: { carrier: $('#l_carrier').value, bol_no: $('#l_bol').value, container_no: $('#l_ctr').value, seal_no: $('#l_seal').value, vessel: $('#l_vessel').value, scheduled_pickup: $('#l_pickup').value, order_ids: ids } });
       closeDrawer(); clearCache(); toast('Load ' + r.data.no + ' created'); go('freight');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -1194,7 +1440,7 @@ const ACT = {
   },
   reviewReturn: async (el) => { try { await api('/api/wms/returns/' + el.dataset.id + '/review', { method: 'POST', body: {} }); closeDrawer(); refresh('ret'); toast('Return reviewed'); } catch (e) { toast(e.message, 'err'); } },
   receiveAll: async (el) => {
-    const loc = ($('#asnLoc') || {}).value || 'A-01-01';
+    const loc = (($('#asnLoc') || {}).value || 'A-01').trim();
     const items = (S.asnItemsCache || []);
     try {
       await api('/api/asns/' + el.dataset.id + '/receive', { method: 'POST', body: { location: loc, items } });
@@ -1259,7 +1505,12 @@ const ACT = {
   umExport: () => { document.querySelector('.usermenu')?.remove(); go('export'); },
   umAnn: () => { document.querySelector('.usermenu')?.remove(); showAnn(); },
   umLang: (el) => { el.parentElement.querySelector('.usub').classList.toggle('hidden'); },
-  setLang: (el) => { document.querySelector('.usermenu')?.remove(); toast(el.dataset.v === 'zh' ? '中文界面将在下一版接入' : 'English UI'); },
+  setLang: (el) => {
+    const v = el.dataset.v === 'zh' ? 'zh' : 'en';
+    document.querySelector('.usermenu')?.remove();
+    localStorage.setItem('wms_lang', v);
+    location.reload();
+  },
   umOut: () => { document.querySelector('.usermenu')?.remove(); logout(); },
   bell: () => showAnn(),
 };
@@ -1321,6 +1572,8 @@ Object.assign(PAGES, {
         { t: 'Pass', k: 'qty_pass', cls: 'num', render: r => `<b style="color:#047857">${num(r.qty_pass)}</b>` },
         { t: 'Fail', k: 'qty_fail', cls: 'num', render: r => `<b style="color:#b91c1c">${num(r.qty_fail)}</b>` },
         { t: 'Defect', k: 'defect_type', render: r => r.qty_fail ? `<span class="pill red">${esc(r.defect_type || 'unspecified')}</span>` : '-' },
+        { t: 'Inspection', k: 'inspect_type', render: r => `<span class="pill ${r.inspect_type === 'ciq' ? 'violet' : r.inspect_type === 'client' ? 'blue' : 'grey'}">${esc(inspectLabel(r.inspect_type))}</span>` },
+        { t: 'Disposition', k: 'disposition', render: r => r.qty_fail ? `<span class="pill ${r.disposition === 'return' ? 'red' : r.disposition === 'concession' ? 'amber' : 'grey'}">${esc(dispLabel(r.disposition))}</span>` : '-' },
         { t: 'Location', k: 'location', render: r => esc(r.location || '-') },
         { t: 'Inspector', k: 'inspector', render: r => esc(r.inspector || '-') },
         { t: 'Date', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
@@ -1353,6 +1606,7 @@ Object.assign(PAGES, {
   },
 
   async stocktake() {
+    if (S.takeVar) return stocktakeVarianceView();
     if (S.takeTask) return stocktakeCountView();
     const d = await api('/api/wms/stocktakes');
     let h = head('Stocktake', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>
@@ -1372,7 +1626,9 @@ Object.assign(PAGES, {
         { t: 'Status', k: 'status', render: r => statusPill(r.status) },
         { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
       ],
-      actions: r => `<button class="kebab" data-act="kebabTake" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="takeOpen" data-id="${r.id}">›</span>`,
+      actions: r => `<button class="kebab" data-act="kebabTake" data-id="${r.id}" data-status="${r.status}">⋮</button>
+        <button class="btn-o" style="padding:3px 8px;font-size:11.5px" data-act="takeVar" data-id="${r.id}">Variance</button>
+        <span class="chev" data-act="takeOpen" data-id="${r.id}">›</span>`,
     });
     return h;
   },
@@ -1387,6 +1643,7 @@ async function stocktakeCountView() {
   const editable = st.status === 'counting';
   let h = head('Stocktake · ' + esc(st.no), `
     <button class="btn-o" data-act="takeClose">Back</button>
+    <button class="btn-o" data-act="takeVar" data-id="${st.id}">📊 Variance Report</button>
     ${st.status === 'review' ? `<button class="btn-solid" data-act="takeApprove" data-id="${st.id}">Approve & Post</button>` : ''}
     ${st.status === 'counting' ? `<button class="btn-solid" data-act="takeSubmit" data-id="${st.id}">Submit for Review</button>` : ''}
     ${['counting', 'review'].includes(st.status) ? `<button class="btn-o" data-act="takeCancel" data-id="${st.id}">Cancel</button>` : ''}`);
@@ -1421,7 +1678,53 @@ async function stocktakeCountView() {
   return h;
 }
 
+const VAR_REASONS = [
+  ['counting_error', 'Counting error'], ['putaway', 'Wrong putaway'], ['pick_error', 'Pick error'],
+  ['mis_ship', 'Mis-shipment'], ['damage', 'Damaged in storage'], ['customs_hold', 'Held by customs'],
+  ['unknown', 'Unknown'],
+];
+
+async function stocktakeVarianceView() {
+  const v = S.takeVar;
+  const d = v.data, rows = v.items || [];
+  const money = n => (n > 0 ? '+' : '') + num(n);
+  let h = head('Variance Report · ' + esc(d.no), `
+    <button class="btn-o" data-act="takeVarClose">Back</button>
+    <button class="btn-o" data-act="exportVariance" data-id="${d.id}">⬇ Export CSV</button>
+    <button class="btn-o" data-act="takeOpen" data-id="${d.id}">Open stocktake</button>`);
+  h += `<div style="padding:16px 22px">
+    <div class="kpirow" style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px">
+      <div class="kpi"><div class="k">Counted lines</div><div class="v">${num(d.counted)}<span style="font-size:13px;color:#94a3b8"> / ${num(d.lines)}</span></div><div class="meta">lines with a physical count</div></div>
+      <div class="kpi"><div class="k">Variance lines</div><div class="v" style="color:${d.diff_lines ? '#b45309' : '#047857'}">${num(d.diff_lines)}</div><div class="meta">SKU × location mismatches</div></div>
+      <div class="kpi"><div class="k">Over / Short</div><div class="v" style="font-size:20px"><span style="color:#047857">+${num(d.gain)}</span> <span style="color:#b91c1c">-${num(d.loss)}</span></div><div class="meta">pcs found vs missing</div></div>
+      <div class="kpi"><div class="k">Net variance</div><div class="v" style="color:${d.net ? '#b45309' : '#047857'}">${money(d.net)}</div><div class="meta">pcs</div></div>
+      <div class="kpi"><div class="k">Stock accuracy</div><div class="v">${d.accuracy}%</div><div class="meta">1 − |net| ÷ system qty</div></div>
+    </div>
+    <div style="background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:14px;overflow:hidden">
+      <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Location</th>
+        <th class="num">System</th><th class="num">Counted</th><th class="num">Variance</th><th class="num">Var %</th><th>Reason</th></tr></thead><tbody>
+      ${rows.length ? rows.map(i => {
+        const diff = i.counted_qty - i.system_qty;
+        const pct = i.system_qty ? (diff * 100 / i.system_qty).toFixed(1) : '-';
+        const color = diff === 0 ? '#047857' : diff > 0 ? '#047857' : '#b91c1c';
+        return `<tr>
+          <td>${esc(i.sku)}</td><td>${esc(i.name)}<div class="sub">${esc([i.color, i.size].filter(Boolean).join(' / '))}</div></td>
+          <td>${esc(i.location)}</td><td class="num">${num(i.system_qty)}</td><td class="num"><b>${num(i.counted_qty)}</b></td>
+          <td class="num"><b style="color:${color}">${diff > 0 ? '+' : ''}${num(diff)}</b></td>
+          <td class="num" style="color:${color}">${pct === '-' ? '-' : pct + '%'}</td>
+          <td>${diff === 0 ? '<span class="sub">-</span>' : `<select class="st-reason" data-act="stReason" data-id="${d.id}" data-sku="${esc(i.sku)}" data-qty="${i.counted_qty}">
+            <option value="">- select -</option>
+            ${VAR_REASONS.map(([k, t]) => `<option value="${k}" ${i.reason === k ? 'selected' : ''}>${t}</option>`).join('')}
+          </select>`}</td></tr>`;
+      }).join('') : '<tr><td colspan="8" class="empty">No counted lines yet — go back and count the SKUs</td></tr>'}
+      </tbody></table></div>
+    <div style="font-size:12px;color:#64748b;margin-top:10px">Variance report is read-only. Approving the stocktake posts every variance to stock and writes an adjust movement per line, so the audit trail stays intact.</div>
+  </div>`;
+  return h;
+}
+
 async function openTake(id) {
+  S.takeVar = null;
   const r = await api('/api/wms/stocktakes/' + id);
   S.takeTask = { data: r.data, items: r.items || [] };
   if (S.cur !== 'stocktake') { S.cur = 'stocktake'; if (!S.tabs.includes('stocktake')) S.tabs.push('stocktake'); paintTabs(); renderMenu(); }
@@ -1435,10 +1738,22 @@ async function newQcDrawer(preselect) {
   const opts = list.map(x => `<option value="${x.id}">${esc(x.no)} · ${esc(x.customer || '-')} · ${esc(x.status)}</option>`).join('');
   openDrawer('New QC Check', `
     <div class="field"><span>ASN</span><select id="qcAsn">${opts || '<option value="">No ASN</option>'}</select></div>
-    <div class="field"><span>Inspection location</span><input id="qcLoc" value="A-01-01"></div>
+    <div class="field"><span>Inspection type</span><select id="qcType">
+      <option value="self">Self-inspection (warehouse)</option>
+      <option value="client">Client / buyer inspection</option>
+      <option value="ciq">CIQ / customs inspection</option></select></div>
+    <div class="field"><span>Inspection location</span><input id="qcLoc" value="A-01"></div>
+    <div style="background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:6px;font-size:12px;color:#475569">
+      AQL 2.5 · sample size <b id="qcAql">-</b> · accept <b>≤ <span id="qcAc">-</span></b>, reject <b>≥ <span id="qcRe">-</span></b>
+      <div style="margin-top:4px;color:#94a3b8">Auto-calculated from received qty (GB/T 2828.1 table, level II).</div></div>
     <div style="font-weight:600;margin:14px 0 8px">Inspection lines</div>
     <div id="qcLines"><div class="empty">Select an ASN</div></div>
-    <div style="font-size:11.5px;color:#64748b;margin-top:10px">Pass qty stays in stock. Fail qty is moved out of stock into Defect Stock automatically.</div>`,
+    <div class="field" style="margin-top:12px"><span>Failed goods disposition</span><select id="qcDisp">
+      <option value="rework">Rework in-house</option>
+      <option value="return">Return to supplier (RTV)</option>
+      <option value="concession">Concession / sell as B-grade</option>
+      <option value="scrap">Scrap</option></select></div>
+    <div style="font-size:11.5px;color:#64748b">Pass qty stays in stock. Fail qty is moved out of stock into Defect Stock and flagged with the disposition above.</div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
      <button class="btn-green" data-act="submitQc">Post QC Result</button>`);
   const sel = $('#qcAsn');
@@ -1449,6 +1764,14 @@ async function newQcDrawer(preselect) {
   }
 }
 
+const AQL_TABLE = [[8,2],[15,3],[25,5],[50,8],[90,13],[150,20],[280,32],[500,50],[1200,80],[3200,125],[10000,200],[1000000,315]];
+function aqlSample(lot) {
+  for (const [maxLot, n] of AQL_TABLE) if (lot <= maxLot) return n;
+  return 315;
+}
+const inspectLabel = v => ({ self: 'Self', client: 'Client', ciq: 'CIQ' })[v || 'self'] || 'Self';
+const dispLabel = v => ({ rework: 'Rework', return: 'RTV', concession: 'Concession', scrap: 'Scrap' })[v || 'rework'] || 'Rework';
+
 async function loadQcLines(asnId) {
   const box = $('#qcLines');
   if (!box) return;
@@ -1456,6 +1779,10 @@ async function loadQcLines(asnId) {
     const r = await api('/api/asns/' + asnId);
     const items = (r.data.items || []).filter(i => i.received_qty > 0 || i.expected_qty > 0);
     if (!items.length) { box.innerHTML = '<div class="empty">This ASN has no lines</div>'; return; }
+    const lot = items.reduce((a, i) => a + Number(i.received_qty || i.expected_qty || 0), 0);
+    const n = aqlSample(lot);
+    const ac = Math.max(0, Math.floor(n * 0.025));
+    if ($('#qcAql')) { $('#qcAql').textContent = n; $('#qcAc').textContent = ac; $('#qcRe').textContent = ac + 1; }
     box.innerHTML = `<table class="wt" style="font-size:12px"><thead><tr><th>SKU</th><th class="num">Recv</th><th class="num">Pass</th><th class="num">Fail</th><th>Defect</th></tr></thead><tbody>
       ${items.map(i => `<tr data-sku="${esc(i.sku)}">
         <td>${esc(i.sku)}<div class="sub">${esc([i.color, i.size].filter(Boolean).join(' / '))}</div></td>
@@ -1481,6 +1808,14 @@ async function newTakeDrawer() {
 }
 
 Object.assign(ACT, {
+  saveItemTrade: async (el) => {
+    try {
+      await api('/api/wms/items/' + encodeURIComponent(el.dataset.sku), { method: 'POST', body: {
+        hs_code: $('#itHs').value, declared_name: $('#itDecl').value, origin_country: $('#itOrigin').value,
+        net_weight: Number($('#itNet').value || 0), cbm: Number($('#itCbm').value || 0) } });
+      closeDrawer(); refresh('item'); toast('Customs attributes saved');
+    } catch (e) { toast(e.message, 'err'); }
+  },
   newQc: () => newQcDrawer(),
   submitQc: async () => {
     const asnId = Number($('#qcAsn').value) || null;
@@ -1491,7 +1826,10 @@ Object.assign(ACT, {
       defect_type: tr.querySelector('.q-type').value,
     })).filter(x => x.pass + x.fail > 0);
     try {
-      const r = await api('/api/wms/qc', { method: 'POST', body: { asn_id: asnId, location: $('#qcLoc').value.trim(), lines } });
+      const r = await api('/api/wms/qc', { method: 'POST', body: {
+        asn_id: asnId, location: $('#qcLoc').value.trim(), lines,
+        inspect_type: $('#qcType').value, aql_sample: Number($('#qcAql').textContent) || 0,
+        disposition: $('#qcDisp').value } });
       closeDrawer(); clearCache(); toast('QC ' + r.data.no + ' posted · ' + r.data.fail + ' pcs to defect stock'); go('qc');
     } catch (e) { toast(e.message, 'err'); }
   },
@@ -1500,7 +1838,7 @@ Object.assign(ACT, {
     { label: 'Scrap', act: 'defectScrap', data: { id: el.dataset.id } },
   ]),
   defectRestock: (el) => {
-    openDrawer('Restock defect', `<div class="field"><span>Put-away location</span><input id="drLoc" value="A-01-01"></div>
+    openDrawer('Restock defect', `<div class="field"><span>Put-away location</span><input id="drLoc" value="A-01"></div>
       <div style="font-size:12px;color:#64748b">Only do this after re-inspection: the units go back into sellable stock.</div>`,
       `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
        <button class="btn-green" data-act="doRestock" data-id="${el.dataset.id}">Restock</button>`);
@@ -1526,6 +1864,32 @@ Object.assign(ACT, {
   },
   takeOpen: (el) => openTake(el.dataset.id),
   takeClose: () => { S.takeTask = null; go('stocktake'); },
+  takeVar: async (el) => {
+    const id = Number(el.dataset.id);
+    try {
+      const r = await api('/api/wms/stocktakes/' + id + '/variance');
+      S.takeVar = { data: r.data, items: r.items || [] };
+      S.takeTask = null;
+      if (S.cur !== 'stocktake') { S.cur = 'stocktake'; if (!S.tabs.includes('stocktake')) S.tabs.push('stocktake'); paintTabs(); renderMenu(); }
+      await openPage('stocktake');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  takeVarClose: () => { S.takeVar = null; go('stocktake'); },
+  exportVariance: async (el) => {
+    try {
+      const r = await api('/api/wms/exports', { method: 'POST', body: { kind: 'variance', ref: Number(el.dataset.id) } });
+      toast('Export ready · ' + r.data.filename);
+      const a = document.createElement('a'); a.href = '/api/wms/exports/' + r.data.id + '/file'; a.click();
+      clearCache();
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  stReason: async (el) => {
+    try {
+      await api('/api/wms/stocktakes/' + el.dataset.id + '/count', { method: 'POST', body: {
+        sku: el.dataset.sku, qty: Number(el.dataset.qty), reason: el.value } });
+      toast('Reason saved');
+    } catch (e) { toast(e.message, 'err'); }
+  },
   qcForAsn: (el) => { closeDrawer(); newQcDrawer(Number(el.dataset.id)); },
   stPrefill: () => {
     const sku = ($('#stSku').value || '').trim().toUpperCase();
