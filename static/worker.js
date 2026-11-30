@@ -86,6 +86,12 @@
     $('qtyHint').textContent = S.product ? (S.product.unit || '') : '';
     $('camTitle').textContent = out ? '扫码出库' : '扫码入库';
     $('codeInput').placeholder = out ? '扫码，或输入要出库的 SKU / 条码' : '扫码，或输入 SKU / 条码';
+    if (S.product) {
+      const p = S.product;
+      const top = (p.locs && p.locs.length) ? p.locs.slice().sort((a, b) => b.qty - a.qty)[0].location : '';
+      const def = out ? top : (S.locs[0] ? S.locs[0].code : '');
+      if ($('moveLoc')) $('moveLoc').value = def;
+    }
   }
   document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click', () => {
     setMode(b.dataset.mode);
@@ -218,8 +224,8 @@
   /* ---------- 查商品 / 未建档 ---------- */
   async function lookup(code) {
     $('codeInput').value = '';
-    const r = await api('/api/product?sku=' + encodeURIComponent(code));
-    if (r.ok) { showProduct(r.data); return; }
+    const r = await api('/api/scan?code=' + encodeURIComponent(code));
+    if (r.ok) { showProduct(r.data, r.variants || [], r.moves || []); return; }
     if (S.mode === 'outbound') {
       clearSelection();
       toast('没有这个商品，出库前要先建档（切到入库）', 'err');
@@ -229,20 +235,83 @@
     showNew(code);
   }
 
-  function showProduct(p) {
+  const COLOR_SWATCH = [
+    [/黑|black/i, '#111827'], [/白|white/i, '#f8fafc'], [/灰|grey|gray/i, '#9ca3af'],
+    [/蓝|blue/i, '#3b82f6'], [/红|red/i, '#ef4444'], [/绿|green/i, '#22c55e'],
+    [/米|beige|sand/i, '#e7d3b3'], [/粉|pink/i, '#f9a8d4'], [/黄|yellow/i, '#facc15'],
+    [/棕|咖|brown/i, '#92400e'], [/紫|purple/i, '#a855f7'],
+  ];
+  const swatch = c => {
+    for (const [re, col] of COLOR_SWATCH) if (re.test(c || '')) return col;
+    return '#cbd5e1';
+  };
+  const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function showProduct(p, variants, moves) {
     S.product = p;
     S.qty = 1;
     $('newCard').classList.add('hidden');
     $('pcard').classList.remove('hidden');
-    $('pName').textContent = p.name;
     const spec = [p.color, p.size].filter(Boolean).join(' / ');
-    $('pMeta').textContent = [p.sku, spec, p.barcode, p.category].filter(Boolean).join(' · ');
     $('pName').textContent = (p.spu_name || p.name) + (spec ? '（' + spec + '）' : '');
+    $('pMeta').textContent = [p.sku, spec, p.barcode].filter(Boolean).join(' · ');
     $('pTotal').textContent = p.total_qty;
-    $('pUnit').textContent = p.unit || '';
+    $('pUnit').textContent = p.unit || '件';
+
+    const info = [
+      ['货主 / 公司', p.customer || '—'],
+      ['供应商 / 来源', p.supplier_name || '—'],
+      ['品牌', p.brand || '—'],
+      ['原产地', p.origin_country || '—'],
+      ['HS 编码', p.hs_code || '—'],
+      ['申报品名', p.declared_name || '—'],
+    ];
+    $('pInfo').innerHTML = info.map(([k, v], i) =>
+      `<div class="pi${i === 5 ? ' wide' : ''}">${k}<b>${esc(v)}</b></div>`).join('');
+
     $('pLocs').innerHTML = (p.locs && p.locs.length)
-      ? p.locs.map(l => `<span>${l.location} <b>${l.qty}</b></span>`).join('')
+      ? p.locs.map(l => `<span>${esc(l.location)} <b>${l.qty}</b></span>`).join('')
       : '<span>暂无库存</span>';
+    $('pLocHint').textContent = p.low ? '低于安全库存 ' + p.safety_stock : '';
+
+    // 颜色 × 尺码 矩阵
+    const colors = [], sizes = [], cell = {};
+    variants.forEach(v => {
+      const c = v.color || '—', z = v.size || '—';
+      if (!colors.includes(c)) colors.push(c);
+      if (!sizes.includes(z)) sizes.push(z);
+      cell[c + '|' + z] = v;
+    });
+    const idx = arr => arr.slice().sort((a, b) => a.localeCompare(b, 'zh'));
+    const cs = idx(colors), zs = idx(sizes);
+    let mx = '<table class="matrix"><thead><tr><th class="rowh">颜色／尺码</th>' +
+      zs.map(z => `<th>${esc(z)}</th>`).join('') + '</tr></thead><tbody>';
+    cs.forEach(c => {
+      mx += `<tr><td class="rowh"><span class="dot" style="background:${swatch(c)}"></span>${esc(c)}</td>`;
+      zs.forEach(z => {
+        const v = cell[c + '|' + z];
+        if (!v) { mx += '<td class="q0">—</td>'; return; }
+        const cur = v.sku === p.sku ? ' cur' : '';
+        const q0 = v.qty ? '' : ' q0';
+        mx += `<td class="${(cur + q0).trim()}" data-sku="${esc(v.sku)}">${v.qty || 0}</td>`;
+      });
+      mx += '</tr>';
+    });
+    mx += '</tbody></table>';
+    $('pMatrix').innerHTML = mx;
+    $('pVarTotal').textContent = '同款合计 ' + (p.variant_total || 0) + (p.unit || '件');
+
+    $('pMoves').innerHTML = (moves && moves.length)
+      ? moves.map(m => `<li><span><span class="tag ${m.type === 'outbound' ? 'out' : ''}">${m.type === 'inbound' ? '入库' : '出库'}</span>${m.qty}${p.unit || ''} · ${esc(m.location || '')}</span><span class="muted">${(m.created_at || '').slice(5, 16)}</span></li>`).join('')
+      : '<li class="muted">还没有出入库记录</li>';
+
+    // 库位下拉：入库默认 A-01，出库默认库存最多的库位
+    const top = (p.locs && p.locs.length) ? p.locs.slice().sort((a, b) => b.qty - a.qty)[0].location : '';
+    const def = S.mode === 'inbound' ? (S.locs[0] ? S.locs[0].code : '') : top;
+    $('moveLoc').innerHTML = '<option value="">自动选择</option>' + S.locs.map(l =>
+      `<option value="${esc(l.code)}" ${l.code === def ? 'selected' : ''}>${esc(l.code)}${l.description ? ' · ' + esc(l.description) : ''}</option>`).join('');
+    $('locRow').classList.remove('hidden');
+
     $('qty').value = 1;
     $('qtyHint').textContent = p.unit || '';
     $('qtybar').classList.remove('hidden');
@@ -251,6 +320,12 @@
     $('emptyTip').classList.add('hidden');
     $('submit').disabled = false;
   }
+
+  // 点矩阵里其它码数 → 直接切过去看
+  $('pMatrix').addEventListener('click', e => {
+    const td = e.target.closest('td[data-sku]');
+    if (td && td.dataset.sku !== (S.product && S.product.sku)) lookup(td.dataset.sku);
+  });
 
   function showNew(code) {
     S.product = null;
@@ -284,7 +359,7 @@
   function clearSelection() {
     S.product = null;
     S.qty = 1;
-    ['pcard', 'newCard', 'qtybar', 'submit', 'clear'].forEach(id => $(id).classList.add('hidden'));
+    ['pcard', 'newCard', 'qtybar', 'submit', 'clear', 'locRow'].forEach(id => $(id).classList.add('hidden'));
     $('emptyTip').classList.remove('hidden');
   }
   $('clear').addEventListener('click', clearSelection);
@@ -308,7 +383,7 @@
     $('submit').disabled = true;
     const r = await api('/api/movements', {
       method: 'POST',
-      body: { type: S.mode, sku: S.product.sku, qty: S.qty, auto: true },
+      body: { type: S.mode, sku: S.product.sku, qty: S.qty, location: ($('moveLoc').value || ''), auto: !$('moveLoc').value },
     });
     $('submit').disabled = false;
     if (!r.ok) { toast(r.error || '提交失败', 'err'); beep(240); return; }

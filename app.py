@@ -329,6 +329,22 @@ def migrate(conn):
     if "reason" not in sti_c:
         conn.execute("ALTER TABLE stocktake_items ADD COLUMN reason TEXT")
 
+    # 每个 SKU 都要有条码，吊牌条码扫出来才认得出
+    def _ean13(body12):
+        digits = [int(c) for c in body12]
+        chk = (10 - (sum(digits[0::2]) + 3 * sum(digits[1::2])) % 10) % 10
+        return body12 + str(chk)
+
+    used = set(r["barcode"] for r in conn.execute("SELECT barcode FROM products WHERE barcode IS NOT NULL AND barcode<>''"))
+    for row in conn.execute("SELECT id FROM products WHERE barcode IS NULL OR barcode='' ORDER BY id").fetchall():
+        body = "690%09d" % (row["id"] % 1000000000)
+        code = _ean13(body)
+        while code in used:
+            body = "690%09d" % ((int(body[3:]) + 1) % 1000000000)
+            code = _ean13(body)
+        used.add(code)
+        conn.execute("UPDATE products SET barcode=? WHERE id=?", (code, row["id"]))
+
     mv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(movements)")]
     if "courier" not in mv_cols:
         conn.execute("ALTER TABLE movements ADD COLUMN courier TEXT")
@@ -494,6 +510,58 @@ def seed(conn):
         conn.execute("INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty) VALUES(?,?,?,0,0,0)",
                      (oid, pid, q))
     conn.execute("INSERT INTO audits(username,action,entity,entity_id,detail,created_at) VALUES('system','seed','database','0','demo data created',?)", (t,))
+
+
+
+# ---------------------------------------------------------------- 条码（EAN-13）
+_EAN_L = ["0001101", "0011001", "0010011", "0111101", "0100011",
+          "0110001", "0101111", "0111011", "0110111", "0001011"]
+_EAN_G = ["0100111", "0110011", "0011011", "0100001", "0011101",
+          "0111001", "0000101", "0010001", "0001001", "0010111"]
+_EAN_R = ["1110010", "1100110", "1101100", "1000010", "1011100",
+          "1001110", "1010000", "1000100", "1001000", "1110100"]
+_EAN_PARITY = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG",
+               "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"]
+
+
+def ean13_modules(code):
+    """把 13 位 EAN 转成 95 个模块的 0/1 串；校验位不对也能画（用前 12 位重算）"""
+    code = "".join(ch for ch in (code or "") if ch.isdigit())
+    if len(code) < 12:
+        return None
+    body = code[:12]
+    digits = [int(c) for c in body]
+    chk = (10 - (sum(digits[0::2]) + 3 * sum(digits[1::2])) % 10) % 10
+    full = body + str(chk)
+    parity = _EAN_PARITY[int(full[0])]
+    out = "101"
+    for i, ch in enumerate(full[1:7]):
+        out += (_EAN_L if parity[i] == "L" else _EAN_G)[int(ch)]
+    out += "01010"
+    for ch in full[7:]:
+        out += _EAN_R[int(ch)]
+    out += "101"
+    return full, out
+
+
+def ean13_svg(code, module=2, height=70):
+    res = ean13_modules(code)
+    if not res:
+        return None
+    full, bits = res
+    width = len(bits) * module
+    parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
+             % (width, height + 16, width, height + 16),
+             '<rect width="100%" height="100%" fill="#fff"/>']
+    x = 0
+    for b in bits:
+        if b == "1":
+            parts.append('<rect x="%d" y="0" width="%d" height="%d" fill="#111"/>' % (x, module, height))
+        x += module
+    parts.append('<text x="%d" y="%d" font-family="monospace" font-size="12" text-anchor="middle" fill="#111">%s</text>'
+                 % (width // 2, height + 13, full))
+    parts.append("</svg>")
+    return "".join(parts)
 
 
 # ---------------------------------------------------------------- 业务逻辑
@@ -1204,6 +1272,88 @@ class Handler(BaseHTTPRequestHandler):
                      "webmanifest": "application/manifest+json"}.get(full.rsplit(".", 1)[-1], "application/octet-stream")
             return self.send_file(full, ctype + ("; charset=utf-8" if "text" in ctype or "javascript" in ctype else ""))
 
+        if path.startswith("/ean/"):
+            sku = unquote(path[len("/ean/"):])
+            if sku.lower().endswith(".svg"):
+                sku = sku[:-4]
+            conn = db()
+            p = conn.execute("SELECT sku, barcode FROM products WHERE sku=?", (sku,)).fetchone()
+            conn.close()
+            svg = ean13_svg(p["barcode"] if p else "", 2, 64) if p else None
+            if not svg:
+                return self.send_error(404)
+            data = svg.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/labels":
+            if not self.current_user():
+                data = ("""<!doctype html><meta charset="utf-8"><title>请先登录</title>
+                <body style="font-family:-apple-system,sans-serif;padding:40px;text-align:center">
+                <p>打印条码标签需要先登录。</p><p><a href="/w">去扫码作业页登录 →</a></p></body>""").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            loc = (qs.get("loc", [""])[0] or "").strip()
+            conn = db()
+            sql = """SELECT p.sku, p.name, p.color, p.size, p.barcode,
+                            IFNULL((SELECT SUM(qty) FROM stock st WHERE st.product_id=p.id),0) qty,
+                            IFNULL(sp.code,'') spu, IFNULL(sp.name,'') spu_name, IFNULL(sp.brand,'') brand
+                     FROM products p LEFT JOIN spus sp ON sp.id=p.spu_id WHERE p.status='active'"""
+            args = []
+            if loc:
+                sql += """ AND p.id IN (SELECT product_id FROM stock WHERE location=? AND qty>0)"""
+                args.append(loc)
+            sql += " ORDER BY p.sku"
+            rows = [dict(r) for r in conn.execute(sql, args)]
+            conn.close()
+            cards = ""
+            for r in rows:
+                svg = ean13_svg(r["barcode"], 2, 64) or ""
+                cards += """
+                <div class="label">
+                  <div class="ln">%s</div>
+                  <div class="ls">%s / %s</div>
+                  %s
+                  <div class="lc">%s · %s</div>
+                </div>""" % (r["name"], r["color"] or "-", r["size"] or "-", svg,
+                             r["sku"], r["barcode"] or "")
+            html = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>条码标签 Barcode labels</title>
+<style>
+ body{font-family:-apple-system,"PingFang HK","Microsoft YaHei",sans-serif;background:#f1f5f9;margin:0;padding:18px}
+ .bar{display:flex;gap:10px;align-items:center;margin-bottom:14px}
+ h1{font-size:17px;margin:0}
+ .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+ .label{background:#fff;border:1px dashed #cbd5e1;border-radius:8px;padding:8px;text-align:center;page-break-inside:avoid}
+ .ln{font-size:11px;font-weight:700;line-height:1.3;height:28px;overflow:hidden}
+ .ls{font-size:10px;color:#64748b;margin:2px 0 4px}
+ .lc{font-size:9.5px;color:#475569;margin-top:3px}
+ svg{max-width:100%;height:auto}
+ @media print{body{background:#fff;padding:0}.bar{display:none}.grid{grid-template-columns:repeat(3,1fr);gap:4px}
+   .label{border:1px solid #e2e8f0}}
+</style></head><body>
+<div class="bar"><h1>条码标签 · 共 __COUNT__ 个 SKU</h1>
+ <button onclick="window.print()" style="padding:7px 12px;border-radius:8px;border:0;background:#4f46e5;color:#fff;cursor:pointer">打印</button>
+ <a href="/w" style="font-size:13px">← 扫码作业</a></div>
+<div class="grid">__CARDS__</div></body></html>"""
+            html = html.replace("__COUNT__", str(len(rows))).replace("__CARDS__", cards)
+            data = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         if path.startswith("/qr/"):
             sku = unquote(path[len("/qr/"):])
             if sku.lower().endswith(".png"):
@@ -1401,6 +1551,50 @@ class Handler(BaseHTTPRequestHandler):
                 "barcode": c["barcode"], "name": c["name"] or "", "spu_id": c["spu_id"],
                 "spu_code": c["spu_code"] or "", "spu_name": c["spu_name"] or "",
                 "items": items, "total_qty": sum(i["carton_qty"] or 0 for i in items)}})
+
+        if path == "/api/scan":
+            if not self.require_login():
+                return
+            code = (qs.get("code", [""])[0] or "").strip()
+            if not code:
+                return self.send_json({"ok": False, "error": "need_code"}, 400)
+            conn = db()
+            try:
+                p = conn.execute("""SELECT p.*, sp.code spu_code, sp.name spu_name, sp.brand, sp.category spu_category,
+                                           IFNULL(sp.hs_code,'') hs_code, IFNULL(sp.origin_country,'') origin_country,
+                                           IFNULL(sp.declared_name,'') declared_name, IFNULL(sp.net_weight,0) net_weight,
+                                           IFNULL(sp.cbm,0) cbm, IFNULL(sp.supplier_name,'') supplier_name,
+                                           IFNULL(cu.name,'') customer
+                                    FROM products p
+                                    LEFT JOIN spus sp ON sp.id=p.spu_id
+                                    LEFT JOIN customers cu ON cu.id=sp.customer_id
+                                    WHERE (UPPER(p.sku)=UPPER(?) OR p.barcode=?) AND p.status='active'""",
+                                 (code, code)).fetchone()
+                if not p:
+                    return self.send_json({"ok": False, "error": "not_found", "code": code}, 404)
+                d = dict(p)
+                d["locs"] = [dict(r) for r in conn.execute(
+                    "SELECT location, qty FROM stock WHERE product_id=? AND qty>0 ORDER BY location", (p["id"],))]
+                d["total_qty"] = sum(x["qty"] for x in d["locs"])
+                d["low"] = d["total_qty"] < (d["safety_stock"] or 0)
+                if p["spu_id"]:
+                    variants = [dict(r) for r in conn.execute("""
+                        SELECT p2.sku, IFNULL(p2.color,'') color, IFNULL(p2.size,'') size, IFNULL(p2.barcode,'') barcode,
+                               IFNULL((SELECT SUM(qty) FROM stock st WHERE st.product_id=p2.id),0) qty
+                        FROM products p2 WHERE p2.spu_id=? AND p2.status='active'
+                        ORDER BY p2.color, p2.size""", (p["spu_id"],))]
+                else:
+                    variants = [{"sku": d["sku"], "color": d.get("color") or "", "size": d.get("size") or "",
+                                 "barcode": d.get("barcode") or "", "qty": d["total_qty"]}]
+                moves = [dict(r) for r in conn.execute("""
+                    SELECT m.type, m.qty, m.location, m.created_at, IFNULL(u.name,u.username) who
+                    FROM movements m LEFT JOIN users u ON u.id=m.operator_id
+                    WHERE m.product_id=? ORDER BY m.id DESC LIMIT 5""", (p["id"],))]
+                d["variant_total"] = sum(v["qty"] for v in variants)
+                return self.send_json({"ok": True, "data": d, "variants": variants,
+                                       "moves": moves}) or True
+            finally:
+                conn.close()
 
         if path == "/api/product":
             if not self.require_login():

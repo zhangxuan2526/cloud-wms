@@ -57,7 +57,24 @@
       </div>
       <div class="qty-badge"><b id="pTotal">0</b><span id="pUnit">件</span></div>
     </div>
-    <div class="locs" id="pLocs"></div>
+
+    <div class="pinfo" id="pInfo"></div>
+
+    <div class="sect">
+      <div class="sect-h"><span>库存分布</span><span class="muted" id="pLocHint"></span></div>
+      <div class="locs" id="pLocs"></div>
+    </div>
+
+    <div class="sect" id="pMatrixSect">
+      <div class="sect-h"><span>同款颜色 / 尺码</span><span class="muted" id="pVarTotal"></span></div>
+      <div class="matrixwrap" id="pMatrix"></div>
+      <p class="hint">点其它格可直接查看那个码数的库存并操作</p>
+    </div>
+
+    <div class="sect">
+      <div class="sect-h"><span>这件最近出入库</span></div>
+      <ul class="lastlist" id="pMoves"></ul>
+    </div>
   </article>
 
   <!-- 未建档：现场新建 -->
@@ -85,6 +102,7 @@
   </article>
 
   <!-- 数量与提交 -->
+  <label class="field hidden" id="locRow"><span>库位</span><select id="moveLoc"><option value="">自动选择</option></select></label>
   <div class="qtybar hidden" id="qtybar">
     <button id="minus" class="step">−</button>
     <div class="qv"><input id="qty" type="number" inputmode="numeric" min="1" max="9999" value="1"><em id="qtyHint">件</em></div>

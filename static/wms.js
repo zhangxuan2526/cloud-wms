@@ -185,6 +185,15 @@ const ZH = {
   'Picked, not packed': '已拣未打包', 'Packed, not loaded': '已打包未装车', 'Loads booked': '已预约车次',
   'Open freight loads': '未完成装车单', 'Loads': '装车单', 'Today': '今日', 'Tomorrow': '明日',
   'Load / Order / Customer': '装车单 / 订单 / 客户',
+  'Scan & Lookup': '扫码看货', 'Barcode Labels': '条码标签', 'Look up': '查询',
+  'Barcode / SKU': '条码 / SKU', 'Move stock': '出入库操作', 'Quantity': '数量',
+  'Same style · colour × size': '同款 · 颜色 × 尺码', 'Colour / Size': '颜色／尺码',
+  'on hand': '在库', 'Outbound': '出库', 'Inbound': '入库', 'Colour \\ Size': '颜色／尺码',
+  'Recent movements': '最近出入库', 'current': '当前', 'pcs on hand': '件在库',
+  'Owner / company': '货主 / 公司', 'Supplier / source': '供应商 / 来源', 'Brand': '品牌',
+  'HS code': 'HS 编码', 'Declared name': '申报品名', 'style total': '同款合计',
+  'Scan a garment hangtag barcode — you will see the item, the company behind it, and every colour / size in stock.': '扫衣服吊牌上的条码，就能看到这件商品、背后的公司，以及所有颜色／尺码的库存。',
+  'Scan the hangtag barcode or type SKU, then Enter': '扫吊牌条码或输入 SKU，回车即可',
   'Container no.': '柜号', 'B/L no.': '提单号', 'Trade mode': '贸易方式',
   'Origin / Port of loading': '原产地 / 装运港', 'Destination / Incoterm': '目的国 / 贸易术语',
   'Container / Seal': '柜号 / 封条', 'Vessel / Flight': '船名 / 航班',
@@ -223,6 +232,8 @@ const ZH_RULES = [
   [/^Variance Report · (.+)$/, '差异报表 · $1'],
   [/^Stocktake · (.+)$/, '盘点单 · $1'],
   [/^AQL 2\.5 · sample size (\d+)/, 'AQL 2.5 · 抽检数 $1'],
+  [/^style total (\d+) pcs$/, '同款合计 $1 件'],
+  [/^(\S+) on hand$/, '$1 在库'],
   [/^⬇ Export selected \((\d+)\)$/, '⬇ 导出所选 ($1)'],
   [/^Print ASN Label \((\d+)\)$/, '打印入库标签 ($1)'],
   [/^Batch selected \((\d+)\)$/, '所选订单生成波次 ($1)'],
@@ -235,7 +246,7 @@ function zhOfText(t) {
   const k = t.trim();
   if (!k) return null;
   if (ZH[k]) return ZH[k];
-  const m = k.match(/^([⬇＋+⚙📊🖨🚚✕✓›‹…⏻]+)\s*(.+)$/);
+  const m = k.match(/^([⬇＋+－\-⚙📊🖨🚚✕✓›‹…⏻]+)\s*(.+)$/);
   if (m && ZH[m[2]]) return m[1] + ' ' + ZH[m[2]];
   for (const [re, rep] of ZH_RULES) if (re.test(k)) return k.replace(re, rep);
   return null;
@@ -279,9 +290,9 @@ const MENU = [
   { key: 'inventory', label: 'Inventory', icon: '📦', items: [{ k: 'invq', t: 'Inventory Query' }, { k: 'invlog', t: 'Inventory Log' }, { k: 'stocktake', t: 'Stocktake' }] },
   { key: 'return', label: 'Return', icon: '↩', items: [{ k: 'ret', t: 'Return Record' }] },
   { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
-  { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }] },
+  { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }, { k: 'lookup', t: 'Scan & Lookup' }, { k: 'labels', t: 'Barcode Labels' }] },
 ];
-const TITLES = { home: 'Home', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
+const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
 
 function renderMenu() {
   const q = ($('#menuSearch').value || '').toLowerCase();
@@ -313,6 +324,7 @@ function paintTabs() {
 }
 function go(k, keep) {
   if (k === 'scan') { window.open('/w', '_blank'); return; }
+  if (k === 'labels') { window.open('/labels', '_blank'); return; }
   if (!TITLES[k]) k = 'home';
   if (!keep) {
     if (!S.tabs.includes(k)) S.tabs.push(k);
@@ -1547,6 +1559,79 @@ document.addEventListener('keydown', e => {
 /* boot */
 boot();
 
+/* ================= Scan & Lookup（桌面端扫码看货） ================= */
+Object.assign(PAGES, {
+  async lookup() {
+    const d = S.lookupData;
+    let h = head('Scan & Lookup', `<button class="btn-o" data-act="openLabels">🏷 Barcode Labels</button>
+      <button class="btn-o" data-act="openWorker">📱 Scan Workstation</button>`);
+    h += `<div style="padding:16px 22px">
+      <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+        <div class="f-item" style="flex:1;min-width:280px"><label>Barcode / SKU</label>
+          <input id="scanCode" placeholder="Scan the hangtag barcode or type SKU, then Enter" style="width:100%" value="${d ? esc(d.data.sku) : ''}" onkeydown="if(event.key==='Enter'){event.preventDefault();ACT.scanLookup()}"></div>
+        <button class="btn-solid" data-act="scanLookup">Look up</button>
+      </div>`;
+    if (!d) {
+      h += `<div class="empty" style="margin-top:18px">Scan a garment hangtag barcode — you will see the item, the company behind it, and every colour / size in stock.</div></div>`;
+      return h;
+    }
+    const p = d.data, vs = d.variants || [], mv = d.moves || [];
+    const colors = [], sizes = [], cell = {};
+    vs.forEach(v => {
+      const c = v.color || '—', z = v.size || '—';
+      if (!colors.includes(c)) colors.push(c);
+      if (!sizes.includes(z)) sizes.push(z);
+      cell[c + '|' + z] = v;
+    });
+    const cs = colors.slice().sort((a, b) => a.localeCompare(b)), zs = sizes.slice().sort((a, b) => a.localeCompare(b));
+    h += `<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:14px;margin-top:14px">
+      <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px">
+        <div style="display:flex;justify-content:space-between;gap:14px">
+          <div>
+            <div style="font-size:18px;font-weight:700">${esc(p.spu_name || p.name)}</div>
+            <div style="font-size:12.5px;color:#64748b;margin-top:4px">${esc([p.sku, p.color, p.size, p.barcode].filter(Boolean).join(' · '))}</div>
+          </div>
+          <div style="text-align:right"><div style="font-size:30px;font-weight:800;line-height:1">${num(p.total_qty)}</div>
+            <div style="font-size:12px;color:#64748b">${esc(p.unit || 'pcs')} on hand</div></div>
+        </div>
+        <div class="kv" style="margin-top:14px">
+          <div class="k">Owner / company</div><div>${esc(p.customer || '-')}</div>
+          <div class="k">Supplier / source</div><div>${esc(p.supplier_name || '-')}</div>
+          <div class="k">Brand</div><div>${esc(p.brand || '-')}</div>
+          <div class="k">Origin</div><div>${esc(p.origin_country || '-')}</div>
+          <div class="k">HS code</div><div>${esc(p.hs_code || '-')}</div>
+          <div class="k">Declared name</div><div>${esc(p.declared_name || '-')}</div>
+          <div class="k">Location</div><div>${(p.locs || []).map(l => esc(l.location) + ' <b>' + num(l.qty) + '</b>').join(' · ') || '-'}</div>
+        </div>
+      </div>
+      <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px">
+        <div style="font-weight:600;margin-bottom:10px">Move stock</div>
+        <div class="field"><span>Quantity</span><input id="scanQty" type="number" min="1" value="1"></div>
+        <div class="field"><span>Location</span><input id="scanLoc" value="${esc(((p.locs || [])[0] || {}).location || 'A-01')}"></div>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button class="btn-green" style="flex:1" data-act="scanMove" data-type="inbound" data-sku="${esc(p.sku)}">＋ Inbound</button>
+          <button class="btn-o" style="flex:1;border-color:#fecaca;color:#b91c1c" data-act="scanMove" data-type="outbound" data-sku="${esc(p.sku)}">－ Outbound</button>
+        </div>
+      </div></div>`;
+    h += `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:14px;padding:16px 18px">
+      <div style="font-weight:600;margin-bottom:10px">Same style · colour × size <span style="font-weight:400;color:#64748b;font-size:12px">style total ${num(p.variant_total || 0)} pcs</span></div>
+      <table class="wt"><thead><tr><th>Colour / Size</th>${zs.map(z => `<th class="num">${esc(z)}</th>`).join('')}</tr></thead><tbody>
+      ${cs.map(c => `<tr><td>${esc(c)}</td>${zs.map(z => {
+        const v = cell[c + '|' + z];
+        if (!v) return '<td class="num" style="color:#cbd5e1">-</td>';
+        const cur = v.sku === p.sku;
+        return `<td class="num"><span class="link" data-act="scanSku" data-sku="${esc(v.sku)}" style="${cur ? 'font-weight:800' : (v.qty ? '' : 'color:#94a3b8')}">${num(v.qty)}</span>${cur ? ' <span class="pill blue">current</span>' : ''}</td>`;
+      }).join('')}</tr>`).join('')}
+      </tbody></table></div>`;
+    h += `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:14px;padding:16px 18px">
+      <div style="font-weight:600;margin-bottom:8px">Recent movements</div>
+      <table class="wt"><thead><tr><th>Type</th><th class="num">Qty</th><th>Location</th><th>Operator</th><th>Time</th></tr></thead><tbody>
+      ${mv.length ? mv.map(m => `<tr><td>${statusPill(m.type === 'outbound' ? 'Outbound' : 'Inbound')}</td><td class="num">${num(m.qty)}</td><td>${esc(m.location || '-')}</td><td>${esc(m.who || '-')}</td><td class="sub">${esc(fmtDate(m.created_at))}</td></tr>`).join('') : '<tr><td colspan="5" class="empty">No movements yet</td></tr>'}
+      </tbody></table></div></div>`;
+    return h;
+  },
+});
+
 /* ================= QC · Defect · Stocktake pages ================= */
 Object.assign(PAGES, {
   async qc() {
@@ -1814,6 +1899,34 @@ Object.assign(ACT, {
         hs_code: $('#itHs').value, declared_name: $('#itDecl').value, origin_country: $('#itOrigin').value,
         net_weight: Number($('#itNet').value || 0), cbm: Number($('#itCbm').value || 0) } });
       closeDrawer(); refresh('item'); toast('Customs attributes saved');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  openLabels: () => window.open('/labels', '_blank'),
+  openWorker: () => window.open('/w', '_blank'),
+  scanLookup: async () => {
+    const code = (($('#scanCode') || {}).value || '').trim();
+    if (!code) return toast('Enter a barcode or SKU', 'warn');
+    try {
+      const r = await api('/api/scan?code=' + encodeURIComponent(code));
+      S.lookupData = { data: r.data, variants: r.variants || [], moves: r.moves || [] };
+      await openPage('lookup');
+    } catch (e) { S.lookupData = null; toast(e.message, 'err'); await openPage('lookup'); }
+  },
+  scanSku: async (el) => {
+    try {
+      const r = await api('/api/scan?code=' + encodeURIComponent(el.dataset.sku));
+      S.lookupData = { data: r.data, variants: r.variants || [], moves: r.moves || [] };
+      await openPage('lookup');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  scanMove: async (el) => {
+    const type = el.dataset.type;
+    try {
+      const r = await api('/api/movements', { method: 'POST', body: {
+        type, sku: el.dataset.sku, qty: Number($('#scanQty').value || 1),
+        location: ($('#scanLoc').value || '').trim() } });
+      toast((type === 'inbound' ? 'Inbound · ' : 'Outbound · ') + r.data.qty + ' → stock ' + r.data.after);
+      await ACT.scanSku({ dataset: { sku: el.dataset.sku } });
     } catch (e) { toast(e.message, 'err'); }
   },
   newQc: () => newQcDrawer(),
