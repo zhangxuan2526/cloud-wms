@@ -7,10 +7,13 @@ ENV TZ=Asia/Hong_Kong \
 
 WORKDIR /app
 
-# 本项目零第三方依赖（纯标准库 + SQLite），无需 pip install
+# 先装依赖（利用镜像层缓存）；不配 DATABASE_URL 时会退回 SQLite，照样能跑
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
 COPY . .
 
-# 数据库文件所在目录（可挂卷持久化）
+# SQLite 模式下的数据文件目录（配了 DATABASE_URL 就不需要这个卷）
 VOLUME ["/app/data"]
 ENV WMS_DB=/app/data/warehouse.db
 

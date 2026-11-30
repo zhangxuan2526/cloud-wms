@@ -1,7 +1,7 @@
 # 云端仓库出入货管理系统 · 基础 Demo
 
 FYP 前期可运行 Demo：**登录 + 商品 + 入库 + 出库 + 库存看板 + 库存流水 + 二维码 / 摄像头扫码 + 中英文切换**
-纯 Python 标准库实现，**不需要 pip install 任何东西**，数据库用 SQLite 单文件。
+后端纯 Python，**默认零依赖**跑 SQLite；配一个 `DATABASE_URL` 就自动切到 **PostgreSQL**（生产/云端推荐）。
 
 ---
 
@@ -725,3 +725,57 @@ Outbound Orders / Reports / Audit log，**默认语言改成英文**（右上角
 - 想保留数据：Render 加一个 Disk 挂到 `/app/data`（付费），`Dockerfile` 里的 `WMS_DB` 已经指向那里
 
 **不建议**：把 GitHub 账号密码给对方、把仓库转公开再让对方跑（没必要，且会把代码暴露给全网）。
+
+## 第二十二节 · PostgreSQL 模式（参赛 / 真实客户试用版）
+
+### 为什么切 Postgres
+SQLite 是「一个文件一把锁」，单机演示够用，但客户/评委真的多人同时点就会出现写入排队、甚至 `database is locked`。
+Postgres 是真正的多用户数据库，也是云端（GCP / AWS / Render / Neon）标配，评委问「你这个能不能多仓多人同时用」时这是硬指标。
+
+代码只加了一个方言适配层 `db.py`：**配了 `DATABASE_URL` 走 Postgres，没配就退回 SQLite**，本地零配置照样能跑。
+
+### 本地起 Postgres（推荐 docker，一条命令）
+```bash
+docker compose up -d --build       # Postgres 16 + 应用一起起
+# 打开 http://localhost:8000   admin/admin123
+```
+不想用 Docker，就用本机已装的 Postgres：
+```bash
+export DATABASE_URL="postgresql://wms:wms_dev_pw@127.0.0.1:5432/wms"
+pip3 install "psycopg[binary]"
+python3 app.py
+```
+
+### 环境变量
+| 变量 | 作用 | 默认 |
+|---|---|---|
+| `DATABASE_URL` | Postgres 连接串；不填 = SQLite | 空 |
+| `PG_POOL_SIZE` | 连接池大小 | 8 |
+| `WMS_SESSION_TTL` | 登录有效期（秒），过期自动要求重登 | 43200（12 小时） |
+| `WMS_DEBUG` | 设为 1 时 500 报错显示 SQL 明细（**生产必须不设**） | 空 |
+| `PORT` | 监听端口 | 8000 |
+
+### 重置成干净的演示数据
+```bash
+DATABASE_URL=... python3 reset_demo.py     # PG 模式：重建全部表 + 导入服装种子
+python3 reset_demo.py                      # SQLite 模式：删库重建
+```
+账号固定 `admin/admin123`、`keeper/keeper123`。**给客户试用前跑一次这条，保证从头到尾都是干净数据。**
+
+### 云端怎么选（结论先给）
+| 方案 | 费用 | 适合 | 坑 |
+|---|---|---|---|
+| **GCP e2-micro**（推荐） | 永久免费额度 | 这台机器同时跑 App + Postgres，最接近「自己管服务器」的答辩叙事 | 免费区只有 us-central1 等少数区域，延迟 200ms 左右；要自己配防火墙规则和 systemd |
+| AWS EC2 t4g.small / Lightsail | 免费层 12 个月后开始收费 | 想写「AWS 部署」进报告 | 免费期一过每月约 5–10 美元；安全组、密钥对配置更啰嗦 |
+| Render + Neon（托管 PG） | 都免费 | 最快给同学一个链接，不用管服务器 | Render 免费实例 15 分钟休眠；Neon 免费库会休眠，首次连接慢几秒 |
+| 纯 Render（SQLite） | 免费 | 只看界面 | 重部署数据全丢，不能给客户「真的用」 |
+
+**结论：参赛/客户试用用 GCP e2-micro + 本机 Postgres，最省钱、最能讲清「云部署」这件事；只想发个链接给同学看就用 Render + Neon。**
+
+### 上云后自检清单（照做 5 分钟）
+1. `curl https://你的域名/api/wms/locations` 未登录应返回 401（不是 500）
+2. 用 `admin` 登录 → 首页 KPI 有数 → 商品页 40 个 SKU 在
+3. 建一张测试订单 → 配货 → 拣货 → 打包 → 装车 → 发运，库存准确减少
+4. 出库数量填大数，应提示「库存不足」且库存**没变**（整单回滚）
+5. `WMS_DEBUG` 确认没设；确认数据库密码不是 `wms_dev_pw`
+6. 备份：`pg_dump` 一条 cron，别把客户数据只放在一台机器上

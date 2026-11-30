@@ -14,12 +14,28 @@ import sys
 from datetime import datetime
 
 import app as wms   # 复用同一个 DB_PATH / init_db / seed
+import db as pgdb
 
 BACKUP = wms.DB_PATH + ".bak-" + datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 def main():
     keep_backup = "--no-backup" not in sys.argv
+
+    if pgdb.ENABLED:
+        # PostgreSQL：直接重建 schema（所有表 DROP 后重建），不需要备份 SQLite 文件
+        print("检测到 DATABASE_URL，将重建 PostgreSQL 数据库 wms 的全部表")
+        wms.init_db(force=True)
+        print("已重建并导入服装种子数据（PostgreSQL）")
+        conn = wms.db()
+        try:
+            total = conn.execute("SELECT COUNT(*) c FROM products").fetchone()["c"]
+            qty = conn.execute("SELECT COALESCE(SUM(qty),0) q FROM stock").fetchone()["q"]
+            print("  合计 %d 个 SKU，在库 %d 件" % (total, qty))
+        finally:
+            conn.close()
+        print("账号不变：admin/admin123（管理员）  keeper/keeper123（仓务员）")
+        return
     if os.path.exists(wms.DB_PATH):
         if keep_backup:
             shutil.copy2(wms.DB_PATH, BACKUP)

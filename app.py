@@ -8,16 +8,19 @@
 """
 import hashlib
 import json
+import traceback
 import os
 import re
 import secrets
 import socket
 import sqlite3
+import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
 import qr
+import db as pgdb
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("WMS_DB") or os.path.join(BASE_DIR, "warehouse.db")
@@ -25,11 +28,30 @@ os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 PORT = int(os.environ.get("PORT", 8000))
 
 SESSIONS = {}          # sid -> {user_id, username, role, name}
+SESSION_TS = {}        # sid -> 最后活跃时间戳
+SESSION_TTL = int(os.environ.get("WMS_SESSION_TTL", str(12 * 3600)))   # 默认 12 小时
+
+
+def _session_gc():
+    """顺手清掉过期 / 过多的会话，避免长期运行时内存与登录态无限堆积。"""
+    now_ts = time.time()
+    for k, ts in list(SESSION_TS.items()):
+        if now_ts - ts > SESSION_TTL:
+            SESSION_TS.pop(k, None)
+            SESSIONS.pop(k, None)
+    if len(SESSION_TS) > 800:
+        for k in list(SESSION_TS)[:200]:
+            SESSION_TS.pop(k, None)
+            SESSIONS.pop(k, None)
 LOW_STOCK_SQL = "s.qty < p.safety_stock"
+# SQLite 靠 BEGIN IMMEDIATE 拿写锁；Postgres 是行级 MVCC，必须显式 SELECT ... FOR UPDATE
+LOCK_SQL = " FOR UPDATE" if pgdb.ENABLED else ""
 
 
 # ---------------------------------------------------------------- 数据库
 def db():
+    if pgdb.ENABLED:
+        return pgdb.connect()
     conn = sqlite3.connect(DB_PATH, isolation_level=None, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -400,6 +422,17 @@ def next_spu_code(conn):
 
 
 def init_db(force=False):
+    if pgdb.ENABLED:
+        if force:
+            pgdb.reset_schema()
+        conn = db()
+        conn.executescript(SCHEMA)
+        migrate(conn)
+        if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] == 0:
+            seed(conn)
+            migrate(conn)   # 种子里的老式单品也补上 SPU
+        conn.close()
+        return
     if force and os.path.exists(DB_PATH):
         os.remove(DB_PATH)
     conn = db()
@@ -623,6 +656,8 @@ MSG = {
         "bad_request": "请求格式错误",
         "login_required": "请先登录",
         "server_error": "服务器错误：{err}",
+        "not_found_endpoint": "接口不存在",
+        "server_error_plain": "服务器出了点问题，请重试；如果一直这样请联系管理员",
         "login_failed": "账号或密码错误",
         "user_disabled": "这个账号已被停用，请找管理员",
         "user_exists": "账号 {username} 已存在",
@@ -639,6 +674,7 @@ MSG = {
         "user_pw_wrong": "原密码不对",
         "user_missing": "找不到这个账号",
         "admin_add": "只有管理员可以新增商品",
+        "admin_only": "只有管理员可以做这个操作",
         "adjust_admin": "只有管理员可以调整库存",
         "adjust_ok": "库存已调整：{name} {before} → {after}（{diff}）",
         "adjust_same": "库存没有变化（{qty}），未生成调整记录",
@@ -692,6 +728,8 @@ MSG = {
         "bad_request": "Invalid request body",
         "login_required": "Please sign in first",
         "server_error": "Server error: {err}",
+        "not_found_endpoint": "Endpoint not found",
+        "server_error_plain": "Something went wrong. Please retry or contact your administrator.",
         "login_failed": "Incorrect username or password",
         "user_disabled": "This account is disabled, contact your admin",
         "user_exists": "Username {username} already exists",
@@ -708,6 +746,7 @@ MSG = {
         "user_pw_wrong": "Old password is incorrect",
         "user_missing": "Account not found",
         "admin_add": "Only an admin can add products",
+        "admin_only": "Only an admin can do this",
         "adjust_admin": "Only an admin can adjust stock",
         "adjust_ok": "Stock adjusted: {name} {before} → {after} ({diff})",
         "adjust_same": "No change in stock ({qty}); no record created",
@@ -829,8 +868,12 @@ def auto_location(sku, mtype):
 
 
 def move_stock(user, mtype, sku, location, qty, batch="", remark="",
-               reference_no=None, channel="warehouse", courier="", tracking_no=""):
-    """入库/出库统一入口：写入流水 + 更新库存，全程一个事务"""
+               reference_no=None, channel="warehouse", courier="", tracking_no="", _conn=None):
+    """入库/出库统一入口：写入流水 + 更新库存。
+
+    传入 _conn 时复用调用方的事务（装车、订单发运这类批量动作必须整体成功或整体回滚），
+    由调用方负责 commit / rollback。
+    """
     if mtype not in ("inbound", "outbound"):
         raise BizError("type_error")
     try:
@@ -842,27 +885,42 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="",
     if not location:
         raise BizError("need_location")
 
-    conn = db()
+    conn = _conn or db()
+    own_tx = _conn is None
+
+    def _abort():
+        if own_tx:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        if own_tx:
+            conn.execute("BEGIN IMMEDIATE")
         frozen = conn.execute("""SELECT 1 FROM stocktakes WHERE status IN ('counting','review')
                                   AND (type='full' OR scope_location=?) LIMIT 1""", (location,)).fetchone()
         if frozen:
-            conn.execute("ROLLBACK")
+            _abort()
             raise BizError("loc_frozen")
         p = conn.execute("""SELECT * FROM products
                           WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
                          (sku, sku)).fetchone()
         if not p:
-            conn.execute("ROLLBACK")
+            _abort()
             raise BizError("product_missing", sku=sku)
 
-        row = conn.execute("SELECT qty FROM stock WHERE product_id=? AND location=?",
+        # 先把库存行“钉”出来：SQLite 用 BEGIN IMMEDIATE 的写锁，
+        # Postgres 是行级 MVCC，必须 FOR UPDATE 才能挡住并发重复扣减。
+        conn.execute("""INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,0,?)
+                        ON CONFLICT (product_id, location) DO NOTHING""",
+                     (p["id"], location, now()))
+        row = conn.execute("SELECT qty FROM stock WHERE product_id=? AND location=?" + LOCK_SQL,
                            (p["id"], location)).fetchone()
         current = row["qty"] if row else 0
 
         if mtype == "outbound" and current < qty:
-            conn.execute("ROLLBACK")
+            _abort()
             raise BizError("insufficient", name=p["name"], loc=location, have=current,
                                  unit=p["unit"], want=qty)
 
@@ -882,26 +940,25 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="",
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                      (mtype, p["id"], location, qty, batch, user["user_id"], reference_no, remark,
                       channel, now(), courier or None, tracking_no or None))
-        conn.execute("COMMIT")
+        if own_tx:
+            conn.execute("COMMIT")
         return {"sku": p["sku"], "name": p["name"], "location": location,
                 "before": current, "after": new_qty, "qty": qty, "type": mtype}
     except BizError:
         raise
     except Exception as e:
-        try:
-            conn.execute("ROLLBACK")
-        except Exception:
-            pass
+        _abort()
         raise BizError("stock_fail", err=e)
     finally:
-        conn.close()
+        if own_tx:
+            conn.close()
 
 
 def doc_no(conn, table, col, prefix, width=4):
     """下一个单号：ASN-0001 / SO-0001 / C-001"""
     mx = 0
     for r in conn.execute("SELECT %s FROM %s WHERE %s LIKE ?" % (col, table, col), (prefix + "%",)):
-        tail = (r[0] or "")[len(prefix):]
+        tail = (_first(r) or "")[len(prefix):]
         if tail.isdigit():
             mx = max(mx, int(tail))
     return "%s%0*d" % (prefix, width, mx + 1)
@@ -921,18 +978,46 @@ def _days_since(ts):
 
 
 # ---------------------------------------------------------------- HTTP
+def _csv_safe(v):
+    """防止导出 CSV 被 Excel 当公式执行（=cmd|... 这类注入）。"""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
 def _csv_bytes(rows, head):
     import io as _io, csv as _csv
     buf = _io.StringIO()
     w = _csv.writer(buf)
-    w.writerow(head)
+    w.writerow([_csv_safe(x) for x in head])
     for r in rows:
-        w.writerow(r)
+        w.writerow([_csv_safe(x) for x in r])
     return buf.getvalue().encode("utf-8-sig")
 
 
+def _json_default(o):
+    """Postgres 会返回 Decimal / date 这类类型，统一转成 JSON 友好的值。"""
+    from decimal import Decimal
+    if isinstance(o, Decimal):
+        return float(o)
+    if isinstance(o, datetime):
+        return o.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(o, (bytes, bytearray)):
+        return o.decode("utf-8", "replace")
+    return str(o)
+
+
+def _first(row):
+    """取一行里的第一个值：兼容 sqlite3.Row 与 Postgres 的 dict 行。"""
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return next(iter(row.values()), None)
+    return row[0]
+
+
 def json_bytes(obj):
-    return json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    return json.dumps(obj, ensure_ascii=False, default=_json_default).encode("utf-8")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -950,7 +1035,17 @@ class Handler(BaseHTTPRequestHandler):
     def current_user(self):
         """浏览器用 Cookie；手机 App（Expo/RN）用 X-Session 头，两边共用一套会话表"""
         sid = self._cookie().get("sid") or self.headers.get("X-Session")
-        return SESSIONS.get(sid) if sid else None
+        if not sid:
+            return None
+        ts = SESSION_TS.get(sid)
+        if ts is None:
+            return None
+        if time.time() - ts > SESSION_TTL:
+            SESSION_TS.pop(sid, None)
+            SESSIONS.pop(sid, None)
+            return None
+        SESSION_TS[sid] = time.time()
+        return SESSIONS.get(sid)
 
     def _cookie(self):
         raw = self.headers.get("Cookie", "")
@@ -1003,39 +1098,58 @@ class Handler(BaseHTTPRequestHandler):
         return u
 
     # ---------- 路由 ----------
-    def do_GET(self):
+    def send_response(self, code, message=None):
+        self._responded = True
+        return super().send_response(code, message)
+
+    def send_error(self, code, message=None, explain=None):
+        self._responded = True
+        return super().send_error(code, message, explain)
+
+    def _dispatch(self, fn):
+        """统一异常出口，并保证每个请求都有响应。
+
+        以前某些未匹配的子路径（例如 /api/reports）会直接 return，
+        一个字节都不写就断开，浏览器/手机端看到的是“连接被重置”，
+        前端 fetch 直接抛网络错误。现在一律兜底成 404 JSON。
+        """
+        self._responded = False
         try:
-            self.route_get()
+            fn()
         except BizError as e:
             self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
         except BrokenPipeError:
-            pass
+            self.close_connection = True
         except Exception as e:
-            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+            # 细节只进服务端日志，不回给客户（避免把 SQL 结构暴露出去）
+            traceback.print_exc()
+            try:
+                if os.environ.get("WMS_DEBUG"):
+                    msg = tr(self.lang(), "server_error", err=e)
+                else:
+                    msg = tr(self.lang(), "server_error_plain")
+                self.send_json({"ok": False, "error": msg}, 500)
+            except Exception:
+                self.close_connection = True
+        finally:
+            if not self._responded:
+                try:
+                    self.send_json({"ok": False,
+                                    "error": tr(self.lang(), "not_found_endpoint")}, 404)
+                except Exception:
+                    self.close_connection = True
+
+    def do_GET(self):
+        self._dispatch(self.route_get)
 
     def do_POST(self):
-        try:
-            self.route_post()
-        except BizError as e:
-            self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
-        except Exception as e:
-            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+        self._dispatch(self.route_post)
 
     def do_DELETE(self):
-        try:
-            self.route_delete()
-        except BizError as e:
-            self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
-        except Exception as e:
-            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+        self._dispatch(self.route_delete)
 
     def do_PUT(self):
-        try:
-            self.route_put()
-        except BizError as e:
-            self.send_json({"ok": False, "error": tr(self.lang(), e.key, **e.params)}, 400)
-        except Exception as e:
-            self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
+        self._dispatch(self.route_put)
 
     # ---------- GET ----------
     # ================= QC / 盘点 API =================
@@ -1310,7 +1424,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
             full = os.path.normpath(os.path.join(BASE_DIR, "static", rel))
-            if not full.startswith(os.path.join(BASE_DIR, "static")):
+            if os.path.commonpath([full, os.path.join(BASE_DIR, "static")]) != os.path.join(BASE_DIR, "static"):
                 return self.send_error(403)
             ctype = {"css": "text/css", "js": "application/javascript", "png": "image/png",
                      "svg": "image/svg+xml", "ico": "image/x-icon",
@@ -1406,7 +1520,7 @@ class Handler(BaseHTTPRequestHandler):
                 sql += (" AND (p.sku LIKE ? OR p.name LIKE ? OR p.barcode LIKE ? OR sp.code LIKE ?"
                         " OR sp.name LIKE ? OR COALESCE(p.color,'') LIKE ? OR COALESCE(p.size,'') LIKE ?)")
                 args += [f"%{q}%"] * 7
-            sql += " GROUP BY p.id ORDER BY p.spu_id, p.color, p.size, p.sku"
+            sql += " GROUP BY p.id, sp.code, sp.name ORDER BY p.spu_id, p.color, p.size, p.sku"
             rows = [dict(r) for r in conn.execute(sql, args)]
             conn.close()
             return self.send_json({"ok": True, "data": rows})
@@ -1468,7 +1582,7 @@ class Handler(BaseHTTPRequestHandler):
                 sql += """ AND (sp.name LIKE ? OR sp.code LIKE ? OR sp.brand LIKE ?
                               OR sp.supplier_name LIKE ? OR sp.supplier_contact LIKE ?)"""
                 args += [f"%{q}%"] * 5
-            sql += " GROUP BY sp.id ORDER BY sp.id DESC"
+            sql += " GROUP BY sp.id, cu.name ORDER BY sp.id DESC"
             rows = [dict(r) for r in conn.execute(sql, args)]
             conn.close()
             return self.send_json({"ok": True, "data": rows})
@@ -1727,13 +1841,17 @@ class Handler(BaseHTTPRequestHandler):
             if (u["status"] or "active") != "active":
                 raise BizError("user_disabled")
             sid = secrets.token_urlsafe(24)
+            _session_gc()
             SESSIONS[sid] = {"user_id": u["id"], "username": u["username"], "role": u["role"], "name": u["name"]}
+            SESSION_TS[sid] = time.time()
             return self.send_json({"ok": True, "user": SESSIONS[sid], "sid": sid},
-                                  extra_headers={"Set-Cookie": f"sid={sid}; Path=/; HttpOnly; SameSite=Lax"})
+                                  extra_headers={"Set-Cookie": (
+                                      f"sid={sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL}")})
 
         if path == "/api/logout":
             sid = self._cookie().get("sid")
             SESSIONS.pop(sid, None)
+            SESSION_TS.pop(sid, None)
             return self.send_json({"ok": True}, extra_headers={"Set-Cookie": "sid=; Path=/; Max-Age=0"})
 
         if path == "/api/users":
@@ -2340,7 +2458,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             if path == "/api/wms/home":
-                g = lambda q, a=(): conn.execute(q, a).fetchone()[0]
+                g = lambda q, a=(): _first(conn.execute(q, a).fetchone())
                 d = {
                     "in_flight": g("SELECT COUNT(*) FROM orders WHERE status NOT IN ('loaded','shipped','cancelled')"),
                     "awaiting_batch": g("SELECT COUNT(*) FROM orders WHERE status IN ('created','draft','allocated','partial')"),
@@ -2376,7 +2494,7 @@ class Handler(BaseHTTPRequestHandler):
                     IFNULL(s.hs_code,'') hs_code, IFNULL(s.origin_country,'') origin_country,
                     IFNULL(s.declared_name,'') declared_name, IFNULL(s.net_weight,0) net_weight,
                     IFNULL(s.cbm,0) cbm, IFNULL(s.code,'') spu,
-                    IFNULL(c.name,'') customer, IFNULL(st.qty,0) on_hand,
+                    IFNULL(c.name,'') customer, IFNULL(SUM(st.qty),0) on_hand,
                     GROUP_CONCAT(st.location || ':' || st.qty, ', ') locations
                   FROM products p
                   LEFT JOIN spus s ON s.id=p.spu_id
@@ -2387,7 +2505,8 @@ class Handler(BaseHTTPRequestHandler):
                 if q:
                     sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR p.barcode LIKE ?)"
                     args = ["%%%s%%" % q] * 3
-                sql += " GROUP BY p.id ORDER BY p.sku"
+                sql += (" GROUP BY p.id, s.hs_code, s.origin_country, s.declared_name,"
+                        " s.net_weight, s.cbm, s.code, c.name ORDER BY p.sku")
                 rows = conn.execute(sql, args).fetchall()
                 out = []
                 for r in rows:
@@ -2576,6 +2695,8 @@ class Handler(BaseHTTPRequestHandler):
             return True
 
         if path == "/api/wms/locations":
+            if user["role"] != "admin":
+                raise BizError("admin_only")
             conn = db()
             try:
                 items = body.get("items")
@@ -2603,6 +2724,8 @@ class Handler(BaseHTTPRequestHandler):
 
         m = re.match(r"^/api/wms/locations/(.+)$", path)
         if m:
+            if user["role"] != "admin":
+                raise BizError("admin_only")
             old_code = unquote(m.group(1))
             conn = db()
             try:
@@ -2639,6 +2762,8 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
 
         if path == "/api/wms/barcodes":
+            if user["role"] != "admin":
+                raise BizError("admin_only")
             conn = db()
             try:
                 pid = int(body.get("product_id") or 0)
@@ -2743,8 +2868,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise BizError("order_missing")
                 short = 0
                 for it in self._order_items(conn, oid):
-                    avail = conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
-                                         (it["product_id"],)).fetchone()[0]
+                    avail = _first(conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
+                                         (it["product_id"],)).fetchone())
                     used = self._allocated_qty(conn, it["product_id"])
                     free = max(0, avail - used)
                     alloc = min(it["qty"], free)
@@ -2778,8 +2903,8 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE orders SET batch_id=?, status='batched' WHERE id=?", (bid, oid))
                     for it in self._order_items(conn, oid):
                         if not it["allocated_qty"]:
-                            avail = conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
-                                                 (it["product_id"],)).fetchone()[0]
+                            avail = _first(conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
+                                                 (it["product_id"],)).fetchone())
                             conn.execute("UPDATE order_items SET allocated_qty=? WHERE id=?",
                                          (min(it["qty"], avail), it["id"]))
                 audit(conn, user, "create", "batch", bid, no)
@@ -2847,12 +2972,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not l:
                     raise BizError("load_missing")
                 moved = 0
+                # 整张装车单要么全部扣减成功，要么一件都不动
+                conn.execute("BEGIN")
                 for o in conn.execute("SELECT * FROM orders WHERE load_id=? AND status NOT IN ('loaded','cancelled')", (lid,)):
                     for it in self._order_items(conn, o["id"]):
                         need = it["picked_qty"] or it["allocated_qty"] or it["qty"]
                         if need <= 0:
                             continue
-                        conn.commit()
                         left = need
                         locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 ORDER BY qty DESC",
                                             (it["product_id"],)).fetchall()
@@ -2862,7 +2988,7 @@ class Handler(BaseHTTPRequestHandler):
                             take = min(left, L["qty"])
                             move_stock(user, "outbound", it["sku"], L["location"], take, "", "Load " + l["no"],
                                        reference_no=l["no"], channel="order", courier=l["carrier"] or "",
-                                       tracking_no=l["bol_no"] or "")
+                                       tracking_no=l["bol_no"] or "", _conn=conn)
                             left -= take
                         if left > 0:
                             raise BizError("insufficient", name=it["sku"], loc="-", have=need - left,
@@ -2872,7 +2998,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE orders SET status='loaded', shipped_at=? WHERE id=?", (now(), o["id"]))
                 conn.execute("UPDATE loads SET status='departed', completed_at=? WHERE id=?", (now(), lid))
                 audit(conn, user, "depart", "load", lid, "%s units=%d" % (l["no"], moved))
-                conn.commit()
+                conn.execute("COMMIT")
                 return self.send_json({"ok": True, "data": {"units": moved}}) or True
             finally:
                 conn.close()
@@ -3000,7 +3126,7 @@ class Handler(BaseHTTPRequestHandler):
                         JOIN products p2 ON p2.id=st.product_id
                         JOIN spus s3 ON s3.id=p2.spu_id
                         WHERE s3.customer_id=c.id AND p2.status='active') units
-                    FROM customers c ORDER BY c.name COLLATE NOCASE""").fetchall()
+                    FROM customers c ORDER BY LOWER(c.name)""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             m = re.match(r"^/api/customers/(\d+)$", path)
@@ -3074,7 +3200,7 @@ class Handler(BaseHTTPRequestHandler):
                                                             "items": [dict(x) for x in items]}}) or True
 
             if path == "/api/reports/summary":
-                g = lambda sql, a=(): conn.execute(sql, a).fetchone()[0]
+                g = lambda sql, a=(): _first(conn.execute(sql, a).fetchone())
                 today = datetime.now().strftime("%Y-%m-%d")
                 d = {
                     "merchants": g("SELECT COUNT(*) FROM customers WHERE IFNULL(status,'active')='active'"),
@@ -3117,7 +3243,7 @@ class Handler(BaseHTTPRequestHandler):
                         FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
                         LEFT JOIN spus s2 ON s2.id=p.spu_id
                         LEFT JOIN customers c ON c.id=s2.customer_id
-                        WHERE st.qty>0%s GROUP BY p.id ORDER BY qty DESC""" % where, args).fetchall()
+                        WHERE st.qty>0%s GROUP BY p.id, c.name ORDER BY qty DESC""" % where, args).fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             if path == "/api/reports/aging":
@@ -3242,6 +3368,7 @@ class Handler(BaseHTTPRequestHandler):
                 if a["status"] == "closed":
                     raise BizError("asn_closed")
                 done = []
+                conn.execute("BEGIN")   # 整张收货单一次事务，任一行失败全部回滚
                 for it in (b.get("items") or []):
                     qty = int(it.get("qty") or 0)
                     if qty <= 0:
@@ -3261,9 +3388,8 @@ class Handler(BaseHTTPRequestHandler):
                     if row is None:
                         raise BizError("asn_line_missing", sku=sku or "?")
                     p = conn.execute("SELECT * FROM products WHERE id=?", (row["product_id"],)).fetchone()
-                    conn.commit()
                     res = move_stock(user, "inbound", p["sku"], loc, qty, "", "ASN " + a["no"],
-                                     reference_no=a["no"], channel="asn")
+                                     reference_no=a["no"], channel="asn", _conn=conn)
                     conn.execute("UPDATE asn_items SET received_qty=received_qty+? WHERE id=?", (qty, row["id"]))
                     done.append(res)
                 tot = conn.execute("""SELECT IFNULL(SUM(expected_qty),0) e, IFNULL(SUM(received_qty),0) r
@@ -3272,7 +3398,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE asns SET status=?, closed_at=? WHERE id=?",
                              (status, now() if status == "closed" else None, aid))
                 audit(conn, user, "receive", "asn", aid, "%s +%d" % (a["no"], sum(x["qty"] for x in done)))
-                conn.commit()
+                conn.execute("COMMIT")
                 return self.send_json({"ok": True, "data": {"status": status, "received": tot["r"],
                                                             "expected": tot["e"], "moves": done}}) or True
             finally:
@@ -3345,8 +3471,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise BizError("order_locked")
                     short = 0
                     for it in items:
-                        avail = conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
-                                             (it["product_id"],)).fetchone()[0]
+                        avail = _first(conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
+                                             (it["product_id"],)).fetchone())
                         alloc = min(it["qty"], avail)
                         conn.execute("UPDATE order_items SET allocated_qty=? WHERE id=?", (alloc, it["id"]))
                         short += it["qty"] - alloc
@@ -3376,11 +3502,11 @@ class Handler(BaseHTTPRequestHandler):
                     carrier = (b.get("carrier") or "").strip()
                     tracking = (b.get("tracking_no") or "").strip()
                     shipped = 0
+                    conn.execute("BEGIN")   # 整单发运同一事务，缺货就整单回滚
                     for it in items:
                         need = it["picked_qty"] or it["allocated_qty"]
                         if need <= 0:
                             continue
-                        conn.commit()
                         left = need
                         locs = conn.execute("""SELECT location, qty FROM stock WHERE product_id=? AND qty>0
                                                ORDER BY qty DESC""", (it["product_id"],)).fetchall()
@@ -3390,7 +3516,7 @@ class Handler(BaseHTTPRequestHandler):
                             take = min(left, L["qty"])
                             move_stock(user, "outbound", it["sku"], L["location"], take, "", "SO " + o["no"],
                                        reference_no=o["no"], channel="order",
-                                       courier=carrier, tracking_no=tracking)
+                                       courier=carrier, tracking_no=tracking, _conn=conn)
                             left -= take
                         if left > 0:
                             raise BizError("insufficient", name=it["sku"], loc="-", have=need - left,
@@ -3400,7 +3526,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("""UPDATE orders SET status='shipped', carrier=?, tracking_no=?, shipped_at=?
                                     WHERE id=?""", (carrier or None, tracking or None, now(), oid))
                     audit(conn, user, "ship", "order", oid, "%s units=%d %s %s" % (o["no"], shipped, carrier, tracking))
-                    conn.commit()
+                    conn.execute("COMMIT")
                     return self.send_json({"ok": True, "data": {"status": "shipped", "units": shipped}}) or True
             finally:
                 conn.close()
@@ -3453,7 +3579,7 @@ class Handler(BaseHTTPRequestHandler):
             cid = int(m.group(1))
             conn = db()
             try:
-                used = conn.execute("SELECT COUNT(*) FROM spus WHERE customer_id=?", (cid,)).fetchone()[0]
+                used = _first(conn.execute("SELECT COUNT(*) FROM spus WHERE customer_id=?", (cid,)).fetchone())
                 if used:
                     raise BizError("customer_has_stock")
                 conn.execute("DELETE FROM customers WHERE id=?", (cid,))

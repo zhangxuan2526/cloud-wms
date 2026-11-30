@@ -11,3 +11,7 @@ services:
       # 不要写死 PORT：Render 会注入自己的端口，写死会和平台探活冲突
       - key: TZ
         value: Asia/Hong_Kong
+      # 数据库连接串：在 Render 控制台手动填（或指向 Neon / Supabase / 自建 PG）
+      # 留空则应用自动退回 SQLite，注意免费实例重启会丢 SQLite 数据
+      - key: DATABASE_URL
+        sync: false
