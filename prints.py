@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""打印视图：五张纸 + 入库标签。
+
+设计原则（跟仓库现场对齐）：
+  标签 label   —— 小尺寸、机器读，承载「身份」：SKU 码 / 库位码 / 箱唛
+  单据 document —— A4、人读，承载「指令」：拣货单 / 装车单 / 装箱单
+
+全部输出纯 HTML + 一段 @media print CSS，浏览器 Ctrl+P 直接出纸，
+不依赖 PDF 库、不依赖标签机驱动。真接 Zebra 再另出 ZPL。
+"""
+import html
+
+
+def e(s):
+    return html.escape("" if s is None else str(s))
+
+
+BASE_CSS = """
+*{box-sizing:border-box}
+img{image-rendering:pixelated}   /* 二维码缩小显示时保持方块锐利，别糊成噪点 */
+html,body{margin:0;padding:0;background:#eef1f5;color:#0f172a;
+  font-family:"PingFang SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif}
+.sheet{background:#fff;margin:14px auto;padding:12mm 10mm;width:210mm;min-height:297mm;
+  box-shadow:0 2px 14px rgba(15,23,42,.12)}
+.toolbar{position:fixed;right:18px;bottom:18px;z-index:99;display:flex;gap:10px}
+.toolbar button{border:0;border-radius:8px;padding:11px 18px;font-size:14px;cursor:pointer;
+  background:#4338ca;color:#fff;box-shadow:0 4px 14px rgba(67,56,202,.35)}
+.toolbar button.ghost{background:#fff;color:#334155;box-shadow:0 2px 8px rgba(15,23,42,.15)}
+.doc-h{display:flex;justify-content:space-between;align-items:flex-start;
+  border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:12px}
+.doc-h .t{font-size:21px;font-weight:700;letter-spacing:.5px}
+.doc-h .t small{display:block;font-size:11.5px;font-weight:400;color:#64748b;letter-spacing:1px;margin-top:2px}
+.doc-h .no{text-align:right;font-size:12px;color:#475569;line-height:1.7}
+.doc-h .no b{font-size:15px;color:#0f172a}
+.meta{display:grid;grid-template-columns:repeat(4,1fr);gap:6px 14px;font-size:11.5px;margin-bottom:12px}
+.meta div{border-bottom:1px dotted #cbd5e1;padding-bottom:3px;color:#64748b}
+.meta div b{color:#0f172a;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:11px}
+th,td{border:1px solid #94a3b8;padding:4px 5px;text-align:left;vertical-align:middle}
+th{background:#f1f5f9;font-weight:600;font-size:10.5px;letter-spacing:.3px}
+td.num,th.num{text-align:right}
+tfoot td{font-weight:700;background:#f8fafc}
+.sign{display:flex;gap:26px;margin-top:22px;font-size:11.5px;color:#334155}
+.sign div{flex:1;border-top:1px solid #0f172a;padding-top:5px}
+.note{margin-top:10px;font-size:10.5px;color:#64748b;line-height:1.6}
+.empty{padding:40px;text-align:center;color:#94a3b8;font-size:13px}
+@media print{
+  html,body{background:#fff}
+  .sheet{margin:0;padding:8mm;width:auto;min-height:0;box-shadow:none}
+  .toolbar{display:none}
+  @page{size:A4 portrait;margin:8mm}
+}
+"""
+
+
+def page(title, body, auto=False):
+    return """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>%s</title><style>%s</style></head><body>
+%s
+<div class="toolbar"><button onclick="window.print()">🖨 打印 / 保存 PDF</button>
+<button class="ghost" onclick="window.close()">关闭</button></div>
+%s</body></html>""" % (e(title), BASE_CSS, body,
+                       "<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},350)})</script>" if auto else "")
+
+
+def _head(cn, en, right_html=""):
+    return ('<div class="doc-h"><div class="t">%s<small>%s</small></div>'
+            '<div class="no">%s</div></div>' % (e(cn), e(en), right_html))
+
+
+def _meta(pairs):
+    return '<div class="meta">%s</div>' % "".join(
+        "<div>%s <b>%s</b></div>" % (e(k), e(v) if v not in (None, "") else "-") for k, v in pairs)
+
+
+# ---------------------------------------------------------------- 商品标签
+def label_sheet(items, copies=1, title="商品标签"):
+    """items: [{sku,name,color,size,customer,location,barcode,ean_svg,qr_url,copies}]"""
+    cells = []
+    for it in items:
+        n = int(it.get("copies") or copies or 1)
+        for _ in range(min(n, 100)):
+            cells.append(it)
+    if not cells:
+        return page(title, '<div class="sheet"><div class="empty">没有可打印的标签</div></div>')
+
+    css = """<style>
+.lbl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}
+.lbl{border:1px dashed #cbd5e1;border-radius:2mm;padding:2.4mm;height:36mm;overflow:hidden;
+  display:flex;flex-direction:column;justify-content:space-between;page-break-inside:avoid;break-inside:avoid}
+.lbl .sku{font-size:9.5pt;font-weight:700;letter-spacing:.3px}
+.lbl .nm{font-size:7.5pt;color:#334155;line-height:1.25;max-height:7.6mm;overflow:hidden}
+.lbl .va{font-size:7.5pt;color:#475569}
+.lbl .bc{display:flex;align-items:flex-end;justify-content:space-between;gap:2mm}
+.lbl .bc svg{height:11mm;width:auto;max-width:70%}
+.lbl .bc img{height:11mm;width:11mm}
+.lbl .ft{font-size:6.5pt;color:#94a3b8;display:flex;justify-content:space-between}
+@media print{.lbl{border:1px solid #e2e8f0}}
+</style>"""
+
+    body = ['<div class="sheet">', _head(title, "PRODUCT LABELS",
+            "<b>%d 张</b><br>%s" % (len(cells), e(title)))]
+    body.append('<div class="lbl-grid">')
+    for it in cells:
+        bc = ""
+        if it.get("ean_svg"):
+            bc += it["ean_svg"]
+        elif it.get("qr_url"):
+            bc += '<img src="%s" alt="qr">' % e(it["qr_url"])
+        body.append(
+            '<div class="lbl">'
+            '<div><div class="sku">%s</div><div class="nm">%s</div></div>'
+            '<div class="bc">%s%s</div>'
+            '<div class="ft"><span>%s</span><span>%s</span></div>'
+            '</div>' % (
+                e(it.get("sku")), e(it.get("name")),
+                bc,
+                '<img src="%s" alt="qr">' % e(it["qr_url"]) if (it.get("ean_svg") and it.get("qr_url")) else "",
+                e(" / ".join([x for x in [it.get("color"), it.get("size")] if x]) or "-"),
+                e(it.get("location") or it.get("customer") or "")))
+    body.append("</div>")
+    body.append('<div class="note">标签内容 = 条码/二维码 + SKU + 品名 + 颜色尺码 + 库位。'
+                '扫任意一个都能查到这批货在哪个库位、属于哪个客户、还剩多少。</div>')
+    body.append("</div>")
+    return page(title, css + "".join(body))
+
+
+# ---------------------------------------------------------------- 库位标签
+def location_labels(locs, title="库位标签"):
+    """locs: [{code,descr,qr_url,skus,qty}]"""
+    if not locs:
+        return page(title, '<div class="sheet"><div class="empty">没有库位</div></div>')
+    css = """<style>
+.loc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:4mm}
+.loc{border:1.4px solid #0f172a;border-radius:2mm;padding:4mm;height:52mm;
+  display:flex;gap:4mm;page-break-inside:avoid;break-inside:avoid}
+.loc .code{font-size:26pt;font-weight:800;letter-spacing:1px;line-height:1}
+.loc .d{font-size:8.5pt;color:#475569;margin-top:2mm}
+.loc .st{font-size:8pt;color:#64748b;margin-top:1.5mm}
+.loc img{height:26mm;width:26mm}
+.loc .l{flex:1;min-width:0}
+</style>"""
+    body = ['<div class="sheet">', _head(title, "LOCATION LABELS", "<b>%d 个库位</b><br>%s" % (len(locs), e(title)))]
+    body.append('<div class="loc-grid">')
+    for L in locs:
+        body.append(
+            '<div class="loc"><div class="l"><div class="code">%s</div>'
+            '<div class="d">%s</div><div class="st">SKU %s · 在库 %s</div></div>'
+            '<img src="%s" alt="qr"></div>' % (
+                e(L.get("code")), e(L.get("descr") or "-"),
+                e(L.get("skus", 0)), e(L.get("qty", 0)), e(L.get("qr_url"))))
+    body.append("</div>")
+    body.append('<div class="note">贴在货架横梁上。扫二维码 = 打开该库位的在库明细，'
+                '任何人不用问都能知道这一位放了什么。</div></div>')
+    return page(title, css + "".join(body))
+
+
+# ---------------------------------------------------------------- 拣货单
+def picklist(batch, lines, title="拣货单"):
+    """batch: {no,created_at,carrier,customer,orders}  lines: [{location,sku,name,va,qty,order_no}]"""
+    css = """<style>
+.pick td.ck{width:8mm;text-align:center}
+.pick td.loc{font-weight:700;font-size:12pt}
+.pick tr.sep td{background:#eff6ff;font-weight:700;font-size:10.5pt;padding:5px 6px}
+.pick td.qty{font-size:13pt;font-weight:700;text-align:center;width:16mm}
+</style>"""
+    lines = sorted(lines, key=lambda x: (str(x.get("location") or "zzz"), str(x.get("sku") or "")))
+    body = ['<div class="sheet">']
+    body.append(_head(title, "PICK LIST",
+                      "<b>%s</b><br>打印时间 %s" % (e(batch.get("no") or "-"), e(batch.get("printed_at") or ""))))
+    body.append(_meta([
+        ("波次 / Batch", batch.get("no")), ("承运商 / Carrier", batch.get("carrier")),
+        ("客户 / Customer", batch.get("customer")), ("订单数 / Orders", batch.get("orders")),
+        ("行数 / Lines", len(lines)), ("总件数 / Units", sum(int(x.get("qty") or 0) for x in lines)),
+    ]))
+    body.append('<table class="pick"><thead><tr><th class="ck">✓</th><th class="loc">库位 Location</th>'
+                '<th>SKU</th><th>品名 Item</th><th>颜色/尺码</th><th class="qty">应拣 Qty</th>'
+                '<th>订单 Order</th></tr></thead><tbody>')
+    last = None
+    for x in lines:
+        loc = str(x.get("location") or "-")
+        if loc != last:
+            body.append('<tr class="sep"><td colspan="7">▸ %s　（该库位 %d 行 / %d 件）</td></tr>' % (
+                e(loc), sum(1 for y in lines if str(y.get("location") or "-") == loc),
+                sum(int(y.get("qty") or 0) for y in lines if str(y.get("location") or "-") == loc)))
+            last = loc
+        body.append('<tr><td class="ck">□</td><td class="loc">%s</td><td class="mono">%s</td><td>%s</td>'
+                    '<td>%s</td><td class="qty">%s</td><td>%s</td></tr>' % (
+                        e(loc), e(x.get("sku")), e(x.get("name")), e(x.get("va")),
+                        e(x.get("qty")), e(x.get("order_no") or "-")))
+    body.append("</tbody></table>")
+    body.append('<div class="note">按库位顺序走，不要跳行。拣完在这一行打勾；'
+                '数量不符不要自己改，先在扫码工作站登记差异再叫主管。</div>')
+    body.append('<div class="sign"><div>拣货人 Picker</div><div>复核 Checker</div><div>时间 Time</div></div>')
+    body.append("</div>")
+    return page(title, css + "".join(body))
+
+
+# ---------------------------------------------------------------- 装车单
+def load_sheet(load, orders, title="装车单"):
+    css = """<style>
+.big{display:grid;grid-template-columns:1fr 1fr;gap:4mm;margin-bottom:10mm}
+.big div{border:1.4px solid #0f172a;border-radius:2mm;padding:4mm 5mm}
+.big .k{font-size:8.5pt;color:#64748b;letter-spacing:.5px}
+.big .v{font-size:16pt;font-weight:700;margin-top:1mm;font-family:ui-monospace,Menlo,monospace}
+</style>"""
+    body = ['<div class="sheet">']
+    body.append(_head(title, "LOAD SHEET / 装车发运单",
+                      "<b>%s</b><br>%s" % (e(load.get("no") or "-"), e(load.get("printed_at") or ""))))
+    body.append('<div class="big">'
+                '<div><div class="k">柜号 CONTAINER NO.</div><div class="v">%s</div></div>'
+                '<div><div class="k">封条号 SEAL NO.</div><div class="v">%s</div></div>'
+                '</div>' % (e(load.get("container_no") or "-"), e(load.get("seal_no") or "-")))
+    body.append(_meta([
+        ("客户 / Customer", load.get("customer")), ("承运商 / Carrier", load.get("carrier")),
+        ("船名航次 / Vessel", load.get("vessel")), ("提单号 / B/L", load.get("bol_no")),
+        ("预提时间 / Pickup", load.get("scheduled_pickup")), ("订单数 / Orders", len(orders)),
+        ("总件数 / Total units", load.get("qty")), ("状态 / Status", load.get("status")),
+    ]))
+    body.append('<table><thead><tr><th>#</th><th>订单号 Order</th><th>客户参考 Customer Ref</th>'
+                '<th class="num">行数</th><th class="num">件数</th><th>备注 Remark</th></tr></thead><tbody>')
+    for i, o in enumerate(orders, 1):
+        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td class="num">%s</td>'
+                    '<td class="num">%s</td><td>%s</td></tr>' % (
+                        i, e(o.get("no")), e(o.get("customer_ref") or "-"),
+                        e(o.get("lines") or 0), e(o.get("qty") or 0), e(o.get("remark") or "")))
+    body.append('</tbody><tfoot><tr><td colspan="3">合计 TOTAL</td><td class="num">%d</td>'
+                '<td class="num">%s</td><td></td></tr></tfoot></table>' % (
+                    len(orders), e(load.get("qty") or 0)))
+    body.append('<div class="note">司机到场核对柜号、封条号与件数后再签字；'
+                '封条号一旦撕毁需重新报关，务必现场确认。</div>')
+    body.append('<div class="sign"><div>装车人 Loader</div><div>司机 Driver</div>'
+                '<div>仓库主管 Supervisor</div><div>离场时间 Time</div></div>')
+    body.append("</div>")
+    return page(title, css + "".join(body))
+
+
+# ---------------------------------------------------------------- 装箱单
+def packing_list(order, boxes, totals, title="装箱单"):
+    """order: 表头信息；boxes: [{no,sku,name,declared,va,qty,nw,cbm,origin,hs}]"""
+    css = """<style>
+.pl td{font-size:10.5px}
+.pl th{font-size:10px}
+.pl td.sku,.pl th.sku{white-space:nowrap;font-family:ui-monospace,Menlo,monospace;font-size:10px}
+.pl td.va,.pl th.va{white-space:nowrap}
+.pl .box{font-weight:700}
+</style>"""
+    body = ['<div class="sheet">']
+    body.append(_head(title, "PACKING LIST",
+                      "<b>%s</b><br>%s" % (e(order.get("no") or "-"), e(order.get("printed_at") or ""))))
+    body.append(_meta([
+        ("客户 / Consignee", order.get("customer")), ("目的地 / Destination", order.get("dest_country")),
+        ("贸易方式 / Trade mode", order.get("trade_mode") or order.get("incoterm")),
+        ("柜号 / Container", order.get("container_no")),
+        ("提单号 / B/L", order.get("bol_no")), ("总箱数 / Cartons", totals.get("boxes")),
+        ("总件数 / Total pcs", totals.get("qty")),
+        ("净重 / N.W.(kg)", "%.2f" % float(totals.get("nw") or 0)),
+    ]))
+    body.append('<table class="pl"><thead><tr><th>箱号 Carton</th><th class="sku">SKU</th><th>中文品名</th>'
+                '<th>申报品名 Description</th><th class="va">颜色/尺码</th><th class="num">数量 Pcs</th>'
+                '<th class="num">净重 N.W.(kg)</th><th class="num">体积 CBM</th>'
+                '<th>原产地 Origin</th><th>HS Code</th></tr></thead><tbody>')
+    for b in boxes:
+        body.append('<tr><td class="box">%s</td><td class="sku">%s</td><td>%s</td><td>%s</td><td class="va">%s</td>'
+                    '<td class="num">%s</td><td class="num">%s</td><td class="num">%s</td>'
+                    '<td>%s</td><td class="mono">%s</td></tr>' % (
+                        e(b.get("no")), e(b.get("sku")), e(b.get("name")), e(b.get("declared") or b.get("name")),
+                        e(b.get("va")), e(b.get("qty")),
+                        "%.2f" % float(b.get("nw") or 0), "%.3f" % float(b.get("cbm") or 0),
+                        e(b.get("origin") or "-"), e(b.get("hs") or "-")))
+    body.append('</tbody><tfoot><tr><td colspan="5">合计 TOTAL</td><td class="num">%s</td>'
+                '<td class="num">%.2f</td><td class="num">%.3f</td><td colspan="2"></td></tr></tfoot></table>' % (
+                    totals.get("qty", 0), float(totals.get("nw") or 0), float(totals.get("cbm") or 0)))
+    body.append('<div class="note">箱号规则：优先按「外箱清单」的箱规拆箱；没有箱规资料的 SKU 按每行一箱展示，'
+                '实际装箱后请在系统里补外箱条码。净重/体积按商品主数据的单件值累加。</div>')
+    body.append('<div class="sign"><div>制单 Prepared by</div><div>复核 Checked by</div>'
+                '<div>日期 Date</div></div>')
+    body.append("</div>")
+    return page(title, css + "".join(body))
+
+
+# ---------------------------------------------------------------- 入库标签（ASN）
+def asn_labels(asn, items, title="入库标签"):
+    """items: [{sku,name,va,expected,received,qr_url,ean_svg}] 每个 SKU 一行标签"""
+    cells = []
+    for it in items:
+        qty = int(it.get("expected") or 0)
+        cells.append(dict(it, qty=qty))
+    if not cells:
+        return page(title, '<div class="sheet"><div class="empty">这张 ASN 没有明细</div></div>')
+    css = """<style>
+.asn-h{font-size:11px;color:#475569;margin-bottom:8px}
+.lbl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}
+.lbl{border:1px solid #94a3b8;border-radius:2mm;padding:2.6mm;height:34mm;display:flex;gap:2.5mm}
+.lbl .l{flex:1;min-width:0}
+.lbl .sku{font-size:9.5pt;font-weight:700}
+.lbl .nm{font-size:7.5pt;color:#334155;margin-top:.8mm;line-height:1.2}
+.lbl .q{font-size:7.5pt;color:#0f172a;margin-top:1.6mm}
+.lbl .q b{font-size:11pt}
+.lbl img{height:19mm;width:19mm}
+</style>"""
+    body = ['<div class="sheet">',
+            _head(title, "INBOUND LABELS",
+                  "<b>%s</b><br>%s" % (e(asn.get("no") or "-"), e(asn.get("printed_at") or ""))),
+            '<div class="asn-h">供应商 %s ｜ 客户 %s ｜ 柜号 %s ｜ B/L %s ｜ ETA %s</div>' % (
+                e(asn.get("supplier") or "-"), e(asn.get("customer") or "-"),
+                e(asn.get("container_no") or "-"), e(asn.get("bl_no") or "-"), e(asn.get("eta") or "-")),
+            '<div class="lbl-grid">']
+    for it in cells:
+        body.append('<div class="lbl"><div class="l"><div class="sku">%s</div><div class="nm">%s</div>'
+                    '<div class="q">应收 <b>%s</b> 件</div><div class="q" style="color:#64748b">ASN %s</div></div>'
+                    '<img src="%s" alt="qr"></div>' % (
+                        e(it.get("sku")), e(it.get("name")), e(it.get("qty")),
+                        e(asn.get("no") or ""), e(it.get("qr_url"))))
+    body.append("</div>")
+    body.append('<div class="note">每个 SKU 一张：收货点数时贴在这一批货的外箱/吊牌上，'
+                '上架扫码就知道这批是哪个 ASN 来的。</div></div>')
+    return page(title, css + "".join(body))

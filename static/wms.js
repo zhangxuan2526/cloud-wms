@@ -5,6 +5,7 @@ const num = n => (Number(n) || 0).toLocaleString('en-US');
 
 const S = {
   sid: localStorage.getItem('wms_sid') || '',
+  settleMonth: '',
   user: null,
   tabs: [],
   cur: null,
@@ -101,6 +102,9 @@ const ZH = {
   'Scrap': '报废', 'Back': '返回', 'Open stocktake': '打开盘点单', 'Export CSV': '导出 CSV',
   'Add line': '添加行', 'More Filters': '更多筛选', 'Reset': '重置', 'Search': '查询',
   'Batching Mode': '波次模式', 'Run Batching': '执行波次', 'Print ASN Label': '打印入库标签',
+  'Settlement': '月度结算', 'Export Task': '导出任务', 'Closing Units': '期末在库',
+  'Closing CBM': '期末体积', 'Closing N.W.(kg)': '期末净重(kg)', 'Avg Units/day': '日均在库',
+  'Snapshot days': '快照天数', 'Inbound·Docs': '入库·单数', 'Outbound·Docs': '出库·单数',
   /* 表头 / 字段 */
   'SKU': 'SKU', 'Item': '品名', 'Barcode': '条码', 'HS Code': 'HS 编码', 'Origin': '原产地',
   'Customer': '客户', 'Supplier': '供应商', 'Locations': '库位', 'On Hand': '在库',
@@ -284,6 +288,18 @@ const langObserver = new MutationObserver(() => {
 });
 langObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 
+/* 财务账号（role=finance）：只能看 + 导出。后端也会统一拦 POST，前端这里只负责把按钮藏掉。 */
+const RO_ACTS = new Set(['newOrder','newAsn','newLoad','mkBatch','runBatch','pickBatch','packBatch','departLoad',
+  'locAdd','locBatchAdd','locBatchSave','locDel','locEdit','locSave','locDlgClose',
+  'addOrderLine','addAsnLine','addBarcode','delBarcode','delLine','allocateOrder','batchOrder',
+  'confirmPick','confirmPack','loadPick','loadPack','doRestock','newQc','newReturn','newTake',
+  'newUser','submitUser','submitOrder','submitAsn','submitLoad','submitQc','submitReturn','submitTake',
+  'stCount','stReason','takeApprove','takeCancel','takeSubmit','takeOpen','takeClose','takeVar','takeVarClose',
+  'startScan','stopScan','submitExport','newExport','openWorker','umUsers',
+  'kebabOrder','kebabLoad','kebabBatch','kebabTake','kebabDefect','kebabRet']);
+const RO_PAGES = new Set(['home','item','location','asn','order','freight','invq','invlog','ret','export','audit','settle']);
+const isRO = () => !!(S.user && S.user.role === 'finance');
+
 const MENU = [
   { key: 'master', label: 'Master Data', icon: '🗂', items: [{ k: 'item', t: 'Items' }, { k: 'location', t: 'Location' }] },
   { key: 'inbound', label: 'Inbound', icon: '📥', items: [{ k: 'asn', t: 'ASN' }] },
@@ -291,16 +307,16 @@ const MENU = [
   { key: 'outbound', label: 'Outbound', icon: '📤', items: [{ k: 'order', t: 'Order' }, { k: 'pool', t: 'Order Pool' }, { k: 'batch', t: 'Batch' }, { k: 'pick', t: 'Pick Confirm' }, { k: 'pack', t: 'Pack' }, { k: 'freight', t: 'Freight Load' }] },
   { key: 'inventory', label: 'Inventory', icon: '📦', items: [{ k: 'invq', t: 'Inventory Query' }, { k: 'invlog', t: 'Inventory Log' }, { k: 'stocktake', t: 'Stocktake' }] },
   { key: 'return', label: 'Return', icon: '↩', items: [{ k: 'ret', t: 'Return Record' }] },
-  { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
+  { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'settle', t: 'Settlement' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
   { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }, { k: 'lookup', t: 'Scan & Lookup' }] },
 ];
-const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
+const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', settle: 'Settlement', users: 'User', audit: 'Audit Log' };
 
 function renderMenu() {
   const q = ($('#menuSearch').value || '').toLowerCase();
   let h = `<div class="mgroup open"><div class="msub" style="display:block;margin:0 0 4px"><a href="#" data-go="home" class="${S.cur === 'home' ? 'active' : ''}"><span style="margin-right:8px">📊</span>Home</a></div></div>`;
   h += MENU.map(g => {
-    const items = g.items.filter(i => !q || i.t.toLowerCase().includes(q));
+    const items = g.items.filter(i => (!q || i.t.toLowerCase().includes(q)) && (!isRO() || RO_PAGES.has(i.k)));
     if (!items.length) return '';
     const open = S.open.has(g.key) || q;
     return `<div class="mgroup ${open ? 'open' : ''}" data-g="${g.key}">
@@ -523,6 +539,7 @@ async function load(k, force) {
     case 'invlog': v = await api('/api/wms/logs'); break;
     case 'ret': { const a = await api('/api/wms/returns'); const c = await api('/api/customers'); v = { rows: a.data, cust: c.data }; break; }
     case 'export': v = await api('/api/wms/exports'); break;
+    case 'settle': v = await api('/api/wms/settlement' + (S.settleMonth ? '?month=' + encodeURIComponent(S.settleMonth) : '')); break;
     case 'users': v = await api('/api/users'); break;
     case 'audit': v = await api('/api/audits?limit=300'); break;
   }
@@ -610,7 +627,8 @@ const PAGES = {
     ], 'item');
     h += table({
       id: 'item', rows, key: 'sku', select: true, selLabel: 'items selected',
-      selTools: n => `<button class="btn-ghost" data-act="export" data-kind="inventory">⬇ Export selected (${n})</button>`,
+      selTools: n => `<button class="btn-ghost" data-act="printLabels">🖨 打印标签 (${n})</button>
+        <button class="btn-ghost" data-act="export" data-kind="inventory">⬇ Export selected (${n})</button>`,
       cols: [
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
         { t: 'Item', k: 'name', render: r => `${esc(r.name || '-')}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
@@ -634,7 +652,8 @@ const PAGES = {
     const d = await load('location');
     const q = S.q.location || {};
     const rows = filt(d.data, q, [['code', (r, v) => (r.code || '').toLowerCase().includes(v.toLowerCase())]]);
-    let h = head('Location', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>
+    let h = head('Location', `<button class="btn-o" data-act="printDoc" data-url="/print/location?all=1&auto=1">🖨 打印全部库位标签</button>
+      <button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>
       <button class="btn-o" data-act="locBatchAdd">⧉ 批量新增</button>
       <button class="btn-solid" data-act="locAdd">＋ 新增库位</button>`);
     h += filterBar([fText('Location', 'code', 'Fuzzy search', 200)], 'location');
@@ -642,13 +661,15 @@ const PAGES = {
       库位码随便起：A-01、C区-3架-2层、COLD-01 都行；改名会把在库、流水、盘点记录一起迁过去，不会断历史。</div>`;
     h += table({
       id: 'location', rows, key: 'code', select: true, selLabel: 'locations selected',
+      selTools: n => `<button class="btn-ghost" data-act="printLocations">🖨 打印标签 (${n})</button>`,
       cols: [
         { t: 'Location', k: 'code', render: r => `<span class="link">${esc(r.code)}</span>` },
         { t: 'Description', k: 'descr', render: r => `${esc(r.descr || '-')}${r.descr_en ? ` <span class="sub" style="color:#94a3b8">${esc(r.descr_en)}</span>` : ''}` },
         { t: 'SKU Count', k: 'skus', cls: 'num', render: r => num(r.skus) },
         { t: 'On Hand', k: 'qty', cls: 'num', render: r => num(r.qty) },
       ],
-      actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="locEdit" data-code="${esc(r.code)}" data-desc="${esc(r.descr || '')}" data-descen="${esc(r.descr_en || '')}">编辑</span>
+      actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="printDoc" data-url="/print/location?code=${encodeURIComponent(r.code)}&auto=1">打印</span>
+        <span class="link" style="font-size:12px;margin-right:10px" data-act="locEdit" data-code="${esc(r.code)}" data-desc="${esc(r.descr || '')}" data-descen="${esc(r.descr_en || '')}">编辑</span>
         <span class="link" style="font-size:12px;color:#b91c1c" data-act="locDel" data-code="${esc(r.code)}" data-qty="${r.qty}">删除</span>`,
     });
     return h;
@@ -672,7 +693,7 @@ const PAGES = {
     ], 'asn');
     h += table({
       id: 'asn', rows, select: true, selLabel: 'ASNs selected',
-      selTools: n => `<button class="btn-ghost">🖨 Print ASN Label (${n})</button>`,
+      selTools: n => `<button class="btn-ghost" data-act="printAsn">🖨 打印入库标签 (${n})</button>`,
       cols: [
         { t: 'WMS Number', k: 'no', render: r => `<span class="link" data-act="asnDetail" data-id="${r.id}">${esc(r.no)}</span>` },
         { t: 'Supplier', k: 'supplier', render: r => esc(r.supplier || '-') },
@@ -722,7 +743,8 @@ const PAGES = {
         { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
         { t: 'Status', k: 'status', render: r => statusPill(r.status) },
       ],
-      actions: r => `<button class="kebab" data-act="kebabOrder" data-no="${esc(r.no)}" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="orderDetail" data-no="${esc(r.no)}">›</span>`,
+      actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="printDoc" data-url="/print/packing?order=${encodeURIComponent(r.no)}&auto=1">打印</span>
+        <button class="kebab" data-act="kebabOrder" data-no="${esc(r.no)}" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="orderDetail" data-no="${esc(r.no)}">›</span>`,
     });
     return h;
   },
@@ -734,6 +756,7 @@ Object.assign(PAGES, {
     const d = await load('pool');
     const q = S.q.pool || {};
     const rows = d.data;
+    PAGES._poolRows = rows;   // runBatch 组波时要用到 cbm 做上限截断
     const carriers = Array.from(new Set(rows.map(r => r.carrier || 'Default')));
     const selCar = q.carrier || '__all__';
     const shown = selCar === '__all__' ? rows : rows.filter(r => (r.carrier || 'Default') === selCar);
@@ -768,11 +791,11 @@ Object.assign(PAGES, {
     h += `</div></div>`;
     const selN = (S.sel.pool || new Set()).size;
     h += `<div style="background:#fff;border-top:1px solid #e5e9f0;padding:14px 22px;display:flex;align-items:flex-end;gap:22px;flex-wrap:wrap">
-      <div class="f-item"><label>Allocation Rule</label><select data-b="rule"><option>FIFO</option><option>FEFO</option></select></div>
       <div class="f-item"><label>Batch Limit · Orders ≤</label><input data-b="limit" value="50" style="width:90px"></div>
       <div class="f-item"><label>Batch Limit · CBM ≤</label><input data-b="cbm" value="20.0" style="width:90px"></div>
-      <div class="f-item"><label>Batching Mode</label><select data-b="mode"><option>Separate</option><option>Combine</option></select></div>
       <div class="f-item"><label>Priority</label><select data-b="priority"><option>Normal</option><option>Hot</option></select></div>
+      <div style="font-size:12px;color:#64748b;max-width:360px;line-height:1.5">
+        分配策略：<b style="color:#334155">先进先出 FIFO</b>（按入库时间，先到的货先走）</div>
       <div style="margin-left:auto;display:flex;align-items:center;gap:14px">
         <span style="font-size:12px;color:#64748b">Simulation: <b style="color:#047857">${selN} orders selected</b></span>
         <button class="btn-green" data-act="runBatch" ${selN ? '' : 'disabled style="opacity:.5"'}>Run Batching</button>
@@ -799,7 +822,7 @@ Object.assign(PAGES, {
     ], 'batch');
     h += table({
       id: 'batch', rows, select: true, selLabel: 'batches selected', key: 'id',
-      selTools: n => `<button class="btn-ghost">🖨 Print Pick Tickets (${n})</button>`,
+      selTools: n => `<button class="btn-ghost" data-act="printPicks">🖨 打印拣货单 (${n})</button>`,
       cols: [
         { t: 'Batch #', k: 'no', render: r => `<span class="link" data-act="batchDetail" data-id="${r.id}">${esc(r.no)}</span>` },
         { t: 'Description', k: 'descr', render: r => `${esc(r.type || '-')} · ${num(r.orders)} orders<div class="sub">${esc(r.customer || '-')}</div>` },
@@ -812,7 +835,8 @@ Object.assign(PAGES, {
         { t: 'Pack Progress %', k: 'pack', cls: 'num', render: r => r.status === 'packed' ? '100%' : '0%' },
         { t: 'Created At', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
       ],
-      actions: r => `<button class="kebab" data-act="kebabBatch" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="batchDetail" data-id="${r.id}">›</span>`,
+      actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="printDoc" data-url="/print/picklist?batch=${r.id}&auto=1">打印</span>
+        <button class="kebab" data-act="kebabBatch" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="batchDetail" data-id="${r.id}">›</span>`,
     });
     return h;
   },
@@ -899,7 +923,8 @@ Object.assign(PAGES, {
         { t: 'Scheduled Pickup', k: 'scheduled_pickup', render: r => esc(r.scheduled_pickup || '-') },
         { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
       ],
-      actions: r => `<button class="kebab" data-act="kebabLoad" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="loadDetail" data-id="${r.id}">›</span>`,
+      actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="printDoc" data-url="/print/load?id=${r.id}&auto=1">打印</span>
+        <button class="kebab" data-act="kebabLoad" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="loadDetail" data-id="${r.id}">›</span>`,
     });
     return h;
   },
@@ -911,9 +936,12 @@ Object.assign(PAGES, {
     const rows = filt(d.data, q, [
       ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase()) || (r.name || '').toLowerCase().includes(v.toLowerCase())],
       ['location', (r, v) => (r.location || '').toLowerCase().includes(v.toLowerCase())],
+      ['customer', (r, v) => (r.customer || '') === v],
     ]);
     let h = head('Inventory Query', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>`);
-    h += filterBar([fText('SKU', 'sku', 'Fuzzy search', 170), fText('Location', 'location', 'Fuzzy search', 150)], 'invq');
+    h += filterBar([fText('SKU', 'sku', 'Fuzzy search', 170), fText('Location', 'location', 'Fuzzy search', 150),
+      fSel('Customer', 'customer', ['- All -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
+    ], 'invq');
     h += table({
       id: 'invq', rows, key: 'sku', select: true, selLabel: 'rows selected',
       cols: [
@@ -940,12 +968,14 @@ Object.assign(PAGES, {
       ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase())],
       ['location', (r, v) => (r.location || '').toLowerCase().includes(v.toLowerCase())],
       ['type', (r, v) => (r.type || '') === v],
+      ['customer', (r, v) => (r.customer || '') === v],
     ]);
     let h = head('Inventory Log', `<button class="btn-o" data-act="export" data-kind="movements">⬇ Export</button>`);
     h += filterBar([
       fText('SKU', 'sku', 'Fuzzy search', 160),
       fText('Location', 'location', 'Fuzzy search', 140),
       fSel('Event Type', 'type', ['- All -', 'inbound', 'outbound', 'adjust']),
+      fSel('Customer', 'customer', ['- All -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
     ], 'invlog');
     h += table({
       id: 'invlog', rows, key: 'created_at',
@@ -953,6 +983,7 @@ Object.assign(PAGES, {
         { t: 'Event Date', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
         { t: 'Item', k: 'name', render: r => esc(r.name) },
+        { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
         { t: 'Location', k: 'location', render: r => esc(r.location) },
         { t: 'Event Type', k: 'type', render: r => `<span class="pill ${r.type === 'inbound' ? 'green' : r.type === 'outbound' ? 'amber' : 'grey'}">${esc(r.type)}</span>` },
         { t: 'Qty', k: 'qty', cls: 'num', render: r => (r.type === 'outbound' ? '-' : '+') + num(r.qty) },
@@ -1024,17 +1055,60 @@ Object.assign(PAGES, {
   /* ---------------- Users ---------------- */
   async users() {
     const d = await load('users');
-    let h = head('User', `<button class="btn-solid" data-act="newUser">＋ New User</button>`);
+    const canAdd = S.user && S.user.role === 'admin';
+    let h = head('User', canAdd ? `<button class="btn-solid" data-act="newUser">＋ New User</button>` : '');
     h += table({
       id: 'users', rows: d.data, key: 'id',
       cols: [
         { t: 'Username', k: 'username', render: r => `<b>${esc(r.username)}</b>` },
         { t: 'Name', k: 'name', render: r => esc(r.name) },
-        { t: 'Role', k: 'role', render: r => statusPill(r.role === 'admin' ? 'Admin' : 'Operator') },
+        { t: 'Role', k: 'role', render: r => statusPill(r.role === 'admin' ? 'Admin' : (r.role === 'finance' ? 'Finance' : 'Operator')) },
         { t: 'Status', k: 'status', render: r => statusPill(r.status) },
         { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
       ],
     });
+    return h;
+  },
+
+  /* ---------------- Settlement 月度结算（零金额） ---------------- */
+  async settle() {
+    const d = (await load('settle')).data;
+    const t = d.totals || {};
+    const money = (v, dp) => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: dp || 0, maximumFractionDigits: dp || 2 });
+    const card = (label, val, meta) => `<div class="kpi"><div class="k">${label}</div>
+      <div class="v">${val}</div><div class="meta">${meta || ''}</div></div>`;
+    let h = head('Settlement', `<button class="btn-o" data-act="exportSettle">⬇ 导出结算数据 CSV</button>`);
+    h += `<div style="padding:0 22px 6px;display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap">
+      <div class="f-item"><label>结算月份 / Month</label>
+        <input type="month" id="settleMonth" value="${esc(d.month)}" style="width:170px"></div>
+      <button class="btn-ghost" data-act="settleGo">↻ 重新计算</button>
+      <div style="font-size:12px;color:#64748b;margin-left:auto;max-width:520px;line-height:1.5">
+        本页<b>不含任何金额</b>：只出在库件数/体积/净重与作业量，费率由财务自己乘。</div>
+    </div>`;
+    h += `<div style="padding:10px 22px 0"><div class="kpi-grid">
+      ${card('货主 Customer', money(t.customers), '本月有数据的客户数')}
+      ${card('期末在库 Units', money(t.closing_qty), `体积 ${money(t.closing_cbm, 3)} CBM`)}
+      ${card('日均在库 Avg/day', money(t.avg_qty), `快照天数 ${d.snapshot_days} / ${d.days} 天`)}
+      ${card('本月入库 Inbound', money(t.in_qty), `${money(t.in_docs)} 单`)}
+      ${card('本月出库 Outbound', money(t.out_qty), `${money(t.out_docs)} 单`)}
+      ${card('净重 N.W.', money(t.closing_nw, 2), 'kg（期末）')}
+    </div></div>`;
+    h += table({
+      id: 'settle', rows: d.rows, key: 'customer',
+      cols: [
+        { t: 'Customer', k: 'customer', render: r => `<b>${esc(r.customer)}</b><div class="sub">${num(r.skus)} SKU</div>` },
+        { t: 'Closing Units', k: 'closing_qty', cls: 'num', render: r => `<b>${num(r.closing_qty)}</b>` },
+        { t: 'Closing CBM', k: 'closing_cbm', cls: 'num', render: r => money(r.closing_cbm, 3) },
+        { t: 'Closing N.W.(kg)', k: 'closing_nw', cls: 'num', render: r => money(r.closing_nw, 2) },
+        { t: 'Avg Units/day', k: 'avg_qty', cls: 'num', render: r => num(r.avg_qty) },
+        { t: 'Snapshot days', k: 'snap_days', cls: 'num', render: r => num(r.snap_days) },
+        { t: 'Inbound·Docs', k: 'in_qty', cls: 'num', render: r => `${num(r.in_qty)} · ${num(r.in_docs)}` },
+        { t: 'Outbound·Docs', k: 'out_qty', cls: 'num', render: r => `${num(r.out_qty)} · ${num(r.out_docs)}` },
+      ],
+    });
+    h += `<div style="padding:10px 22px 24px;font-size:12px;color:#64748b;line-height:1.6">
+      口径说明：<b>期末在库</b>=该月最后一次快照（没有快照则用当前库存）；<b>日均在库</b>=该月每日快照的平均值，
+      所以系统跑得越久这个数越准；<b>作业量</b>=按流水时间统计，入库/出库单数按单据号去重。</div>`;
     return h;
   },
 
@@ -1065,6 +1139,16 @@ async function openPage(k) {
   try {
     const html = await page();
     $('#page').innerHTML = html;
+    if (isRO()) {
+      document.querySelectorAll('#page [data-act]').forEach(el => {
+        if (RO_ACTS.has(el.dataset.act)) el.remove();
+      });
+      // 勾选框也没意义（勾了只能批量作业），去掉第一条选择列
+      document.querySelectorAll('#page .chk, #page input[type=checkbox]').forEach(el => {
+        const td = el.closest('td,th'); if (td) td.remove();
+      });
+      document.querySelectorAll('#page .selbar').forEach(el => el.remove());   // 「N 项已选」条对只读账号没意义
+    }
     if (k === 'pick' && !S.pickTask) setTimeout(() => { const el = $('#pickInput'); if (el) el.focus(); }, 50);
     if (k === 'pack' && !S.packTask) setTimeout(() => { const el = $('#packInput'); if (el) el.focus(); }, 50);
   } catch (e) {
@@ -1315,7 +1399,7 @@ function newUserDrawer() {
     <div class="field"><span>Username</span><input id="u_username"></div>
     <div class="field"><span>Full name</span><input id="u_full"></div>
     <div class="field"><span>Password (min 6)</span><input id="u_pw" type="password"></div>
-    <div class="field"><span>Role</span><select id="u_role"><option value="operator">Operator</option><option value="admin">Admin</option></select></div>`,
+    <div class="field"><span>Role</span><select id="u_role"><option value="operator">Operator（出入库）</option><option value="admin">Admin（全部）</option><option value="finance">Finance（只查看+导出）</option></select></div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
      <button class="btn-green" data-act="submitUser">Create</button>`);
 }
@@ -1433,6 +1517,51 @@ const ACT = {
       closeDrawer(); clearCache(); toast('Batch ' + r.data.no + ' created'); go('batch');
     } catch (e) { toast(e.message, 'err'); }
   },
+  settleGo: () => {
+    const el = document.getElementById('settleMonth');
+    S.settleMonth = (el && el.value) || '';
+    S.cache.settle = null;
+    openPage('settle');
+  },
+  exportSettle: async () => {
+    const el = document.getElementById('settleMonth');
+    const month = (el && el.value) || S.settleMonth || '';
+    try {
+      const r = await api('/api/wms/exports', { method: 'POST', body: { kind: 'settlement', month } });
+      toast(`结算数据已生成 · ${r.data.filename}（${r.data.rows} 行）`);
+      const a = document.createElement('a');
+      a.href = '/api/wms/exports/' + r.data.id + '/file';
+      a.download = r.data.filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      S.cache.export = null;
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  printDoc: (el) => {
+    const u = el.dataset.url;
+    if (!u) return;
+    window.open(u, '_blank');
+  },
+  printLabels: () => {
+    const skus = Array.from(S.sel.item || []);
+    if (!skus.length) return toast('先勾选商品', 'warn');
+    window.open('/print/label?skus=' + encodeURIComponent(skus.join(',')) + '&auto=1', '_blank');
+  },
+  printLocations: () => {
+    const codes = Array.from(S.sel.location || []);
+    if (!codes.length) return toast('先勾选库位', 'warn');
+    window.open('/print/location?codes=' + encodeURIComponent(codes.join(',')) + '&auto=1', '_blank');
+  },
+  printAsn: () => {
+    const ids = Array.from(S.sel.asn || []);
+    if (!ids.length) return toast('先勾选 ASN', 'warn');
+    window.open('/print/asnlabel?ids=' + encodeURIComponent(ids.join(',')) + '&auto=1', '_blank');
+  },
+  printPicks: () => {
+    const ids = Array.from(S.sel.batch || []);
+    if (!ids.length) return toast('先勾选波次', 'warn');
+    ids.slice(0, 5).forEach((id, i) => setTimeout(() => window.open('/print/picklist?batch=' + id + '&auto=1', '_blank'), i * 400));
+    if (ids.length > 5) toast('一次最多打印 5 个波次', 'warn');
+  },
   mkBatch: async () => {
     const ids = Array.from(S.sel.order || []).map(Number).filter(Boolean);
     if (!ids.length) return toast('Select orders first', 'warn');
@@ -1442,12 +1571,31 @@ const ACT = {
     } catch (e) { toast(e.message, 'err'); }
   },
   runBatch: async () => {
-    const ids = Array.from(S.sel.pool || []).map(Number).filter(Boolean);
+    let ids = Array.from(S.sel.pool || []).map(Number).filter(Boolean);
     if (!ids.length) return toast('Select orders in the pool first', 'warn');
     const priority = document.querySelector('[data-b="priority"]').value;
+    const limEl = document.querySelector('[data-b="limit"]');
+    const cbmEl = document.querySelector('[data-b="cbm"]');
+    const maxOrders = Math.max(1, parseInt(limEl && limEl.value || '50', 10) || 50);
+    const maxCbm = Math.max(0.01, parseFloat(cbmEl && cbmEl.value || '20') || 20);
+    // 上限真的生效：按 CBM / 单数截断，超出的订单留到下一次组波
+    const rows = (PAGES._poolRows || []).filter(r => ids.includes(Number(r.id)));
+    const picked = [];
+    let cbm = 0;
+    for (const r of rows) {
+      const c = Number(r.cbm || 0);
+      if (picked.length >= maxOrders) break;
+      if (picked.length && cbm + c > maxCbm) break;
+      picked.push(Number(r.id));
+      cbm += c;
+    }
+    if (!picked.length) picked.push(...ids.slice(0, maxOrders));
+    const dropped = ids.length - picked.length;
     try {
-      const r = await api('/api/wms/batches', { method: 'POST', body: { order_ids: ids, type: ids.length > 5 ? 'Bulk' : 'Single', priority } });
-      S.sel.pool.clear(); clearCache(); toast('Batching complete · ' + r.data.no); go('batch');
+      const r = await api('/api/wms/batches', { method: 'POST', body: { order_ids: picked, type: picked.length > 5 ? 'Bulk' : 'Single', priority } });
+      S.sel.pool.clear(); clearCache();
+      toast('Batching complete · ' + r.data.no + (dropped > 0 ? '（' + dropped + ' 单超出上限，留到下一波）' : ''));
+      go('batch');
     } catch (e) { toast(e.message, 'err'); }
   },
   pickBatch: async (el) => { try { await api('/api/wms/batches/' + el.dataset.id + '/pick', { method: 'POST', body: {} }); closeDrawer(); clearCache(); toast('Picking confirmed'); openPage(S.cur); } catch (e) { toast(e.message, 'err'); } },

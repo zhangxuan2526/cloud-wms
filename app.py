@@ -6,6 +6,7 @@
 - 登录 / 商品 / 入库 / 出库 / 库存看板 / 流水 / 二维码
 运行：python3 app.py     然后浏览器打开 http://localhost:8000
 """
+import calendar
 import hashlib
 import json
 import traceback
@@ -17,9 +18,10 @@ import sqlite3
 import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs, unquote, quote
 
 import qr
+import prints
 import db as pgdb
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +48,12 @@ def _session_gc():
 LOW_STOCK_SQL = "s.qty < p.safety_stock"
 # SQLite 靠 BEGIN IMMEDIATE 拿写锁；Postgres 是行级 MVCC，必须显式 SELECT ... FOR UPDATE
 LOCK_SQL = " FOR UPDATE" if pgdb.ENABLED else ""
+
+# 出库分配策略：先进先出（FIFO）——按该库位最早一次入库时间排序，先到先走。
+# 换库位不再看「哪个位货多」，因为那会把老货永远压在仓里。
+FIFO_SQL = """ORDER BY (SELECT MIN(m.created_at) FROM movements m
+                        WHERE m.product_id=stock.product_id AND m.location=stock.location
+                          AND m.type='inbound') ASC, qty DESC"""
 
 
 # ---------------------------------------------------------------- 数据库
@@ -396,6 +404,17 @@ def migrate(conn):
         qty INTEGER DEFAULT 0
     )""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_carton_items ON carton_items(carton_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        day TEXT NOT NULL,
+        customer_id INTEGER,
+        customer TEXT,
+        skus INTEGER DEFAULT 0,
+        qty INTEGER DEFAULT 0,
+        cbm REAL DEFAULT 0,
+        nw REAL DEFAULT 0,
+        created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_snap_day ON stock_snapshots(day)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_spu ON products(spu_id)")
     # 历史数据：每个没有 SPU 的商品，生成一个同名单规格 SPU
@@ -431,6 +450,10 @@ def init_db(force=False):
         if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] == 0:
             seed(conn)
             migrate(conn)   # 种子里的老式单品也补上 SPU
+        try:
+            take_snapshot(conn)   # 每天记一次在库快照，结算时算日均要用
+        except Exception:
+            traceback.print_exc()
         conn.close()
         return
     if force and os.path.exists(DB_PATH):
@@ -441,6 +464,10 @@ def init_db(force=False):
     if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] == 0:
         seed(conn)
         migrate(conn)   # 种子里的老式单品也补上 SPU
+    try:
+        take_snapshot(conn)
+    except Exception:
+        traceback.print_exc()
     conn.close()
 
 
@@ -450,6 +477,8 @@ def seed(conn):
                  ("admin", hash_pw("admin123"), "admin", "管理员 Admin", t))
     conn.execute("INSERT INTO users(username,password_hash,role,name,created_at) VALUES(?,?,?,?,?)",
                  ("keeper", hash_pw("keeper123"), "operator", "仓务员 Ah Wai", t))
+    conn.execute("INSERT INTO users(username,password_hash,role,name,created_at) VALUES(?,?,?,?,?)",
+                 ("finance", hash_pw("finance123"), "finance", "财务 Finance", t))
 
     for code, desc, desc_en in (("A-01", "A区 第1排", "Zone A · Row 1"), ("A-02", "A区 第2排", "Zone A · Row 2"),
                                 ("A-03", "A区 第3排", "Zone A · Row 3"), ("B-01", "B区 第1排", "Zone B · Row 1")):
@@ -547,14 +576,19 @@ def seed(conn):
                           VALUES('C-001','North Peak Apparel','Amy Chan','amy@northpeak.example',
                                  '+852 3100 2288','Unit 12, Kwai Chung, HK','active',?)""", (t,))
     cid = cur.lastrowid
-    conn.execute("UPDATE spus SET customer_id=? WHERE id IN (SELECT id FROM spus ORDER BY id LIMIT 2)", (cid,))
+    cur2 = conn.execute("""INSERT INTO customers(code,name,contact_name,email,phone,address,status,created_at)
+                           VALUES('C-002','Harbour Kids Trading','Ken Wong','ken@harbourkids.example',
+                                  '+852 2755 6611','Unit 3, Tsuen Wan, HK','active',?)""", (t,))
+    cid2 = cur2.lastrowid
+    # 每个款式都要挂货主：客户筛选、月度结算、装箱单的抬头都靠这个字段
+    conn.execute("UPDATE spus SET customer_id=? WHERE code IN ('SPU-1001','SPU-1002')", (cid,))
+    conn.execute("UPDATE spus SET customer_id=? WHERE customer_id IS NULL", (cid2,))
     # 外贸属性：HS 编码 / 原产地 / 单件净重与体积
-    trade_meta = [("1001", "6109.10", "CN", "Cotton knitted T-shirt, men's", 0.18, 0.0021),
-                  ("1002", "6203.42", "VN", "Cotton trousers, woven", 0.42, 0.0048),
-                  ("1003", "6201.40", "CN", "Fleece hoodie", 0.62, 0.0062),
-                  ("1004", "6111.20", "CN", "Kids cotton knitted T-shirt", 0.12, 0.0016),
-                  ("1005", "6110.20", "BD", "Knitted pullover", 0.35, 0.0038),
-                  ("1006", "6205.20", "VN", "Men's shirt, cotton", 0.24, 0.0026)]
+    # HS / 申报品名必须跟款式一一对应，报关单上写错编码是硬伤
+    trade_meta = [("1001", "6109.10", "CN", "Cotton knitted T-shirt", 0.18, 0.0021),
+                  ("1002", "6110.20", "CN", "Knitted cotton hoodie", 0.62, 0.0062),
+                  ("1003", "6203.42", "VN", "Cotton denim trousers, woven", 0.42, 0.0048),
+                  ("1004", "6111.20", "CN", "Kids cotton knitted T-shirt", 0.12, 0.0016)]
     for tail, hs, origin, declared, nw, cbm in trade_meta:
         conn.execute("""UPDATE spus SET hs_code=?, origin_country=?, declared_name=?, net_weight=?, cbm=?
                         WHERE code=?""", (hs, origin, declared, nw, cbm, "SPU-" + tail))
@@ -674,6 +708,7 @@ MSG = {
         "user_pw_wrong": "原密码不对",
         "user_missing": "找不到这个账号",
         "admin_add": "只有管理员可以新增商品",
+        "finance_readonly": "财务账号只能查看和导出，不能修改或出入库",
         "admin_only": "只有管理员可以做这个操作",
         "adjust_admin": "只有管理员可以调整库存",
         "adjust_ok": "库存已调整：{name} {before} → {after}（{diff}）",
@@ -746,6 +781,7 @@ MSG = {
         "user_pw_wrong": "Old password is incorrect",
         "user_missing": "Account not found",
         "admin_add": "Only an admin can add products",
+        "finance_readonly": "Finance accounts can only view and export - no edits or stock movements",
         "admin_only": "Only an admin can do this",
         "adjust_admin": "Only an admin can adjust stock",
         "adjust_ok": "Stock adjusted: {name} {before} → {after} ({diff})",
@@ -954,6 +990,131 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="",
             conn.close()
 
 
+def take_snapshot(conn, day=None):
+    """把「当天各货主在库件数 / 体积 / 净重」存一行，供月度结算算日均。
+
+    幂等：同一天重复调用会覆盖当天快照。
+    """
+    day = day or now()[:10]
+    conn.execute("DELETE FROM stock_snapshots WHERE day=?", (day,))
+    rows = conn.execute("""
+        SELECT COALESCE(c.id,0) cid, COALESCE(c.name,'未分配货主 Unassigned') cname,
+               COUNT(DISTINCT p.id) skus, COALESCE(SUM(st.qty),0) qty,
+               COALESCE(SUM(st.qty * COALESCE(sp.cbm,0)),0) cbm,
+               COALESCE(SUM(st.qty * COALESCE(sp.net_weight,0)),0) nw
+        FROM stock st
+        JOIN products p ON p.id=st.product_id
+        LEFT JOIN spus sp ON sp.id=p.spu_id
+        LEFT JOIN customers c ON c.id=sp.customer_id
+        WHERE st.qty>0
+        GROUP BY COALESCE(c.id,0), COALESCE(c.name,'未分配货主 Unassigned')""").fetchall()
+    t = now()
+    for r in rows:
+        conn.execute("""INSERT INTO stock_snapshots(day,customer_id,customer,skus,qty,cbm,nw,created_at)
+                        VALUES(?,?,?,?,?,?,?,?)""",
+                     (day, r["cid"], r["cname"], r["skus"], r["qty"], r["cbm"], r["nw"], t))
+    conn.commit()
+    return len(rows)
+
+
+def settlement_data(conn, month):
+    """某月的结算底稿：只出数量/体积/作业量，不含任何金额。"""
+    month = (month or now()[:7])[:7]
+    days = calendar.monthrange(int(month[:4]), int(month[5:7]))[1]
+    first, last = month + "-01", month + "-%02d" % days
+    # 当月就顺手把今天的快照记上，历史月份依赖已有快照
+    if month == now()[:7]:
+        take_snapshot(conn)
+
+    def by_cust(sql, args):
+        out = {}
+        for r in conn.execute(sql, args):
+            out[r["cust"]] = dict(r)
+        return out
+
+    inbound = by_cust("""SELECT COALESCE(c.name,'未分配货主 Unassigned') cust,
+                                COALESCE(SUM(m.qty),0) qty,
+                                COUNT(DISTINCT COALESCE(m.reference_no, 'M'||m.id)) docs
+                         FROM movements m JOIN products p ON p.id=m.product_id
+                         LEFT JOIN spus sp ON sp.id=p.spu_id
+                         LEFT JOIN customers c ON c.id=sp.customer_id
+                         WHERE m.type='inbound' AND substr(m.created_at,1,10) BETWEEN ? AND ?
+                         GROUP BY COALESCE(c.name,'未分配货主 Unassigned')""", (first, last))
+    outbound = by_cust("""SELECT COALESCE(c.name,'未分配货主 Unassigned') cust,
+                                 COALESCE(SUM(m.qty),0) qty,
+                                 COUNT(DISTINCT COALESCE(m.reference_no, 'M'||m.id)) docs
+                          FROM movements m JOIN products p ON p.id=m.product_id
+                          LEFT JOIN spus sp ON sp.id=p.spu_id
+                          LEFT JOIN customers c ON c.id=sp.customer_id
+                          WHERE m.type='outbound' AND substr(m.created_at,1,10) BETWEEN ? AND ?
+                          GROUP BY COALESCE(c.name,'未分配货主 Unassigned')""", (first, last))
+    adjust = by_cust("""SELECT COALESCE(c.name,'未分配货主 Unassigned') cust, COUNT(*) docs
+                        FROM movements m JOIN products p ON p.id=m.product_id
+                        LEFT JOIN spus sp ON sp.id=p.spu_id
+                        LEFT JOIN customers c ON c.id=sp.customer_id
+                        WHERE m.type='adjust' AND substr(m.created_at,1,10) BETWEEN ? AND ?
+                        GROUP BY COALESCE(c.name,'未分配货主 Unassigned')""", (first, last))
+
+    snaps = conn.execute("""SELECT customer, SUM(qty) sq, COUNT(*) n, MAX(qty) mx, MIN(qty) mn
+                            FROM stock_snapshots WHERE day BETWEEN ? AND ?
+                            GROUP BY customer""", (first, last)).fetchall()
+    snap_map = {}
+    for r in snaps:
+        snap_map[r["customer"]] = {"avg_qty": int(round((r["sq"] or 0) / max(1, r["n"]))),
+                                   "days": r["n"], "max": r["mx"], "min": r["mn"]}
+    latest = conn.execute("""SELECT customer, skus, qty, cbm, nw FROM stock_snapshots
+                             WHERE day = (SELECT MAX(day) FROM stock_snapshots WHERE day BETWEEN ? AND ?)""",
+                          (first, last)).fetchall()
+    now_rows = conn.execute("""
+        SELECT COALESCE(c.name,'未分配货主 Unassigned') customer, COUNT(DISTINCT p.id) skus,
+               COALESCE(SUM(st.qty),0) qty, COALESCE(SUM(st.qty*COALESCE(sp.cbm,0)),0) cbm,
+               COALESCE(SUM(st.qty*COALESCE(sp.net_weight,0)),0) nw
+        FROM stock st JOIN products p ON p.id=st.product_id
+        LEFT JOIN spus sp ON sp.id=p.spu_id
+        LEFT JOIN customers c ON c.id=sp.customer_id
+        WHERE st.qty>0 GROUP BY COALESCE(c.name,'未分配货主 Unassigned')""").fetchall()
+
+    names = set()
+    for d in (inbound, outbound, adjust, snap_map):
+        names |= set(d.keys())
+    names |= {r["customer"] for r in latest}
+    names |= {r["customer"] for r in now_rows}
+    cur_map = {r["customer"]: dict(r) for r in now_rows}
+    lat_map = {r["customer"]: dict(r) for r in latest}
+
+    rows = []
+    for nme in sorted(names):
+        cur = cur_map.get(nme) or lat_map.get(nme) or {}
+        sn = snap_map.get(nme) or {}
+        rows.append({
+            "customer": nme,
+            "closing_qty": cur.get("qty", 0),
+            "closing_cbm": round(float(cur.get("cbm") or 0), 3),
+            "closing_nw": round(float(cur.get("nw") or 0), 2),
+            "skus": cur.get("skus", 0),
+            "avg_qty": sn.get("avg_qty", 0),
+            "snap_days": sn.get("days", 0),
+            "in_qty": (inbound.get(nme) or {}).get("qty", 0),
+            "in_docs": (inbound.get(nme) or {}).get("docs", 0),
+            "out_qty": (outbound.get(nme) or {}).get("qty", 0),
+            "out_docs": (outbound.get(nme) or {}).get("docs", 0),
+            "adj_docs": (adjust.get(nme) or {}).get("docs", 0),
+        })
+    totals = {
+        "customers": len(rows),
+        "closing_qty": sum(r["closing_qty"] or 0 for r in rows),
+        "closing_cbm": round(sum(r["closing_cbm"] or 0 for r in rows), 3),
+        "closing_nw": round(sum(r["closing_nw"] or 0 for r in rows), 2),
+        "avg_qty": sum(r["avg_qty"] or 0 for r in rows),
+        "in_qty": sum(r["in_qty"] or 0 for r in rows),
+        "out_qty": sum(r["out_qty"] or 0 for r in rows),
+        "in_docs": sum(r["in_docs"] or 0 for r in rows),
+        "out_docs": sum(r["out_docs"] or 0 for r in rows),
+    }
+    return {"month": month, "days": days, "rows": rows, "totals": totals,
+            "snapshot_days": max([r["snap_days"] for r in rows], default=0)}
+
+
 def doc_no(conn, table, col, prefix, width=4):
     """下一个单号：ASN-0001 / SO-0001 / C-001"""
     mx = 0
@@ -1089,6 +1250,230 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(self.rfile.read(n).decode("utf-8"))
         except Exception:
             raise BizError("bad_request")
+
+    # ---------- 打印（标签 / 单据） ----------
+    def send_html(self, text, code=200):
+        data = text.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _need_login_page(self):
+        self.send_html("<!DOCTYPE html><html><head><meta charset='utf-8'><title>请先登录</title></head>"
+                       "<body style=\"font-family:sans-serif;padding:48px;text-align:center;color:#334155\">"
+                       "<h2>请先登录再打印</h2><p><a href=\"/\">回到登录页</a></p></body></html>", 401)
+
+    @staticmethod
+    def _qq(qs, key, default=""):
+        v = qs.get(key)
+        return (v[0] if v else default)
+
+    @staticmethod
+    def _loc_plan(conn, pid, qty):
+        """按入库时间先进先出，算出这批货从哪几个库位取（拣货单/发运用同一套规则）"""
+        rows = conn.execute("""
+            SELECT s.location, s.qty,
+                   (SELECT MIN(m.created_at) FROM movements m
+                     WHERE m.product_id=s.product_id AND m.location=s.location
+                       AND m.type='inbound') AS first_in
+            FROM stock s WHERE s.product_id=? AND s.qty>0
+            ORDER BY first_in ASC, s.qty DESC""", (pid,)).fetchall()
+        left, out = qty, []
+        for r in rows:
+            if left <= 0:
+                break
+            take = min(left, int(r["qty"] or 0))
+            if take > 0:
+                out.append((r["location"], take))
+                left -= take
+        if left > 0:
+            out.append(("-", left))
+        return out
+
+    def print_get(self, path, qs):
+        user = self.current_user()
+        if not user:
+            self._need_login_page()
+            return True
+        def _v(row, key, default=""):
+            """sqlite3.Row 不支持 .get，统一走这个兜底，免得某个字段不存在就 500"""
+            try:
+                val = row[key]
+                return default if val is None else val
+            except Exception:
+                return default
+
+        conn = db()
+        try:
+            if path == "/print/label":
+                skus = [x for x in ",".join(qs.get("sku", []) + qs.get("skus", [])).split(",") if x.strip()]
+                copies = max(1, min(100, int(self._qq(qs, "copies", "1") or 1)))
+                auto = self._qq(qs, "auto") == "1"
+                items = []
+                for sku in skus:
+                    p = conn.execute("""SELECT p.*, sp.code spu_code, sp.customer_id,
+                                               (SELECT name FROM customers WHERE id=sp.customer_id) customer
+                                        FROM products p LEFT JOIN spus sp ON sp.id=p.spu_id
+                                        WHERE UPPER(p.sku)=UPPER(?)""", (sku.strip(),)).fetchone()
+                    if not p:
+                        continue
+                    locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 ORDER BY qty DESC",
+                                        (p["id"],)).fetchall()
+                    ean = ean13_svg(p["barcode"] or "") if (p["barcode"] or "").isdigit() and len(p["barcode"] or "") == 13 else None
+                    items.append({
+                        "sku": p["sku"], "name": p["name"], "color": p["color"], "size": p["size"],
+                        "customer": p["customer"], "barcode": p["barcode"],
+                        "location": ", ".join("%s(%d)" % (r["location"], r["qty"]) for r in locs),
+                        "ean_svg": ean, "qr_url": "/qr/%s.png" % quote(p["sku"]),
+                    })
+                html = prints.label_sheet(items, copies=copies, title="商品标签")
+                self.send_html(html)
+                return True
+
+            if path == "/print/location":
+                codes = [x for x in ",".join(qs.get("code", []) + qs.get("codes", [])).split(",") if x.strip()]
+                if self._qq(qs, "all") == "1":
+                    codes = [r["code"] for r in conn.execute("SELECT code FROM locations ORDER BY code").fetchall()]
+                locs = []
+                for code in codes:
+                    r = conn.execute("""SELECT l.*, (SELECT COUNT(*) FROM stock s WHERE s.location=l.code AND s.qty>0) skus,
+                                               (SELECT COALESCE(SUM(s.qty),0) FROM stock s WHERE s.location=l.code) qty
+                                        FROM locations l WHERE l.code=?""", (code.strip(),)).fetchone()
+                    if not r:
+                        continue
+                    locs.append({"code": r["code"], "descr": r["description"], "skus": r["skus"], "qty": r["qty"],
+                                 "qr_url": "/qrtext/%s.png" % quote(r["code"])})
+                self.send_html(prints.location_labels(locs))
+                return True
+
+            if path == "/print/picklist":
+                key = self._qq(qs, "batch")
+                b = conn.execute("SELECT * FROM batches WHERE id=? OR no=?", (key if key.isdigit() else -1, key)).fetchone()
+                if not b:
+                    self.send_html(prints.page("拣货单", "<div class='sheet'><div class='empty'>找不到这个波次</div></div>"))
+                    return True
+                cust = conn.execute("SELECT name FROM customers WHERE id=?", (b["customer_id"],)).fetchone()
+                orders = conn.execute("SELECT * FROM orders WHERE batch_id=? ORDER BY id", (b["id"],)).fetchall()
+                lines = []
+                for o in orders:
+                    for it in conn.execute("""SELECT i.qty, i.allocated_qty, i.picked_qty, p.sku, p.name, p.color, p.size, p.id pid
+                                              FROM order_items i JOIN products p ON p.id=i.product_id
+                                              WHERE i.order_id=? ORDER BY i.id""", (o["id"],)).fetchall():
+                        need = int(it["picked_qty"] or it["allocated_qty"] or it["qty"] or 0)
+                        if need <= 0:
+                            continue
+                        for loc, take in self._loc_plan(conn, it["pid"], need):
+                            lines.append({"location": loc, "sku": it["sku"], "name": it["name"],
+                                          "va": " / ".join([x for x in [it["color"], it["size"]] if x]),
+                                          "qty": take, "order_no": o["no"]})
+                info = {"no": b["no"], "carrier": b["carrier"], "customer": cust["name"] if cust else "",
+                        "orders": len(orders), "printed_at": now()}
+                self.send_html(prints.picklist(info, lines))
+                return True
+
+            if path == "/print/load":
+                key = self._qq(qs, "id") or self._qq(qs, "no")
+                l = conn.execute("SELECT * FROM loads WHERE id=? OR no=?",
+                                 (key if key.isdigit() else -1, key)).fetchone()
+                if not l:
+                    self.send_html(prints.page("装车单", "<div class='sheet'><div class='empty'>找不到这张装车单</div></div>"))
+                    return True
+                cust = conn.execute("SELECT name FROM customers WHERE id=?", (l["customer_id"],)).fetchone()
+                rows = conn.execute("""
+                    SELECT o.no, o.customer_ref, o.remark,
+                      (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines,
+                      (SELECT COALESCE(SUM(i2.picked_qty),0) FROM order_items i2 WHERE i2.order_id=o.id) picked,
+                      (SELECT COALESCE(SUM(i3.qty),0) FROM order_items i3 WHERE i3.order_id=o.id) qty
+                    FROM orders o WHERE o.load_id=? ORDER BY o.id""", (l["id"],)).fetchall()
+                orders = [{"no": r["no"], "customer_ref": r["customer_ref"], "lines": r["lines"],
+                           "qty": r["picked"] or r["qty"], "remark": r["remark"]} for r in rows]
+                info = dict(l)
+                for k2 in ("container_no", "seal_no", "vessel", "bol_no", "scheduled_pickup", "carrier", "status"):
+                    info[k2] = _v(l, k2)
+                info["customer"] = cust["name"] if cust else ""
+                info["qty"] = sum(int(o["qty"] or 0) for o in orders)
+                info["printed_at"] = now()
+                self.send_html(prints.load_sheet(info, orders))
+                return True
+
+            if path == "/print/packing":
+                key = self._qq(qs, "order") or self._qq(qs, "no")
+                o = conn.execute("SELECT * FROM orders WHERE id=? OR no=?",
+                                 (key if key.isdigit() else -1, key)).fetchone()
+                if not o:
+                    self.send_html(prints.page("装箱单", "<div class='sheet'><div class='empty'>找不到这张订单</div></div>"))
+                    return True
+                cust = conn.execute("SELECT name FROM customers WHERE id=?", (o["customer_id"],)).fetchone()
+                ld = None
+                if o["load_id"]:
+                    ld = conn.execute("SELECT * FROM loads WHERE id=?", (o["load_id"],)).fetchone()
+                boxes, idx, tq, tn, tc = [], 0, 0, 0.0, 0.0
+                for it in conn.execute("""SELECT i.qty, i.allocated_qty, i.picked_qty,
+                                                 p.sku, p.name, p.color, p.size, p.spu_id,
+                                                 sp.declared_name, sp.net_weight, sp.cbm, sp.hs_code, sp.origin_country
+                                          FROM order_items i JOIN products p ON p.id=i.product_id
+                                          LEFT JOIN spus sp ON sp.id=p.spu_id
+                                          WHERE i.order_id=? ORDER BY i.id""", (o["id"],)).fetchall():
+                    need = int(it["picked_qty"] or it["allocated_qty"] or it["qty"] or 0)
+                    if need <= 0:
+                        continue
+                    cq = 0
+                    if it["spu_id"]:
+                        r = conn.execute("""SELECT (SELECT COALESCE(SUM(qty),0) FROM carton_items ci WHERE ci.carton_id=c.id) c
+                                            FROM cartons c WHERE c.spu_id=? ORDER BY c.id LIMIT 1""", (it["spu_id"],)).fetchone()
+                        cq = int(r["c"] or 0) if r else 0
+                    per = cq if cq > 0 else need
+                    left = need
+                    while left > 0:
+                        take = min(per, left)
+                        idx += 1
+                        nw = float(it["net_weight"] or 0) * take
+                        cb = float(it["cbm"] or 0) * take
+                        tq += take; tn += nw; tc += cb
+                        boxes.append({"no": "C%02d" % idx, "sku": it["sku"], "name": it["name"],
+                                      "declared": it["declared_name"], "va": " / ".join([x for x in [it["color"], it["size"]] if x]),
+                                      "qty": take, "nw": nw, "cbm": cb,
+                                      "origin": it["origin_country"], "hs": it["hs_code"]})
+                        left -= take
+                info = {"no": o["no"], "customer": cust["name"] if cust else "",
+                        "dest_country": _v(o, "dest_country"), "incoterm": _v(o, "incoterm"),
+                        "trade_mode": _v(o, "trade_mode") or _v(o, "incoterm"),
+                        "container_no": _v(ld, "container_no") if ld else "",
+                        "bol_no": _v(ld, "bol_no") if ld else "", "printed_at": now()}
+                totals = {"boxes": len(boxes), "qty": tq, "nw": tn, "cbm": tc}
+                self.send_html(prints.packing_list(info, boxes, totals))
+                return True
+
+            if path == "/print/asnlabel":
+                ids = [x for x in ",".join(qs.get("id", []) + qs.get("ids", [])).split(",") if x.strip().isdigit()]
+                if not ids:
+                    self.send_html(prints.page("入库标签", "<div class='sheet'><div class='empty'>没选 ASN</div></div>"))
+                    return True
+                a = conn.execute("SELECT * FROM asns WHERE id=?", (int(ids[0]),)).fetchone()
+                if not a:
+                    self.send_html(prints.page("入库标签", "<div class='sheet'><div class='empty'>找不到这张 ASN</div></div>"))
+                    return True
+                cust = conn.execute("SELECT name FROM customers WHERE id=?", (a["customer_id"],)).fetchone()
+                items = []
+                for r in conn.execute("""SELECT ai.expected_qty, ai.received_qty, p.sku, p.name, p.color, p.size
+                                         FROM asn_items ai JOIN products p ON p.id=ai.product_id
+                                         WHERE ai.asn_id=? ORDER BY ai.id""", (a["id"],)).fetchall():
+                    items.append({"sku": r["sku"], "name": r["name"],
+                                  "va": " / ".join([x for x in [_v(r, "color"), _v(r, "size")] if x]),
+                                  "expected": r["expected_qty"], "received": r["received_qty"],
+                                  "qr_url": "/qr/%s.png" % quote(r["sku"])})
+                info = dict(a)
+                info["customer"] = cust["name"] if cust else ""
+                info["printed_at"] = now()
+                self.send_html(prints.asn_labels(info, items))
+                return True
+
+            return False
+        finally:
+            conn.close()
 
     def require_login(self):
         u = self.current_user()
@@ -1409,6 +1794,26 @@ class Handler(BaseHTTPRequestHandler):
     def route_get(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
+
+        if path.startswith("/print/"):
+            if self.print_get(path, qs):
+                return
+            return
+
+        if path.startswith("/qrtext/"):
+            txt = unquote(path[len("/qrtext/"):])
+            if txt.lower().endswith(".png"):
+                txt = txt[:-4]
+            if not txt:
+                return self.send_error(404)
+            png = qr.make_png(txt[:120], scale=8)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(png)
+            return
 
         if self.portal_get(path, qs):
             return
@@ -1826,6 +2231,13 @@ class Handler(BaseHTTPRequestHandler):
     def route_post(self):
         path = urlparse(self.path).path
 
+        # 财务账号是只读角色：除改自己密码外，任何 POST 一律拒绝。
+        # 放在最前面统一拦，避免以后新增写接口时漏判。
+        if path not in ("/api/me/password", "/api/logout", "/api/wms/exports"):
+            u0 = self.current_user()
+            if u0 and (u0.get("role") or "") == "finance":
+                raise BizError("finance_readonly")
+
         if self.portal_post(path):
             return
         if self.wms_post(path):
@@ -1871,7 +2283,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise BizError("user_need_name")
             if len(pw) < 6:
                 raise BizError("user_pw_weak")
-            if role not in ("admin", "operator"):
+            if role not in ("admin", "operator", "finance"):
                 raise BizError("user_bad_role")
             conn = db()
             if conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
@@ -2651,8 +3063,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/wms/logs":
                 rows = conn.execute("""
                     SELECT m.created_at, m.type, m.qty, m.location, m.reference_no, m.remark,
-                           m.courier, m.tracking_no, p.sku, p.name, COALESCE(NULLIF(u.name,''), u.username, '') operator
+                           m.courier, m.tracking_no, p.sku, p.name,
+                           COALESCE(c.name,'') customer,
+                           COALESCE(NULLIF(u.name,''), u.username, '') operator, m.channel
                     FROM movements m JOIN products p ON p.id=m.product_id
+                    LEFT JOIN spus sp ON sp.id=p.spu_id
+                    LEFT JOIN customers c ON c.id=sp.customer_id
                     LEFT JOIN users u ON u.id=m.operator_id
                     ORDER BY m.id DESC LIMIT 500""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
@@ -2662,6 +3078,10 @@ class Handler(BaseHTTPRequestHandler):
                                        LEFT JOIN customers c ON c.id=r.customer_id
                                        ORDER BY r.id DESC""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/settlement":
+                month = (qs.get("month") or [""])[0].strip()
+                return self.send_json({"ok": True, "data": settlement_data(conn, month)}) or True
 
             if path == "/api/wms/exports":
                 rows = conn.execute("SELECT * FROM exports ORDER BY id DESC LIMIT 200").fetchall()
@@ -2980,7 +3400,7 @@ class Handler(BaseHTTPRequestHandler):
                         if need <= 0:
                             continue
                         left = need
-                        locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 ORDER BY qty DESC",
+                        locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 " + FIFO_SQL,
                                             (it["product_id"],)).fetchall()
                         for L in locs:
                             if left <= 0:
@@ -3086,6 +3506,15 @@ class Handler(BaseHTTPRequestHandler):
                                            WHERE i.take_id=? AND i.counted_qty IS NOT NULL
                                            ORDER BY ABS(IFNULL(i.diff,0)) DESC""", (tid,)).fetchall()
                     head = ["Stocktake", "SKU", "Item", "Location", "System", "Counted", "Variance", "Reason", "Counted at"]
+                elif kind == "settlement":
+                    d = settlement_data(conn, (body.get("month") or "").strip())
+                    rows = [[r["customer"], r["skus"], r["closing_qty"], "%.3f" % r["closing_cbm"],
+                             "%.2f" % r["closing_nw"], r["avg_qty"], r["snap_days"],
+                             r["in_qty"], r["in_docs"], r["out_qty"], r["out_docs"], r["adj_docs"]]
+                            for r in d["rows"]]
+                    head = ["Customer", "SKUs", "Closing units", "Closing CBM", "Closing N.W.(kg)",
+                            "Avg units/day", "Snapshot days", "Inbound units", "Inbound docs",
+                            "Outbound units", "Outbound docs", "Adjust events"]
                 elif kind == "inventory":
                     rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
                                              JOIN products p ON p.id=st.product_id WHERE st.qty>0 ORDER BY p.sku""").fetchall()
@@ -3096,7 +3525,11 @@ class Handler(BaseHTTPRequestHandler):
                                              ORDER BY m.id DESC""").fetchall()
                     head = ["Time", "Type", "SKU", "Qty", "Location", "Reference"]
                 content = _csv_bytes([list(r) for r in rows], head).decode("utf-8-sig")
-                fn = "%s_%s.csv" % (kind, datetime.now().strftime("%Y%m%d_%H%M%S"))
+                if kind == "settlement":
+                    fn = "settlement_%s_%s.csv" % ((body.get("month") or now()[:7]),
+                                                   datetime.now().strftime("%Y%m%d_%H%M%S"))
+                else:
+                    fn = "%s_%s.csv" % (kind, datetime.now().strftime("%Y%m%d_%H%M%S"))
                 cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at)
                                       VALUES(?,?,?,'Done',?,?,?)""",
                                    (kind, fn, len(rows), content, user["username"], now()))
@@ -3508,8 +3941,8 @@ class Handler(BaseHTTPRequestHandler):
                         if need <= 0:
                             continue
                         left = need
-                        locs = conn.execute("""SELECT location, qty FROM stock WHERE product_id=? AND qty>0
-                                               ORDER BY qty DESC""", (it["product_id"],)).fetchall()
+                        locs = conn.execute("""SELECT location, qty FROM stock WHERE product_id=? AND qty>0 """ + FIFO_SQL,
+                                            (it["product_id"],)).fetchall()
                         for L in locs:
                             if left <= 0:
                                 break
