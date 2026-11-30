@@ -114,8 +114,14 @@
       });
       await S.scanner.start({ facingMode: 'environment' },
         {
-          fps: 10,
-          // 整帧高清：一维码不裁框才认得出
+          fps: 8,
+          // 宽扁取景框：一维码横放也留够余量；比整屏更容易对上焦
+          qrbox: (vw, vh) => {
+            const w = Math.min(vw * 0.92, 640);
+            const h = Math.min(vh * 0.5, 260);
+            return { width: Math.round(w), height: Math.round(h) };
+          },
+          aspectRatio: 1.777,
           videoConstraints: {
             facingMode: 'environment',
             width: { ideal: 1920 }, height: { ideal: 1080 },
@@ -124,6 +130,7 @@
           disableFlip: true,
         },
         onDecoded, () => {});
+      applyTrackTuning();
     } catch (e) {
       toast('相机打不开，请允许使用相机或用输入框', 'err');
     }
@@ -157,6 +164,43 @@
       toast('这张图里没认出条码，靠近一点重拍', 'err');
     }
   });
+
+
+  /* ---------- 摄像头微调：自动对焦 / 数字变焦 / 手电 ---------- */
+  const CamState = { zoom: 1, torch: false, caps: null };
+  async function applyTrackTuning() {
+    try {
+      const v = document.querySelector('#reader video');
+      const stream = v && v.srcObject;
+      const track = stream && stream.getVideoTracks()[0];
+      if (!track) return;
+      CamState.track = track;
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      CamState.caps = caps;
+      if (caps.focusMode && caps.focusMode.includes('continuous')) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+      }
+      if (caps.zoom) {
+        const z = Math.min(Math.max(2, caps.zoom.min), caps.zoom.max);
+        try { await track.applyConstraints({ advanced: [{ zoom: z }] }); CamState.zoom = z; } catch (e) {}
+      }
+    } catch (e) {}
+  }
+  async function toggleTorch() {
+    const t = CamState.track; if (!t) return;
+    try {
+      CamState.torch = !CamState.torch;
+      await t.applyConstraints({ advanced: [{ torch: CamState.torch }] });
+    } catch (e) { toast('这台手机不支持手电', 'err'); }
+  }
+  async function cycleZoom() {
+    const t = CamState.track, caps = CamState.caps; if (!t || !caps || !caps.zoom) return;
+    const next = CamState.zoom >= 3 ? 1 : Math.min(3, Math.round(CamState.zoom + 1));
+    try { await t.applyConstraints({ advanced: [{ zoom: next }] }); CamState.zoom = next; toast('变焦 ' + next + '×'); } catch (e) {}
+  }
+  const torchBtn = $('camTorch'), zoomBtn = $('camZoom');
+  if (torchBtn) torchBtn.addEventListener('click', toggleTorch);
+  if (zoomBtn) zoomBtn.addEventListener('click', cycleZoom);
 
   async function closeCam() {
     $('camOverlay').classList.add('hidden');

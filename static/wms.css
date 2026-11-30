@@ -252,3 +252,65 @@ table.wt{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px}
 .umi{border-bottom:1px solid #f4f7fa}
 .umi:last-child{border-bottom:none}
 .usermenu .usub .umi{padding-left:26px;border-bottom:none;color:#334155}
+
+/* ================= Theme: Indigo console (de-EverOn) ================= */
+:root{
+  --brand:#4f46e5; --brand-d:#4338ca; --brand-l:#eef2ff;
+  --green:#4f46e5; --green-d:#4338ca; --green-l:#eef2ff;
+  --side:#1b2434; --side-2:#243349; --side-active:#312e81;
+  --ink:#111827; --muted:#64748b; --line:#e2e8f0; --bg:#f6f8fc;
+  --amber:#d97706; --amber-l:#fff7ed; --blue:#2563eb; --blue-l:#eff6ff;
+  --red:#dc2626; --red-l:#fef2f2;
+}
+.side{background:linear-gradient(180deg,#1b2434,#1a2233 55%,#202b3d)}
+.side-foot{border-top-color:#2c3a50}
+.msub a.active{background:rgba(79,70,229,.28);color:#fff}
+.msub a.active:after{display:none}
+.msub a.active:before{content:"";position:absolute;left:8px;top:9px;bottom:9px;width:3px;border-radius:3px;background:#a5b4fc}
+.msub a{padding-left:38px}
+.mhead:hover{background:#233047}
+
+/* page header: light card instead of full-bleed colour bar */
+.page-head{background:#fff;color:var(--ink);border-bottom:1px solid var(--line);padding:16px 22px 15px 25px;position:relative}
+.page-head:before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:4px;border-radius:0 4px 4px 0;background:var(--brand)}
+.page-head h1{font-size:18px;font-weight:650;letter-spacing:-.2px}
+.page-head .ha .btn-o{border-color:#cbd5e1;color:#334155}
+.page-head .ha .btn-o:hover{background:#f1f5f9;border-color:#94a3b8}
+.page-head .ha .btn-solid{background:var(--brand);border-color:var(--brand);color:#fff}
+.page-head .ha .btn-solid:hover{background:var(--brand-d)}
+
+/* tabs: underline style, no card look */
+.topbar{height:48px;background:#fff}
+.tab{margin-top:0;border-radius:0;border:none;border-bottom:2px solid transparent;color:#64748b;padding:0 13px}
+.tab.active,.tab:not(.active){border-radius:0;border:none;border-bottom:2px solid transparent}
+.tab.active{color:var(--brand);border-bottom-color:var(--brand);background:transparent}
+.tab:hover{background:#f8fafc}
+.tab{border-right:1px solid #eef2f6}
+
+/* accent buttons & pills */
+.btn-green{background:var(--brand);border-color:var(--brand)}
+.btn-green:hover{background:var(--brand-d)}
+.pill.green{background:#eef2ff;color:#3730a3}
+.pill.blue{background:#eff6ff;color:#1d4ed8}
+.selbar{background:#f5f3ff;border-top-color:#e0e7ff;color:#4338ca}
+.circle{background:#e0e7ff;color:#4338ca}
+.siteid{color:var(--brand)}
+.pst{background:var(--brand)}
+.avatar{background:var(--brand)}
+.pg button.on{border-color:var(--brand);color:var(--brand)}
+.pg button.on{background:#eef2ff}
+.f-item input:focus,.f-item select:focus{border-color:var(--brand)}
+.scan-card{border-top-color:var(--brand)}
+.scan-card .go{background:var(--brand)}
+.desk-tile.wms .ico{background:#eef2ff}
+.desk-tile.wms b{color:#4338ca}
+.desk-dual{border-color:var(--brand);color:#312e81}
+.desk-dual:hover{background:#eef2ff}
+.desk-status .on2{background:var(--brand)}
+.login-btn{background:var(--brand)}
+.login-btn:hover{background:var(--brand-d)}
+.login-brand b{color:#a5b4fc}
+.login-card input:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(79,70,229,.2)}
+.ubox:hover{background:#eef2f7}
+.drawer h3{background:#1b2434}
+.tab .x:hover{color:#4f46e5}

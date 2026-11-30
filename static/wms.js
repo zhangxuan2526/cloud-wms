@@ -78,12 +78,14 @@ document.querySelectorAll('.desk-tile,.desk-dual').forEach(el => el.addEventList
 const MENU = [
   { key: 'master', label: 'Master Data', icon: '🗂', items: [{ k: 'item', t: 'Item' }, { k: 'location', t: 'Location' }] },
   { key: 'inbound', label: 'Inbound', icon: '📥', items: [{ k: 'asn', t: 'ASN' }] },
+  { key: 'quality', label: 'Quality', icon: '🔎', items: [{ k: 'qc', t: 'QC Check' }, { k: 'defect', t: 'Defect Stock' }] },
   { key: 'outbound', label: 'Outbound', icon: '📤', items: [{ k: 'order', t: 'Order' }, { k: 'pool', t: 'Order Pool' }, { k: 'batch', t: 'Batch' }, { k: 'pick', t: 'Pick Confirm' }, { k: 'pack', t: 'Pack' }, { k: 'freight', t: 'Freight Load' }] },
-  { key: 'inventory', label: 'Inventory', icon: '📦', items: [{ k: 'invq', t: 'Inventory Query' }, { k: 'invlog', t: 'Inventory Log' }] },
+  { key: 'inventory', label: 'Inventory', icon: '📦', items: [{ k: 'invq', t: 'Inventory Query' }, { k: 'invlog', t: 'Inventory Log' }, { k: 'stocktake', t: 'Stocktake' }] },
   { key: 'return', label: 'Return', icon: '↩', items: [{ k: 'ret', t: 'Return Record' }] },
   { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
+  { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }] },
 ];
-const TITLES = { home: 'Home', item: 'Item', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
+const TITLES = { home: 'Home', item: 'Item', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', users: 'User', audit: 'Audit Log' };
 
 function renderMenu() {
   const q = ($('#menuSearch').value || '').toLowerCase();
@@ -114,6 +116,7 @@ function paintTabs() {
       ${TITLES[t]}<span class="x" data-close="${t}">✕</span></div>`).join('');
 }
 function go(k, keep) {
+  if (k === 'scan') { window.open('/w', '_blank'); return; }
   if (!TITLES[k]) k = 'home';
   if (!keep) {
     if (!S.tabs.includes(k)) S.tabs.push(k);
@@ -915,7 +918,8 @@ async function asnDrawer(id) {
         <td class="num">${num(i.expected_qty)}</td><td class="num">${num(i.received_qty)}</td><td class="num">${num(i.on_hand)}</td></tr>`).join('')}</tbody></table>
     <div class="field" style="margin-top:16px"><span>Put-away location</span><input id="asnLoc" value="A-01-01"></div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Close</button>
-     ${a.status !== 'closed' ? `<button class="btn-green" data-act="receiveAll" data-id="${id}">Receive All</button>` : ''}`);
+     ${a.status !== 'closed' ? `<button class="btn-ghost" data-act="receiveAll" data-id="${id}">Receive All</button>` : ''}
+     <button class="btn-green" data-act="qcForAsn" data-id="${id}">QC Check</button>`);
 }
 
 async function batchDrawer(id) {
@@ -1057,7 +1061,7 @@ function newUserDrawer() {
 const ACT = {
   closeDrawer: () => closeDrawer(),
   reset: (el) => { const p = el.dataset.page; S.q[p] = {}; document.querySelectorAll('#page [data-f]').forEach(i => i.value = ''); openPage(p); },
-  search: (el) => { const p = el.dataset.page; S.q[p] = readFilters(); S.tp[TABLE_OF[p] || p] && (S.tp[TABLE_OF[p] || p].page = 1); openPage(p); },
+  search: (el) => { const p = el.dataset.page; S.q[p] = readFilters(); if (S.tp[p]) S.tp[p].page = 1; openPage(p); },
   more: () => { const m = $('#page .more-row'); if (m) m.classList.toggle('hidden'); else toast('No additional filters'); },
   export: (el) => doExport(el.dataset.kind),
   pg: (el) => { const t = el.dataset.t; S.tp[t].page = Number(el.dataset.p); openPage(S.cur); },
@@ -1284,8 +1288,281 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (e.target.id === 'pickInput') { e.preventDefault(); ACT.loadPick(); }
   if (e.target.id === 'packInput') { e.preventDefault(); ACT.loadPack(); }
+  if (e.target.id === 'stSku') { e.preventDefault(); ACT.stPrefill(); }
+  if (e.target.id === 'stQty') { e.preventDefault(); ACT.stCount({ dataset: { id: (S.takeTask && S.takeTask.data.id) || '' } }); }
   if (e.target.closest('#page .filters')) { e.preventDefault(); ACT.search({ dataset: { page: S.cur } }); }
 });
 
 /* boot */
 boot();
+
+/* ================= QC · Defect · Stocktake pages ================= */
+Object.assign(PAGES, {
+  async qc() {
+    const d = await api('/api/wms/qc');
+    const q = S.q.qc || {};
+    const rows = filt(d.data, q, [
+      ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase()) || (r.no || '').toLowerCase().includes(v.toLowerCase())],
+      ['defect', (r, v) => (r.defect_type || '') === v],
+    ]);
+    let h = head('QC Check', `<button class="btn-o" data-act="export" data-kind="qc">⬇ Export</button>
+      <button class="btn-solid" data-act="newQc">＋ New QC Check</button>`);
+    h += filterBar([
+      fText('QC # / SKU', 'sku', 'Fuzzy search', 170),
+      fSel('Defect Type', 'defect', ['- All -', 'colour', 'stain', 'hole', 'size', 'trim', 'unspecified']),
+    ], 'qc');
+    h += table({
+      id: 'qc', rows, key: 'id', select: true, selLabel: 'QC records selected',
+      cols: [
+        { t: 'QC #', k: 'no', render: r => `<b>${esc(r.no)}</b>` },
+        { t: 'ASN', k: 'asn_no', render: r => r.asn_no ? `<span class="link" data-act="asnDetail" data-id="${r.asn_id}">${esc(r.asn_no)}</span>` : '-' },
+        { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
+        { t: 'Checked', k: 'qty_checked', cls: 'num', render: r => num(r.qty_checked) },
+        { t: 'Pass', k: 'qty_pass', cls: 'num', render: r => `<b style="color:#047857">${num(r.qty_pass)}</b>` },
+        { t: 'Fail', k: 'qty_fail', cls: 'num', render: r => `<b style="color:#b91c1c">${num(r.qty_fail)}</b>` },
+        { t: 'Defect', k: 'defect_type', render: r => r.qty_fail ? `<span class="pill red">${esc(r.defect_type || 'unspecified')}</span>` : '-' },
+        { t: 'Location', k: 'location', render: r => esc(r.location || '-') },
+        { t: 'Inspector', k: 'inspector', render: r => esc(r.inspector || '-') },
+        { t: 'Date', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
+      ],
+      actions: r => `<button class="kebab" data-act="kebab" data-t="qc">⋮</button>`,
+    });
+    return h;
+  },
+
+  async defect() {
+    const d = await api('/api/wms/defects');
+    const q = S.q.defect || {};
+    const rows = filt(d.data, q, [['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase())]]);
+    let h = head('Defect Stock', `<button class="btn-o" data-act="export" data-kind="defect">⬇ Export</button>`);
+    h += filterBar([fText('SKU', 'sku', 'Fuzzy search', 180)], 'defect');
+    h += table({
+      id: 'defect', rows, key: 'id', select: true, selLabel: 'defect lines selected',
+      cols: [
+        { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
+        { t: 'Item', k: 'name', render: r => `${esc(r.name)}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
+        { t: 'Qty', k: 'qty', cls: 'num', render: r => `<b>${num(r.qty)}</b>` },
+        { t: 'Defect Type', k: 'defect_type', render: r => `<span class="pill red">${esc(r.defect_type || 'unspecified')}</span>` },
+        { t: 'Source', k: 'source_no', render: r => esc(r.source_no || '-') },
+        { t: 'Status', k: 'status', render: r => statusPill(r.status === 'open' ? 'Open' : r.status) },
+        { t: 'Received', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
+      ],
+      actions: r => `<button class="kebab" data-act="kebabDefect" data-id="${r.id}">⋮</button>`,
+    });
+    return h;
+  },
+
+  async stocktake() {
+    if (S.takeTask) return stocktakeCountView();
+    const d = await api('/api/wms/stocktakes');
+    let h = head('Stocktake', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>
+      <button class="btn-solid" data-act="newTake">＋ New Stocktake</button>`);
+    h += filterBar([fSel('Type', 'type', ['- All -', 'cycle', 'full']), fSel('Status', 'status', ['- All -', 'counting', 'review', 'closed', 'cancelled'])], 'stocktake');
+    const q = S.q.stocktake || {};
+    const rows = filt(d.data, q, [['type', (r, v) => r.type === v], ['status', (r, v) => r.status === v]]);
+    h += table({
+      id: 'stocktake', rows, key: 'id', select: true, selLabel: 'stocktakes selected',
+      cols: [
+        { t: 'Stocktake #', k: 'no', render: r => `<span class="link" data-act="takeOpen" data-id="${r.id}">${esc(r.no)}</span>` },
+        { t: 'Type', k: 'type', render: r => `<span class="pill ${r.type === 'full' ? 'violet' : 'blue'}">${esc(r.type)}</span>` },
+        { t: 'Scope', k: 'scope_location', render: r => r.type === 'full' ? 'Whole warehouse' : esc(r.scope_location || '-') },
+        { t: 'Lines', k: 'lines', cls: 'num', render: r => num(r.lines) },
+        { t: 'Counted', k: 'counted', cls: 'num', render: r => `${num(r.counted)} / ${num(r.lines)}` },
+        { t: 'Variance', k: 'diff_qty', cls: 'num', render: r => Number(r.diff_qty) ? `<b style="color:#b45309">${num(r.diff_qty)}</b>` : '0' },
+        { t: 'Status', k: 'status', render: r => statusPill(r.status) },
+        { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
+      ],
+      actions: r => `<button class="kebab" data-act="kebabTake" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="takeOpen" data-id="${r.id}">›</span>`,
+    });
+    return h;
+  },
+});
+
+async function stocktakeCountView() {
+  const t = S.takeTask;
+  const st = t.data;
+  const lines = t.items || [];
+  const counted = lines.filter(i => i.counted_qty !== null && i.counted_qty !== undefined).length;
+  const variance = lines.reduce((a, i) => a + (i.diff ? Math.abs(i.diff) : 0), 0);
+  const editable = st.status === 'counting';
+  let h = head('Stocktake · ' + esc(st.no), `
+    <button class="btn-o" data-act="takeClose">Back</button>
+    ${st.status === 'review' ? `<button class="btn-solid" data-act="takeApprove" data-id="${st.id}">Approve & Post</button>` : ''}
+    ${st.status === 'counting' ? `<button class="btn-solid" data-act="takeSubmit" data-id="${st.id}">Submit for Review</button>` : ''}
+    ${['counting', 'review'].includes(st.status) ? `<button class="btn-o" data-act="takeCancel" data-id="${st.id}">Cancel</button>` : ''}`);
+  h += `<div style="padding:16px 22px">
+    <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;display:flex;gap:34px;align-items:center;flex-wrap:wrap">
+      <div><div style="font-size:11.5px;color:#64748b">Type</div><b>${esc(st.type)}</b></div>
+      <div><div style="font-size:11.5px;color:#64748b">Scope</div><b>${st.type === 'full' ? 'Whole warehouse' : esc(st.scope_location || '-')}</b></div>
+      <div><div style="font-size:11.5px;color:#64748b">Progress</div><b>${counted} / ${lines.length}</b></div>
+      <div><div style="font-size:11.5px;color:#64748b">Variance</div><b style="color:${variance ? '#b45309' : '#047857'}">${variance}</b></div>
+      <div style="margin-left:auto">${statusPill(st.status)}</div>
+    </div>`;
+  if (editable) {
+    h += `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-top:12px;display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+      <div class="f-item"><label>Scan / Type SKU</label><input id="stSku" placeholder="SPU-1001-01" style="min-width:220px"></div>
+      <div class="f-item"><label>Counted qty</label><input id="stQty" type="number" min="0" value="0" style="width:120px"></div>
+      <button class="btn-green" data-act="stCount" data-id="${st.id}">Save Count</button>
+      <span style="font-size:12px;color:#64748b">Scan with a PDA / phone camera on the Scan Workstation, or type the SKU.</span>
+    </div>`;
+  }
+  h += `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:12px;overflow:hidden">
+    <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Location</th><th class="num">System</th><th class="num">Counted</th><th class="num">Variance</th><th>Counted At</th></tr></thead><tbody>
+    ${lines.length ? lines.map(i => {
+      const has = i.counted_qty !== null && i.counted_qty !== undefined;
+      const diff = has ? (i.diff || 0) : null;
+      return `<tr><td>${esc(i.sku)}</td><td>${esc(i.name)}<div class="sub">${esc([i.color, i.size].filter(Boolean).join(' / '))}</div></td>
+        <td>${esc(i.location)}</td><td class="num">${num(i.system_qty)}</td>
+        <td class="num">${has ? `<b>${num(i.counted_qty)}</b>` : '<span style="color:#94a3b8">-</span>'}</td>
+        <td class="num">${has ? (diff === 0 ? '<span style="color:#047857">0</span>' : `<b style="color:${diff > 0 ? '#047857' : '#b91c1c'}">${diff > 0 ? '+' : ''}${num(diff)}</b>`) : '<span style="color:#94a3b8">-</span>'}</td>
+        <td class="sub" style="font-size:11.5px">${esc(fmtDate(i.counted_at) || '-')}</td></tr>`;
+    }).join('') : '<tr><td colspan="7" class="empty">No lines in scope</td></tr>'}
+    </tbody></table></div></div>`;
+  return h;
+}
+
+async function openTake(id) {
+  const r = await api('/api/wms/stocktakes/' + id);
+  S.takeTask = { data: r.data, items: r.items || [] };
+  if (S.cur !== 'stocktake') { S.cur = 'stocktake'; if (!S.tabs.includes('stocktake')) S.tabs.push('stocktake'); paintTabs(); renderMenu(); }
+  await openPage('stocktake');
+}
+
+/* ---------- QC drawer ---------- */
+async function newQcDrawer(preselect) {
+  const a = await api('/api/wms/asns');
+  const list = (a.data || []);
+  const opts = list.map(x => `<option value="${x.id}">${esc(x.no)} · ${esc(x.customer || '-')} · ${esc(x.status)}</option>`).join('');
+  openDrawer('New QC Check', `
+    <div class="field"><span>ASN</span><select id="qcAsn">${opts || '<option value="">No ASN</option>'}</select></div>
+    <div class="field"><span>Inspection location</span><input id="qcLoc" value="A-01-01"></div>
+    <div style="font-weight:600;margin:14px 0 8px">Inspection lines</div>
+    <div id="qcLines"><div class="empty">Select an ASN</div></div>
+    <div style="font-size:11.5px;color:#64748b;margin-top:10px">Pass qty stays in stock. Fail qty is moved out of stock into Defect Stock automatically.</div>`,
+    `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
+     <button class="btn-green" data-act="submitQc">Post QC Result</button>`);
+  const sel = $('#qcAsn');
+  if (sel) {
+    if (preselect) sel.value = String(preselect);
+    if (sel.value) loadQcLines(sel.value);
+    sel.addEventListener('change', () => loadQcLines(sel.value));
+  }
+}
+
+async function loadQcLines(asnId) {
+  const box = $('#qcLines');
+  if (!box) return;
+  try {
+    const r = await api('/api/asns/' + asnId);
+    const items = (r.data.items || []).filter(i => i.received_qty > 0 || i.expected_qty > 0);
+    if (!items.length) { box.innerHTML = '<div class="empty">This ASN has no lines</div>'; return; }
+    box.innerHTML = `<table class="wt" style="font-size:12px"><thead><tr><th>SKU</th><th class="num">Recv</th><th class="num">Pass</th><th class="num">Fail</th><th>Defect</th></tr></thead><tbody>
+      ${items.map(i => `<tr data-sku="${esc(i.sku)}">
+        <td>${esc(i.sku)}<div class="sub">${esc([i.color, i.size].filter(Boolean).join(' / '))}</div></td>
+        <td class="num">${num(i.received_qty || i.expected_qty)}</td>
+        <td class="num"><input class="q-pass" type="number" min="0" value="${i.received_qty || i.expected_qty}" style="width:70px;border:1px solid #e2e8f0;border-radius:6px;padding:5px"></td>
+        <td class="num"><input class="q-fail" type="number" min="0" value="0" style="width:70px;border:1px solid #e2e8f0;border-radius:6px;padding:5px"></td>
+        <td><select class="q-type" style="border:1px solid #e2e8f0;border-radius:6px;padding:5px">
+          <option value="colour">colour</option><option value="stain">stain</option><option value="hole">hole</option>
+          <option value="size">size</option><option value="trim">trim</option><option value="unspecified">unspecified</option></select></td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+async function newTakeDrawer() {
+  const locs = await api('/api/wms/locations');
+  openDrawer('New Stocktake', `
+    <div class="field"><span>Type</span><select id="stType"><option value="cycle">Cycle count (by location)</option><option value="full">Full stocktake (whole warehouse)</option></select></div>
+    <div class="field"><span>Location (cycle only)</span><select id="stLoc">${(locs.data || []).map(l => `<option value="${esc(l.code)}">${esc(l.code)} · ${esc(l.descr || '')}</option>`).join('')}</select></div>
+    <div class="field"><span>Note</span><input id="stNote" placeholder="Reason / shift"></div>
+    <div style="font-size:12px;color:#64748b">While a stocktake is open the location is frozen: inbound and outbound movements are blocked until it is approved or cancelled.</div>`,
+    `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
+     <button class="btn-green" data-act="submitTake">Create & Start</button>`);
+}
+
+Object.assign(ACT, {
+  newQc: () => newQcDrawer(),
+  submitQc: async () => {
+    const asnId = Number($('#qcAsn').value) || null;
+    const lines = Array.from(document.querySelectorAll('#qcLines tbody tr[data-sku]')).map(tr => ({
+      sku: tr.dataset.sku,
+      pass: Number(tr.querySelector('.q-pass').value || 0),
+      fail: Number(tr.querySelector('.q-fail').value || 0),
+      defect_type: tr.querySelector('.q-type').value,
+    })).filter(x => x.pass + x.fail > 0);
+    try {
+      const r = await api('/api/wms/qc', { method: 'POST', body: { asn_id: asnId, location: $('#qcLoc').value.trim(), lines } });
+      closeDrawer(); clearCache(); toast('QC ' + r.data.no + ' posted · ' + r.data.fail + ' pcs to defect stock'); go('qc');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  kebabDefect: (el) => kebab(el, [
+    { label: 'Restock to good', act: 'defectRestock', data: { id: el.dataset.id } },
+    { label: 'Scrap', act: 'defectScrap', data: { id: el.dataset.id } },
+  ]),
+  defectRestock: (el) => {
+    openDrawer('Restock defect', `<div class="field"><span>Put-away location</span><input id="drLoc" value="A-01-01"></div>
+      <div style="font-size:12px;color:#64748b">Only do this after re-inspection: the units go back into sellable stock.</div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
+       <button class="btn-green" data-act="doRestock" data-id="${el.dataset.id}">Restock</button>`);
+  },
+  doRestock: async (el) => {
+    try {
+      await api('/api/wms/defects/' + el.dataset.id + '/restock', { method: 'POST', body: { location: $('#drLoc').value.trim() } });
+      closeDrawer(); clearCache(); toast('Restocked'); go('defect');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  defectScrap: async (el) => {
+    if (!confirm('Scrap these units? This cannot be undone.')) return;
+    try { await api('/api/wms/defects/' + el.dataset.id + '/scrap', { method: 'POST', body: {} }); clearCache(); toast('Scrapped'); go('defect'); }
+    catch (e) { toast(e.message, 'err'); }
+  },
+
+  newTake: () => newTakeDrawer(),
+  submitTake: async () => {
+    try {
+      const r = await api('/api/wms/stocktakes', { method: 'POST', body: { type: $('#stType').value, location: $('#stLoc').value, note: $('#stNote').value } });
+      closeDrawer(); clearCache(); toast('Stocktake ' + r.data.no + ' started · ' + r.data.lines + ' lines'); await openTake(r.data.id);
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  takeOpen: (el) => openTake(el.dataset.id),
+  takeClose: () => { S.takeTask = null; go('stocktake'); },
+  qcForAsn: (el) => { closeDrawer(); newQcDrawer(Number(el.dataset.id)); },
+  stPrefill: () => {
+    const sku = ($('#stSku').value || '').trim().toUpperCase();
+    if (!sku) return;
+    const line = ((S.takeTask && S.takeTask.items) || []).find(i => (i.sku || '').toUpperCase() === sku);
+    if (!line) { toast('SKU not in this stocktake scope: ' + sku, 'err'); return; }
+    $('#stQty').value = line.system_qty;
+    $('#stQty').focus(); $('#stQty').select();
+    toast(`${line.sku} · system ${line.system_qty} · location ${line.location}`);
+  },
+  stCount: async (el) => {
+    const sku = $('#stSku').value.trim(); const qty = Number($('#stQty').value);
+    if (!sku) return toast('Scan or type a SKU', 'warn');
+    try {
+      const r = await api('/api/wms/stocktakes/' + el.dataset.id + '/count', { method: 'POST', body: { sku, qty } });
+      toast(`${sku} · system ${r.data.system} · counted ${r.data.counted} · diff ${r.data.diff > 0 ? '+' : ''}${r.data.diff}`, r.data.diff ? 'warn' : '');
+      await openTake(el.dataset.id);
+      setTimeout(() => { const i = $('#stSku'); if (i) { i.value = ''; i.focus(); } }, 60);
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  takeSubmit: async (el) => {
+    try { await api('/api/wms/stocktakes/' + el.dataset.id + '/submit', { method: 'POST', body: {} }); toast('Submitted for review'); await openTake(el.dataset.id); clearCache(); }
+    catch (e) { toast(e.message, 'err'); }
+  },
+  takeApprove: async (el) => {
+    if (!confirm('Approve and post all variances to stock?')) return;
+    try { const r = await api('/api/wms/stocktakes/' + el.dataset.id + '/approve', { method: 'POST', body: {} }); toast('Approved · ' + r.data.fixed + ' lines adjusted'); S.takeTask = null; clearCache(); go('stocktake'); }
+    catch (e) { toast(e.message, 'err'); }
+  },
+  takeCancel: async (el) => {
+    if (!confirm('Cancel this stocktake? The location will be unfrozen.')) return;
+    try { await api('/api/wms/stocktakes/' + el.dataset.id + '/cancel', { method: 'POST', body: {} }); toast('Cancelled'); S.takeTask = null; clearCache(); go('stocktake'); }
+    catch (e) { toast(e.message, 'err'); }
+  },
+  kebabTake: (el) => kebab(el, [
+    { label: 'Open', act: 'takeOpen', data: { id: el.dataset.id } },
+    ...(el.dataset.status === 'counting' ? [{ label: 'Submit for review', act: 'takeSubmit', data: { id: el.dataset.id } }] : []),
+    ...(el.dataset.status === 'review' ? [{ label: 'Approve & post', act: 'takeApprove', data: { id: el.dataset.id } }] : []),
+  ]),
+});

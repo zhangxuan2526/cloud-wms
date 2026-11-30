@@ -107,7 +107,11 @@
 <div id="camOverlay" class="overlay hidden">
   <div class="cam-head">
     <span id="camTitle">扫码</span>
-    <button id="camClose" class="link light">关闭</button>
+    <span style="display:flex;gap:8px">
+      <button id="camTorch" class="link light">手电</button>
+      <button id="camZoom" class="link light">2×</button>
+      <button id="camClose" class="link light">关闭</button>
+    </span>
   </div>
   <div id="reader"></div>
   <p class="cam-tip">把条码放进框内，识别后会自动带出商品</p>

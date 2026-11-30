@@ -600,3 +600,25 @@ Outbound Orders / Reports / Audit log，**默认语言改成英文**（右上角
 新增接口全在 `/api/wms/*` 前缀下（home / items / locations / asns / orders / orders/<id>/allocate / pool / batches / batches/<id>/{pick,pack} / loads / loads/<id>/depart / inventory / logs / returns / returns/<id>/review / exports / exports/<id>/file）。
 
 作业链路：下单 → Allocate → Run Batching → Pick Done → Pack Done → Create Load → Depart（Depart 时才真正扣减库存并写流水）。
+
+## 第十七节 · 靛蓝主题 / 质检 QC / 盘点 / 扫码入口
+
+**主题**：控制台改为靛蓝（`#4f46e5`）配色，页头由通栏绿条改为白底 + 左侧色条，标签页改为下划线式，侧栏选中改为左侧细亮条，与 EverOn 视觉区分。
+
+**质检 QC**（Quality 菜单）
+- 新表 `qc_records`、`defect_stock`
+- `GET /api/wms/qc`、`GET /api/wms/defects`
+- `POST /api/wms/qc`：按 ASN 逐行录 pass / fail，fail 部分自动从库存扣出并转入不良品库（跨库位会自动找有货的库位扣）
+- `POST /api/wms/defects/<id>/restock`（重新入库）、`/scrap`（报废）
+- ASN 抽屉里可直接点「QC Check」带出该 ASN 的收货行
+
+**盘点 Stocktake**（Inventory 菜单）
+- 新表 `stocktakes`、`stocktake_items`
+- `GET|POST /api/wms/stocktakes`、`GET /api/wms/stocktakes/<id>`
+- `POST /api/wms/stocktakes/<id>/count`（扫码/输 SKU + 实盘数）
+- `POST .../submit`（提交复核）→ `.../approve`（差异落库，写 adjust 流水）→ `.../cancel`
+- 盘点期间库位冻结：`move_stock` 会拦截该库位出入库（`loc_frozen`）
+
+**扫码**
+- 侧栏新增 Scan Station，点开在新标签进入 `/w` 工人作业页
+- 扫码参数改为宽扁取景框 `qrbox` + `aspectRatio 1.777` + fps 8 + 连续对焦 + 自动 2× 变焦；相机层新增「手电 / 2×」按钮

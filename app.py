@@ -235,6 +235,28 @@ def migrate(conn):
         received_at TEXT,
         reviewed_at TEXT,
         created_by TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS qc_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT, asn_id INTEGER, sku TEXT, qty_checked INTEGER DEFAULT 0,
+        qty_pass INTEGER DEFAULT 0, qty_fail INTEGER DEFAULT 0,
+        defect_type TEXT, note TEXT, location TEXT, status TEXT DEFAULT 'passed',
+        inspector TEXT, created_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS defect_stock (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        qty INTEGER DEFAULT 0,
+        defect_type TEXT, source_no TEXT, note TEXT,
+        status TEXT DEFAULT 'open', created_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stocktakes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE, type TEXT, scope_location TEXT, status TEXT DEFAULT 'counting',
+        note TEXT, total_lines INTEGER DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL,
+        submitted_at TEXT, closed_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stocktake_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        take_id INTEGER, product_id INTEGER, location TEXT,
+        system_qty INTEGER DEFAULT 0, counted_qty INTEGER, diff INTEGER,
+        counted_at TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS exports (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT,
@@ -464,6 +486,11 @@ MSG = {
         "adjust_ok": "库存已调整：{name} {before} → {after}（{diff}）",
         "adjust_same": "库存没有变化（{qty}），未生成调整记录",
         "adjust_qty_bad": "实际库存必须是不小于 0 的整数",
+        "loc_frozen": "该库位正在盘点中，暂时不能出入库",
+        "qc_need_lines": "请至少填写一行质检数量",
+        "take_missing": "盘点单不存在",
+        "take_sku_missing": "这个 SKU 不在本次盘点范围内",
+        "defect_missing": "不良品记录已处理",
         "adjust_no_product": "找不到商品「{sku}」，请用款号/SKU，或在出入库页面输入款式名搜索",
         "admin_edit": "只有管理员可以修改商品",
         "admin_del": "只有管理员可以删除商品",
@@ -524,6 +551,11 @@ MSG = {
         "adjust_ok": "Stock adjusted: {name} {before} → {after} ({diff})",
         "adjust_same": "No change in stock ({qty}); no record created",
         "adjust_qty_bad": "Actual stock must be an integer >= 0",
+        "loc_frozen": "This location is frozen by an open stocktake",
+        "qc_need_lines": "Enter at least one QC line",
+        "take_missing": "Stocktake not found",
+        "take_sku_missing": "This SKU is not in the stocktake scope",
+        "defect_missing": "Defect record already handled",
         "adjust_no_product": "Product \"{sku}\" not found. Use a style code / SKU, or search the style name on the inbound/outbound page",
         "admin_edit": "Only an admin can edit products",
         "admin_del": "Only an admin can delete products",
@@ -648,6 +680,11 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="",
     conn = db()
     try:
         conn.execute("BEGIN IMMEDIATE")
+        frozen = conn.execute("""SELECT 1 FROM stocktakes WHERE status IN ('counting','review')
+                                  AND (type='full' OR scope_location=?) LIMIT 1""", (location,)).fetchone()
+        if frozen:
+            conn.execute("ROLLBACK")
+            raise BizError("loc_frozen")
         p = conn.execute("""SELECT * FROM products
                           WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
                          (sku, sku)).fetchone()
@@ -836,6 +873,222 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": tr(self.lang(), "server_error", err=e)}, 500)
 
     # ---------- GET ----------
+    # ================= QC / 盘点 API =================
+    def wms_qc_get(self, path, qs, user):
+        if not path.startswith("/api/wms/qc") and not path.startswith("/api/wms/defects") \
+           and not path.startswith("/api/wms/stocktakes"):
+            return False
+        conn = db()
+        try:
+            if path == "/api/wms/qc":
+                rows = conn.execute("""
+                    SELECT q.*, IFNULL(a.no,'') asn_no FROM qc_records q
+                    LEFT JOIN asns a ON a.id=q.asn_id ORDER BY q.id DESC LIMIT 500""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/defects":
+                rows = conn.execute("""
+                    SELECT d.*, p.sku, p.name, p.color, p.size FROM defect_stock d
+                    JOIN products p ON p.id=d.product_id
+                    WHERE d.qty>0 ORDER BY d.id DESC""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/stocktakes":
+                rows = conn.execute("""
+                    SELECT s.*, (SELECT COUNT(*) FROM stocktake_items i WHERE i.take_id=s.id) lines,
+                      (SELECT COUNT(*) FROM stocktake_items i WHERE i.take_id=s.id AND i.counted_qty IS NOT NULL) counted,
+                      (SELECT IFNULL(SUM(ABS(diff)),0) FROM stocktake_items i WHERE i.take_id=s.id) diff_qty
+                    FROM stocktakes s ORDER BY s.id DESC""").fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            m = re.match(r"^/api/wms/stocktakes/(\d+)$", path)
+            if m:
+                tid = int(m.group(1))
+                t = conn.execute("SELECT * FROM stocktakes WHERE id=?", (tid,)).fetchone()
+                if not t:
+                    raise BizError("take_missing")
+                items = conn.execute("""
+                    SELECT i.*, p.sku, p.name, p.color, p.size, p.barcode
+                    FROM stocktake_items i JOIN products p ON p.id=i.product_id
+                    WHERE i.take_id=? ORDER BY i.location, p.sku""", (tid,)).fetchall()
+                return self.send_json({"ok": True, "data": dict(t), "items": [dict(x) for x in items]}) or True
+        finally:
+            conn.close()
+
+    def wms_qc_post(self, path, body, user):
+        if not path.startswith("/api/wms/qc") and not path.startswith("/api/wms/defects") \
+           and not path.startswith("/api/wms/stocktakes"):
+            return False
+
+        if path == "/api/wms/qc":
+            lines = [x for x in (body.get("lines") or []) if int(x.get("pass") or 0) + int(x.get("fail") or 0) > 0]
+            if not lines:
+                raise BizError("qc_need_lines")
+            loc = (body.get("location") or "").strip()
+            if not loc:
+                raise BizError("need_location")
+            conn = db()
+            try:
+                no = doc_no(conn, "qc_records", "no", "QC-", 4)
+                asn_id = body.get("asn_id") or None
+                done = 0
+                for i, ln in enumerate(lines):
+                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'",
+                                     ((ln.get("sku") or "").strip(),)).fetchone()
+                    if not p:
+                        raise BizError("product_not_found", sku=ln.get("sku"))
+                    qpass = int(ln.get("pass") or 0)
+                    qfail = int(ln.get("fail") or 0)
+                    dno = no if i == 0 else "%s-%d" % (no, i + 1)
+                    conn.execute("""INSERT INTO qc_records(no,asn_id,sku,qty_checked,qty_pass,qty_fail,defect_type,note,location,status,inspector,created_at)
+                                    VALUES(?,?,?,?,?,?,?,?,?, 'passed', ?, ?)""",
+                                 (dno, asn_id, p["sku"], qpass + qfail, qpass, qfail,
+                                  (ln.get("defect_type") or "").strip(), (ln.get("note") or "").strip(),
+                                  loc, user["username"], now()))
+                    if qfail > 0:
+                        left = qfail
+                        spots = [loc] + [r["location"] for r in conn.execute(
+                            "SELECT location FROM stock WHERE product_id=? AND qty>0 AND location<>? ORDER BY qty DESC",
+                            (p["id"], loc))]
+                        for L in spots:
+                            if left <= 0:
+                                break
+                            row = conn.execute("SELECT qty FROM stock WHERE product_id=? AND location=?",
+                                               (p["id"], L)).fetchone()
+                            have = row["qty"] if row else 0
+                            take = min(left, have)
+                            if take <= 0:
+                                continue
+                            conn.commit()
+                            move_stock(user, "outbound", p["sku"], L, take, "", "QC reject " + dno,
+                                       reference_no=dno, channel="qc")
+                            left -= take
+                        if left > 0:
+                            raise BizError("insufficient", name=p["name"], loc=loc,
+                                           have=qfail - left, unit=p["unit"], want=qfail)
+                        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,status,created_at)
+                                        VALUES(?,?,?,?,?, 'open', ?)""",
+                                     (p["id"], qfail, (ln.get("defect_type") or "unspecified").strip(),
+                                      dno, (ln.get("note") or "").strip(), now()))
+                    done += qfail
+                audit(conn, user, "qc", "qc", 0, "%s pass lines=%d fail=%d" % (no, len(lines), done))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"no": no, "fail": done}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/defects/(\d+)/(scrap|restock)$", path)
+        if m:
+            did, act = int(m.group(1)), m.group(2)
+            conn = db()
+            try:
+                d = conn.execute("SELECT * FROM defect_stock WHERE id=?", (did,)).fetchone()
+                if not d or d["qty"] <= 0:
+                    raise BizError("defect_missing")
+                p = conn.execute("SELECT * FROM products WHERE id=?", (d["product_id"],)).fetchone()
+                if act == "restock":
+                    loc = (body.get("location") or "").strip()
+                    if not loc:
+                        raise BizError("need_location")
+                    conn.commit()
+                    move_stock(user, "inbound", p["sku"], loc, d["qty"], "", "Restock from defect",
+                               reference_no="DEF-%d" % did, channel="qc")
+                    conn.execute("UPDATE defect_stock SET qty=0, status='restocked' WHERE id=?", (did,))
+                    audit(conn, user, "restock", "defect", did, "%s x%d" % (p["sku"], d["qty"]))
+                else:
+                    conn.execute("UPDATE defect_stock SET qty=0, status='scrapped' WHERE id=?", (did,))
+                    audit(conn, user, "scrap", "defect", did, "%s x%d" % (p["sku"], d["qty"]))
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/stocktakes":
+            typ = (body.get("type") or "cycle").strip()
+            loc = (body.get("location") or "").strip()
+            if typ == "cycle" and not loc:
+                raise BizError("need_location")
+            conn = db()
+            try:
+                no = doc_no(conn, "stocktakes", "no", "ST-", 4)
+                cur = conn.execute("""INSERT INTO stocktakes(no,type,scope_location,status,note,created_by,created_at)
+                                      VALUES(?,?,?,'counting',?,?,?)""",
+                                   (no, typ, loc, (body.get("note") or "").strip(), user["username"], now()))
+                tid = cur.lastrowid
+                if typ == "cycle":
+                    rows = conn.execute("""SELECT st.product_id, st.location, st.qty FROM stock st
+                                           WHERE st.location=? AND st.qty>0""", (loc,)).fetchall()
+                else:
+                    rows = conn.execute("SELECT product_id, location, qty FROM stock WHERE qty>0").fetchall()
+                for r in rows:
+                    conn.execute("""INSERT INTO stocktake_items(take_id,product_id,location,system_qty)
+                                    VALUES(?,?,?,?)""", (tid, r["product_id"], r["location"], r["qty"]))
+                conn.execute("UPDATE stocktakes SET total_lines=? WHERE id=?",
+                             (len(rows), tid))
+                audit(conn, user, "create", "stocktake", tid, "%s %s lines=%d" % (no, typ, len(rows)))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": tid, "no": no, "lines": len(rows)}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/stocktakes/(\d+)/(count|submit|approve|cancel)$", path)
+        if m:
+            tid, act = int(m.group(1)), m.group(2)
+            conn = db()
+            try:
+                t = conn.execute("SELECT * FROM stocktakes WHERE id=?", (tid,)).fetchone()
+                if not t:
+                    raise BizError("take_missing")
+                if act == "count":
+                    sku = (body.get("sku") or "").strip()
+                    qty = int(body.get("qty") if body.get("qty") is not None else -1)
+                    if not sku or qty < 0:
+                        raise BizError("bad_request")
+                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'", (sku,)).fetchone()
+                    if not p:
+                        raise BizError("product_not_found", sku=sku)
+                    it = conn.execute("""SELECT * FROM stocktake_items WHERE take_id=? AND product_id=?
+                                         ORDER BY id LIMIT 1""", (tid, p["id"])).fetchone()
+                    if not it:
+                        raise BizError("take_sku_missing", sku=sku)
+                    conn.execute("""UPDATE stocktake_items SET counted_qty=?, diff=?-system_qty, counted_at=?
+                                    WHERE id=?""", (qty, qty, now(), it["id"]))
+                    audit(conn, user, "count", "stocktake", tid, "%s=%d" % (p["sku"], qty))
+                    conn.commit()
+                    return self.send_json({"ok": True, "data": {"system": it["system_qty"], "counted": qty,
+                                                                "diff": qty - it["system_qty"]}}) or True
+                if act == "submit":
+                    conn.execute("UPDATE stocktakes SET status='review', submitted_at=? WHERE id=?", (now(), tid))
+                    audit(conn, user, "submit", "stocktake", tid, t["no"])
+                    conn.commit()
+                    return self.send_json({"ok": True}) or True
+                if act == "cancel":
+                    conn.execute("UPDATE stocktakes SET status='cancelled', closed_at=? WHERE id=?", (now(), tid))
+                    audit(conn, user, "cancel", "stocktake", tid, t["no"])
+                    conn.commit()
+                    return self.send_json({"ok": True}) or True
+                # approve
+                fixed = 0
+                for it in conn.execute("SELECT * FROM stocktake_items WHERE take_id=?", (tid,)).fetchall():
+                    if it["counted_qty"] is None:
+                        continue
+                    if it["diff"] == 0:
+                        continue
+                    conn.execute("UPDATE stock SET qty=?, updated_at=? WHERE product_id=? AND location=?",
+                                 (it["counted_qty"], now(), it["product_id"], it["location"]))
+                    conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,reference_no,remark,channel,created_at)
+                                    VALUES('adjust',?,?,?,?,?,?,?,?,?)""",
+                                 (it["product_id"], it["location"], abs(it["diff"]), "stocktake",
+                                  user.get("id"), t["no"], "Stocktake variance %+d" % it["diff"], "stocktake", now()))
+                    fixed += 1
+                conn.execute("UPDATE stocktakes SET status='closed', closed_at=? WHERE id=?", (now(), tid))
+                audit(conn, user, "approve", "stocktake", tid, "%s fixed=%d" % (t["no"], fixed))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"fixed": fixed}}) or True
+            finally:
+                conn.close()
+        return True
+
     def route_get(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
@@ -1798,6 +2051,8 @@ class Handler(BaseHTTPRequestHandler):
         user = self.require_login()
         if not user:
             return True
+        if self.wms_qc_get(path, qs, user):
+            return True
         if path == "/api/wms/logout":
             return False
         conn = db()
@@ -2032,6 +2287,8 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             return True
         body = self.body_json()
+        if self.wms_qc_post(path, body, user):
+            return True
 
         if path == "/api/wms/orders":
             items = [x for x in (body.get("items") or []) if int(x.get("qty") or 0) > 0]
@@ -2258,6 +2515,17 @@ class Handler(BaseHTTPRequestHandler):
                                              (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id)
                                            FROM asns a LEFT JOIN customers c ON c.id=a.customer_id ORDER BY a.id DESC""").fetchall()
                     head = ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received"]
+                elif kind == "qc":
+                    rows = conn.execute("""SELECT no, IFNULL(asn_id,''), sku, qty_checked, qty_pass, qty_fail,
+                                             IFNULL(defect_type,''), IFNULL(location,''), IFNULL(inspector,''), created_at
+                                           FROM qc_records ORDER BY id DESC""").fetchall()
+                    head = ["QC #", "ASN id", "SKU", "Checked", "Pass", "Fail", "Defect", "Location", "Inspector", "Date"]
+                elif kind == "defect":
+                    rows = conn.execute("""SELECT p.sku, p.name, d.qty, IFNULL(d.defect_type,''), IFNULL(d.source_no,''),
+                                             d.status, d.created_at
+                                           FROM defect_stock d JOIN products p ON p.id=d.product_id
+                                           WHERE d.qty>0 ORDER BY d.id DESC""").fetchall()
+                    head = ["SKU", "Item", "Qty", "Defect", "Source", "Status", "Received"]
                 elif kind == "inventory":
                     rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
                                              JOIN products p ON p.id=st.product_id WHERE st.qty>0 ORDER BY p.sku""").fetchall()
