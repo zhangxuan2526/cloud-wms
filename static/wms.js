@@ -296,21 +296,22 @@ const RO_ACTS = new Set(['newOrder','newAsn','newLoad','mkBatch','runBatch','pic
   'newUser','submitUser','submitOrder','submitAsn','submitLoad','submitQc','submitReturn','submitTake',
   'stCount','stReason','takeApprove','takeCancel','takeSubmit','takeOpen','takeClose','takeVar','takeVarClose',
   'startScan','stopScan','submitExport','newExport','openWorker','umUsers',
-  'kebabOrder','kebabLoad','kebabBatch','kebabTake','kebabDefect','kebabRet']);
-const RO_PAGES = new Set(['home','item','location','asn','order','freight','invq','invlog','ret','export','audit','settle']);
+  'kebabOrder','kebabLoad','kebabBatch','kebabTake','kebabDefect','kebabRet',
+  'newVas','submitVas','vasClaim','vasDone','kebabVas']);
+const RO_PAGES = new Set(['home','item','location','asn','order','freight','vas','invq','invlog','ret','export','audit','settle']);
 const isRO = () => !!(S.user && S.user.role === 'finance');
 
 const MENU = [
   { key: 'master', label: 'Master Data', icon: '🗂', items: [{ k: 'item', t: 'Items' }, { k: 'location', t: 'Location' }] },
   { key: 'inbound', label: 'Inbound', icon: '📥', items: [{ k: 'asn', t: 'ASN' }] },
   { key: 'quality', label: 'Quality', icon: '🔎', items: [{ k: 'qc', t: 'QC Check' }, { k: 'defect', t: 'Defect Stock' }] },
-  { key: 'outbound', label: 'Outbound', icon: '📤', items: [{ k: 'order', t: 'Order' }, { k: 'pool', t: 'Order Pool' }, { k: 'batch', t: 'Batch' }, { k: 'pick', t: 'Pick Confirm' }, { k: 'pack', t: 'Pack' }, { k: 'freight', t: 'Freight Load' }] },
+  { key: 'outbound', label: 'Outbound', icon: '📤', items: [{ k: 'order', t: 'Order' }, { k: 'pool', t: 'Order Pool' }, { k: 'batch', t: 'Batch' }, { k: 'pick', t: 'Pick Confirm' }, { k: 'pack', t: 'Pack' }, { k: 'freight', t: 'Freight Load' }, { k: 'vas', t: 'Value-Added' }] },
   { key: 'inventory', label: 'Inventory', icon: '📦', items: [{ k: 'invq', t: 'Inventory Query' }, { k: 'invlog', t: 'Inventory Log' }, { k: 'stocktake', t: 'Stocktake' }] },
   { key: 'return', label: 'Return', icon: '↩', items: [{ k: 'ret', t: 'Return Record' }] },
   { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'settle', t: 'Settlement' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
   { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }, { k: 'lookup', t: 'Scan & Lookup' }] },
 ];
-const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', settle: 'Settlement', users: 'User', audit: 'Audit Log' };
+const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', vas: 'Value-Added', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', settle: 'Settlement', users: 'User', audit: 'Audit Log' };
 
 function renderMenu() {
   const q = ($('#menuSearch').value || '').toLowerCase();
@@ -466,7 +467,8 @@ function table(cfg) {
   }
   view.forEach(r => {
     const k = String(r[key]);
-    h += `<tr>`;
+    const rc = cfg.rowClass ? (cfg.rowClass(r) || '') : '';
+    h += `<tr class="${rc}">`;
     if (cfg.select) h += `<td><input type="checkbox" class="check" data-act="chk" data-t="${id}" data-key="${esc(k)}" ${S.sel[id].has(k) ? 'checked' : ''}></td>`;
     cfg.cols.forEach(c => {
       const v = c.render ? c.render(r) : esc(r[c.k]);
@@ -535,6 +537,7 @@ async function load(k, force) {
     case 'pool': v = await api('/api/wms/pool'); break;
     case 'batch': v = await api('/api/wms/batches'); break;
     case 'freight': v = await api('/api/wms/loads'); break;
+    case 'vas': { const a = await api('/api/wms/vas'); v = { rows: a.data, stats: a.stats || {} }; break; }
     case 'invq': v = await api('/api/wms/inventory'); break;
     case 'invlog': v = await api('/api/wms/logs'); break;
     case 'ret': { const a = await api('/api/wms/returns'); const c = await api('/api/customers'); v = { rows: a.data, cust: c.data }; break; }
@@ -550,9 +553,15 @@ const statusPill = s => {
   const map = { created: 'amber', allocated: 'blue', batched: 'violet', picked: 'blue', packed: 'green', loaded: 'grey',
     pending: 'amber', departed: 'green', open: 'amber', partial: 'blue', closed: 'green', received: 'blue', reviewed: 'green',
     arrived: 'violet', active: 'green', Done: 'green', Empty: 'grey', Receiving: 'blue', 'In Progress': 'blue',
-    Restock: 'green', Scrap: 'red', Normal: 'grey', Hot: 'red', Bulk: 'blue', Single: 'grey' };
+    Restock: 'green', Scrap: 'red', Normal: 'grey', Hot: 'red', Bulk: 'blue', Single: 'grey',
+    normal: 'grey', urgent: 'amber', critical: 'red', working: 'blue', cancelled: 'grey',
+    retag: 'violet', repack: 'blue', relabel: 'violet', inspect: 'amber', defect: 'red' };
   return `<span class="pill ${map[s] || 'grey'}">${esc(s || '-')}</span>`;
 };
+const PRIO = { normal: ['Normal', 'grey'], urgent: ['Urgent', 'amber'], critical: ['Critical', 'red'] };
+const prioPill = v => { const x = PRIO[v || 'normal'] || [v, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
+const VAS_SVC = { retag: 'Re-tag', repack: 'Re-pack', relabel: 'Relabel', inspect: 'Open-box', defect: 'Defect' };
+const VAS_TGT = { carton: 'Carton', tray: 'Pallet', sku: 'SKU', order: 'Order' };
 const TRADE_LABEL = { general: 'General trade', bonded: 'Bonded', reexport: 'Re-export', transit: 'Transit' };
 const tradeLabel = v => TRADE_LABEL[(v || 'general')] || (v || 'General trade');
 const CUSTOMS = { pending: ['Pending', 'amber'], declared: ['Declared', 'blue'], cleared: ['Cleared', 'green'], held: ['Held', 'red'] };
@@ -573,7 +582,9 @@ const PAGES = {
         <div class="meta">${meta || ''}</div></div>`;
     let h = head('📊 Home', '');
     h += `<div class="home">
-      <div class="hrow"><h2>Priority Orders</h2><span class="cnt">${num(k.in_flight)} orders in flight</span></div>
+      <div class="hrow"><h2>Priority Orders</h2><span class="cnt">${num(k.in_flight)} orders in flight</span>
+        ${k.urgent_orders ? `<span class="pill red" style="margin-left:10px">⚡ ${num(k.urgent_orders)} urgent open</span>` : ''}
+        ${k.vas_pending ? `<span class="pill violet" style="margin-left:8px">🔧 ${num(k.vas_pending)} value-added open</span>` : ''}</div>
       <div class="kpi-grid">
         ${card('Awaiting batch', k.awaiting_batch, '<span>Overdue <b>0</b></span><span>Today <b>0</b></span><span>Tomorrow <b>0</b></span>')}
         ${card('Picking', k.picking, '<span>Batches in progress</span>')}
@@ -740,9 +751,11 @@ const PAGES = {
         { t: 'SKU · PCS', k: 'qty', render: r => `${num(r.lines)} · ${num(r.qty)}` },
         { t: 'Destination', k: 'dest_country', render: r => r.dest_country ? `<span class="pill blue">${esc(r.dest_country)}</span> <span class="sub">${esc(r.incoterm || '')}</span>` : '<span style="color:#94a3b8">-</span>' },
         { t: 'Customs', k: 'customs_status', render: r => customsPill(r.customs_status) },
+        { t: 'Priority', k: 'priority', render: r => prioPill(r.priority) },
         { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
         { t: 'Status', k: 'status', render: r => statusPill(r.status) },
       ],
+      rowClass: r => (r.priority === 'critical' ? 'row-critical' : (r.priority === 'urgent' ? 'row-urgent' : '')),
       actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="printDoc" data-url="/print/packing?order=${encodeURIComponent(r.no)}&auto=1">打印</span>
         <button class="kebab" data-act="kebabOrder" data-no="${esc(r.no)}" data-id="${r.id}" data-status="${r.status}">⋮</button><span class="chev" data-act="orderDetail" data-no="${esc(r.no)}">›</span>`,
     });
@@ -786,14 +799,16 @@ Object.assign(PAGES, {
         { t: 'SKU Count', k: 'skus', cls: 'num', render: r => num(r.skus) },
         { t: 'Quantity', k: 'qty', cls: 'num', render: r => num(r.qty) },
         { t: 'CBM', k: 'cbm', cls: 'num', render: r => (Number(r.cbm) || 0).toFixed(2) },
+        { t: 'Priority', k: 'priority', render: r => prioPill(r.priority) },
       ],
+      rowClass: r => (r.priority === 'critical' ? 'row-critical' : (r.priority === 'urgent' ? 'row-urgent' : '')),
     });
     h += `</div></div>`;
     const selN = (S.sel.pool || new Set()).size;
     h += `<div style="background:#fff;border-top:1px solid #e5e9f0;padding:14px 22px;display:flex;align-items:flex-end;gap:22px;flex-wrap:wrap">
       <div class="f-item"><label>Batch Limit · Orders ≤</label><input data-b="limit" value="50" style="width:90px"></div>
       <div class="f-item"><label>Batch Limit · CBM ≤</label><input data-b="cbm" value="20.0" style="width:90px"></div>
-      <div class="f-item"><label>Priority</label><select data-b="priority"><option>Normal</option><option>Hot</option></select></div>
+      <div class="f-item"><label>Priority</label><select data-b="priority"><option value="Normal">Normal</option><option value="Urgent">Urgent</option><option value="Critical">Critical</option></select></div>
       <div style="font-size:12px;color:#64748b;max-width:360px;line-height:1.5">
         分配策略：<b style="color:#334155">先进先出 FIFO</b>（按入库时间，先到的货先走）</div>
       <div style="margin-left:auto;display:flex;align-items:center;gap:14px">
@@ -1033,6 +1048,56 @@ Object.assign(PAGES, {
     return h;
   },
 
+  /* ---------------- Value-Added Work ---------------- */
+  async vas() {
+    const d = await load('vas');
+    const q = S.q.vas || {};
+    const rows = filt(d.rows, q, [
+      ['q', (r, v) => [r.no, r.order_no, r.sku, r.target_ref, r.customer].join(' ').toLowerCase().includes(v.toLowerCase())],
+      ['status', (r, v) => (r.status || '') === v],
+      ['service', (r, v) => (r.service_type || '') === v],
+      ['priority', (r, v) => (r.priority || 'normal') === v],
+    ]);
+    const st = d.stats || {};
+    const card = (label, val, meta) => `<div class="kpi"><div class="k">${label}</div><div class="v">${num(val)}</div>
+      <div class="meta">${meta || ''}</div></div>`;
+    let h = head('Value-Added Work', `<button class="btn-solid" data-act="newVas">＋ New Work Order</button>`);
+    h += `<div style="padding:16px 22px 2px"><div class="kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      ${card('Pending', st.pending, '<span>Waiting to be claimed</span>')}
+      ${card('In progress', st.working, '<span>Claimed on the floor</span>')}
+      ${card('Completed', st.done, '<span>All time</span>')}
+      ${card('Urgent open', st.urgent, '<span>Urgent + critical</span>')}
+    </div></div>`;
+    h += filterBar([
+      fText('Work # / Order / SKU / Carton', 'q', 'Fuzzy search', 210),
+      fSel('Service', 'service', ['- All -', ...Object.keys(VAS_SVC)]),
+      fSel('Status', 'status', ['- All -', 'pending', 'working', 'done', 'cancelled']),
+      fSel('Priority', 'priority', ['- All -', 'normal', 'urgent', 'critical']),
+    ], 'vas');
+    h += table({
+      id: 'vas', rows, key: 'id',
+      cols: [
+        { t: 'Work #', k: 'no', render: r => `<span class="link" data-act="vasDetail" data-id="${r.id}">${esc(r.no)}</span>` },
+        { t: 'Service', k: 'service_type', render: r => statusPill(r.service_type) + ` <span class="sub">${esc(VAS_SVC[r.service_type] || '')}</span>` },
+        { t: 'Target', k: 'target_ref', render: r => `${esc(VAS_TGT[r.target_type] || r.target_type || '-')} <b>${esc(r.target_ref || '-')}</b>` },
+        { t: 'SKU · Qty', k: 'sku', render: r => `${esc(r.sku || '-')}<div class="sub">${num(r.qty)} pcs ${r.defect_qty ? '· <span style="color:#b91c1c">defect ' + num(r.defect_qty) + '</span>' : ''}</div>` },
+        { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: 'Order', k: 'order_no', render: r => esc(r.order_no || '-') },
+        { t: 'Priority', k: 'priority', render: r => prioPill(r.priority) },
+        { t: 'Status', k: 'status', render: r => statusPill(r.status) },
+        { t: 'Assignee', k: 'assignee', render: r => esc(r.assignee || '-') },
+        { t: 'Created', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
+      ],
+      rowClass: r => (r.status !== 'done' && r.status !== 'cancelled')
+        ? (r.priority === 'critical' ? 'row-critical' : (r.priority === 'urgent' ? 'row-urgent' : '')) : '',
+      actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="printDoc" data-url="/print/vas?id=${r.id}&auto=1">打印</span>
+        ${r.status === 'pending' ? `<button class="btn-ghost" style="padding:4px 10px;font-size:11.5px;margin-right:8px" data-act="vasClaim" data-id="${r.id}">Claim</button>` : ''}
+        ${r.status === 'working' ? `<button class="btn-green" style="padding:4px 10px;font-size:11.5px;margin-right:8px" data-act="vasDone" data-id="${r.id}">Done</button>` : ''}
+        <button class="kebab" data-act="kebabVas" data-id="${r.id}" data-status="${r.status}">⋮</button>`,
+    });
+    return h;
+  },
+
   /* ---------------- Export Task ---------------- */
   async export() {
     const d = await load('export');
@@ -1255,6 +1320,67 @@ async function asnDrawer(id) {
      <button class="btn-green" data-act="qcForAsn" data-id="${id}">QC Check</button>`);
 }
 
+function vasDoneDrawer(id) {
+  openDrawer('Complete work order', `
+    <div class="field"><span>Result / note</span><textarea id="vdNote" rows="3" placeholder="e.g. 20 pcs re-tagged, 1 pc stained"></textarea></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">
+      <div class="field"><span>Defect qty (optional)</span><input id="vdQty" type="number" min="0" value="0"></div>
+      <div class="field"><span>Defect type</span><input id="vdType" placeholder="stain / wrong size / broken"></div>
+    </div>
+    <div class="field"><span>Location after work</span><input id="vdLoc" placeholder="Q-01"></div>`,
+  `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
+   <button class="btn-green" data-act="submitVasDone" data-id="${id}">Mark completed</button>`);
+}
+
+async function vasDrawer(id) {
+  const r = await api('/api/wms/vas/' + id);
+  const v = r.data;
+  openDrawer('Work Order · ' + esc(v.no), `
+    <div class="kv"><div class="k">Work #</div><div><b>${esc(v.no)}</b> ${statusPill(v.status)}</div>
+      <div class="k">Service</div><div>${statusPill(v.service_type)} ${esc(VAS_SVC[v.service_type] || '')}</div>
+      <div class="k">Priority</div><div>${prioPill(v.priority)}</div>
+      <div class="k">Customer</div><div>${esc(v.customer || '-')}</div>
+      <div class="k">Order</div><div>${esc(v.order_no || '-')}</div>
+      <div class="k">Target</div><div>${esc(VAS_TGT[v.target_type] || '-')} · ${esc(v.target_ref || '-')}</div>
+      <div class="k">SKU / Qty</div><div>${esc(v.sku || '-')} · ${num(v.qty)} pcs</div>
+      <div class="k">Assignee</div><div>${esc(v.assignee || '-')}</div>
+      <div class="k">Created</div><div>${esc(fmtDate(v.created_at))}</div>
+      <div class="k">Started</div><div>${esc(fmtDate(v.started_at) || '-')}</div>
+      <div class="k">Completed</div><div>${esc(fmtDate(v.done_at) || '-')}</div></div>
+    <div style="font-weight:600;margin:14px 0 6px">Instruction</div>
+    <div style="font-size:12.5px;color:#334155;background:#f8fafc;border:1px solid #e5e9f0;border-radius:8px;padding:10px;min-height:44px">${esc(v.note || '-')}</div>
+    <div style="font-weight:600;margin:14px 0 6px">Result</div>
+    <div style="font-size:12.5px;color:#334155;background:#f8fafc;border:1px solid #e5e9f0;border-radius:8px;padding:10px;min-height:44px">${esc(v.result_note || '-')}</div>
+    ${v.defect_qty ? `<div style="margin-top:10px;font-size:12.5px;color:#b91c1c">Defect recorded: ${num(v.defect_qty)} pcs (${esc(v.defect_type || 'n/a')}) → Defect Stock</div>` : ''}`,
+    `<button class="btn-ghost" data-act="closeDrawer">Close</button>
+     <button class="btn-ghost" data-act="printDoc" data-url="/print/vas?id=${v.id}&auto=1">打印</button>
+     ${v.status === 'pending' ? `<button class="btn-green" data-act="vasClaim" data-id="${v.id}">Claim</button>` : ''}
+     ${v.status === 'working' ? `<button class="btn-green" data-act="vasDone" data-id="${v.id}">Done</button>` : ''}`);
+}
+function newVasDrawer() {
+  openDrawer('New Value-Added Work Order', `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">
+      <div class="field"><span>Service type *</span><select id="vasSvc">
+        <option value="retag">Re-tag 换吊牌</option>
+        <option value="repack">Re-pack 换包装</option>
+        <option value="relabel">Relabel carton 重贴箱唛</option>
+        <option value="inspect">Open-box check 开箱查验</option>
+        <option value="defect">Defect handling 不良品处理</option></select></div>
+      <div class="field"><span>Priority</span><select id="vasPrio">
+        <option value="normal">Normal</option><option value="urgent">Urgent</option><option value="critical">Critical</option></select></div>
+      <div class="field"><span>Order # (optional)</span><input id="vasOrder" placeholder="SO-0001"></div>
+      <div class="field"><span>Target type</span><select id="vasTarget">
+        <option value="carton">Carton 箱</option><option value="tray">Pallet 托盘</option>
+        <option value="sku">SKU</option><option value="order">Order</option></select></div>
+      <div class="field"><span>Target ref</span><input id="vasRef" placeholder="C01 / PLT-01"></div>
+      <div class="field"><span>SKU (optional)</span><input id="vasSku" placeholder="SPU-1001-01"></div>
+      <div class="field"><span>Qty</span><input id="vasQty" type="number" min="0" value="0"></div>
+    </div>
+    <div class="field"><span>Instruction</span><textarea id="vasNote" rows="3" placeholder="e.g. Replace with co-brand hangtag, keep original polybag"></textarea></div>`,
+    `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
+     <button class="btn-green" data-act="submitVas">Create work order</button>`);
+}
+
 async function batchDrawer(id) {
   const r = await api('/api/wms/batches/' + id);
   const b = r.data, items = r.items || [];
@@ -1431,10 +1557,68 @@ const ACT = {
     openPage(S.cur);
   },
   kebab: (el) => kebab(el, [{ label: 'Export', act: 'export', data: { kind: 'inventory' } }, { label: 'View details', act: 'noop' }]),
+  newVas: () => newVasDrawer(),
+  vasDetail: (el) => vasDrawer(el.dataset.id),
+  submitVas: async () => {
+    const body = {
+      service_type: $('#vasSvc').value,
+      priority: $('#vasPrio').value,
+      target_type: $('#vasTarget').value,
+      target_ref: ($('#vasRef').value || '').trim(),
+      sku: ($('#vasSku').value || '').trim(),
+      qty: Number($('#vasQty').value || 0),
+      note: ($('#vasNote').value || '').trim(),
+    };
+    const ono = ($('#vasOrder').value || '').trim();
+    if (ono) body.order_no = ono;
+    try {
+      const r = await api('/api/wms/vas', { method: 'POST', body });
+      closeDrawer(); clearCache(); toast(r.message); openPage('vas');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  vasClaim: async (el) => {
+    try {
+      const r = await api('/api/wms/vas/' + el.dataset.id + '/claim', { method: 'POST', body: {} });
+      toast(r.message); clearCache(); openPage(S.cur);
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  vasDone: (el) => vasDoneDrawer(el.dataset.id),
+  submitVasDone: async (el) => {
+    const body = {
+      result_note: ($('#vdNote').value || '').trim(),
+      defect_qty: Number($('#vdQty').value || 0),
+      defect_type: ($('#vdType').value || '').trim(),
+      location: ($('#vdLoc').value || '').trim(),
+    };
+    try {
+      const r = await api('/api/wms/vas/' + el.dataset.id + '/done', { method: 'POST', body });
+      closeDrawer(); clearCache(); toast(r.message); openPage(S.cur);
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  vasCancel: async (el) => {
+    try {
+      const r = await api('/api/wms/vas/' + el.dataset.id + '/cancel', { method: 'POST', body: {} });
+      toast(r.message); clearCache(); openPage(S.cur);
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  kebabVas: (el) => kebab(el, [
+    { label: 'View work order', act: 'vasDetail', data: { id: el.dataset.id } },
+    { label: 'Print ticket', act: 'printDoc', data: { url: '/print/vas?id=' + el.dataset.id + '&auto=1' } },
+    ...(['pending', 'working'].includes(el.dataset.status) ? [{ label: 'Cancel', act: 'vasCancel', data: { id: el.dataset.id } }] : []),
+  ]),
+  setPrio: async (el) => {
+    try {
+      const r = await api('/api/wms/orders/' + el.dataset.id + '/priority', { method: 'POST', body: { priority: el.dataset.p } });
+      toast(r.message); clearCache(); openPage(S.cur);
+    } catch (e) { toast(e.message, 'err'); }
+  },
   kebabOrder: (el) => kebab(el, [
     { label: 'View order', act: 'orderDetail', data: { no: el.dataset.no } },
     ...(el.dataset.status === 'created' ? [{ label: 'Allocate', act: 'allocateOrder', data: { id: el.dataset.id } }] : []),
     ...(['created', 'allocated'].includes(el.dataset.status) ? [{ label: 'Create batch', act: 'batchOrder', data: { id: el.dataset.id } }] : []),
+    { label: 'Mark urgent', act: 'setPrio', data: { id: el.dataset.id, p: 'urgent' } },
+    { label: 'Mark critical', act: 'setPrio', data: { id: el.dataset.id, p: 'critical' } },
+    { label: 'Clear priority', act: 'setPrio', data: { id: el.dataset.id, p: 'normal' } },
   ]),
   kebabBatch: (el) => kebab(el, [
     { label: 'View batch', act: 'batchDetail', data: { id: el.dataset.id } },

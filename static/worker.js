@@ -79,6 +79,21 @@
   function setMode(mode) {
     S.mode = mode;
     document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+    const isVas = mode === 'vas';
+    const scanrow = document.querySelector('.scanrow');
+    const recent = document.querySelector('.recent');
+    if (scanrow) scanrow.style.display = isVas ? 'none' : '';
+    if (recent) recent.style.display = isVas ? 'none' : '';
+    if (isVas) {
+      ['pcard', 'newCard', 'qtybar', 'submit', 'clear', 'locRow', 'emptyTip'].forEach(id => {
+        const el = $(id); if (el) el.classList.add('hidden');
+      });
+      $('vasWrap').classList.remove('hidden');
+      loadVas();
+    } else {
+      $('vasWrap').classList.add('hidden');
+      if (!S.product) $('emptyTip').classList.remove('hidden');
+    }
     const out = mode === 'outbound';
     const btn = $('submit');
     btn.textContent = out ? '确认出库' : '确认入库';
@@ -94,8 +109,9 @@
     }
   }
   document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click', () => {
-    setMode(b.dataset.mode);
-    clearSelection();
+    const mode = b.dataset.mode;
+    setMode(mode);
+    if (mode !== 'vas') clearSelection();
   }));
 
   /* ---------- 扫码 ---------- */
@@ -424,6 +440,92 @@
     $('nCat').value = ''; $('nUnit').value = ''; $('nSafety').value = '0';
     clearSelection();
     loadRecent();
+  });
+
+
+  /* ---------- 增值工单 ---------- */
+  const VAS_SVC = { retag: '换吊牌', repack: '换包装', relabel: '重贴箱唛', inspect: '开箱查验', defect: '不良品处理' };
+  let vasStatus = 'open', vasPick = null, vasRows = {};
+
+  async function loadVas() {
+    const ul = $('vasList');
+    ul.innerHTML = '<li class="muted">加载中…</li>';
+    const r = await api('/api/wms/vas?status=' + vasStatus);
+    if (!r.ok) { ul.innerHTML = '<li class="muted">加载失败，稍后重试</li>'; return; }
+    const rows = r.data || [];
+    if (!rows.length) {
+      ul.innerHTML = `<li class="muted">${vasStatus === 'open' ? '现在没有待处理的增值工单' : '还没有完成的工单'}</li>`;
+      return;
+    }
+    vasRows = {};
+    rows.forEach(v => { vasRows[v.id] = v; });
+    ul.innerHTML = rows.map(v => {
+      const prio = v.priority === 'critical' ? '特急' : (v.priority === 'urgent' ? '加急' : '');
+      const cls = v.priority === 'critical' ? 'crit' : (v.priority === 'urgent' ? 'urg' : '');
+      const stTxt = v.status === 'working' ? '作业中' : (v.status === 'done' ? '已完成' : (v.status === 'cancelled' ? '已取消' : '待认领'));
+      return `<li class="vitem ${cls}">
+        <div class="vrow"><b>${v.no}</b><span class="vsvc">${VAS_SVC[v.service_type] || v.service_type}</span>
+          ${prio ? `<span class="vprio">${prio}</span>` : ''}
+          <span class="vmuted" style="margin-left:auto">${stTxt}</span></div>
+        <div class="vmeta">${v.customer || '-'} · ${v.target_ref || '-'}${v.sku ? ' · ' + v.sku : ''} · ${v.qty || 0} 件</div>
+        ${v.note ? `<div class="vnote">${v.note}</div>` : ''}
+        <div class="vacts">
+          ${v.status === 'pending' ? `<button class="vbtn" data-claim="${v.id}">认领</button>` : ''}
+          ${v.status === 'working' ? `<button class="vbtn ok" data-done="${v.id}">完成</button>` : ''}
+          ${v.status === 'done' ? `<span class="vmuted">${v.assignee || ''} ${(v.done_at || '').slice(5, 16)}</span>` : ''}
+        </div></li>`;
+    }).join('');
+  }
+
+  $('vasList').addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-claim]');
+    const d = e.target.closest('[data-done]');
+    if (c) {
+      const r = await api('/api/wms/vas/' + c.dataset.claim + '/claim', { method: 'POST', body: {} });
+      if (!r.ok) return toast(r.error || '认领失败', 'err');
+      beep(1320); toast('已认领，可以开始作业', 'ok'); loadVas();
+    }
+    if (d) {
+      vasPick = d.dataset.done;
+      const vr = vasRows[vasPick] || {};
+      $('vsSku').value = vr.sku || '';
+      $('vasSheet').classList.remove('hidden');
+      $('vsNote').value = ''; $('vsQty').value = '0'; $('vsType').value = ''; $('vsLoc').value = '';
+      $('vsTitle').textContent = '完成工单';
+      $('vasSheet').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+
+  $('vsCancel').addEventListener('click', () => $('vasSheet').classList.add('hidden'));
+  $('vasRefresh').addEventListener('click', loadVas);
+  $('vasFilter').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    vasStatus = b.dataset.v;
+    Array.from($('vasFilter').children).forEach(x => x.classList.toggle('on', x === b));
+    loadVas();
+  });
+
+  $('vsSubmit').addEventListener('click', async () => {
+    if (!vasPick) return;
+    $('vsSubmit').disabled = true;
+    const r = await api('/api/wms/vas/' + vasPick + '/done', {
+      method: 'POST',
+      body: {
+        result_note: ($('vsNote').value || '').trim(),
+        defect_qty: Number($('vsQty').value || 0),
+        defect_type: ($('vsType').value || '').trim(),
+        location: ($('vsLoc').value || '').trim(),
+        sku: ($('vsSku').value || '').trim(),
+      },
+    });
+    $('vsSubmit').disabled = false;
+    if (!r.ok) return toast(r.error || '提交失败', 'err');
+    beep(1320);
+    toast('工单已完成' + (Number($('vsQty').value || 0) > 0 ? '，不良品已转入不良库存' : ''), 'ok');
+    $('vasSheet').classList.add('hidden');
+    vasPick = null;
+    loadVas();
   });
 
   /* ---------- 最近记录 ---------- */

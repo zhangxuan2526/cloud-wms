@@ -318,3 +318,58 @@ def asn_labels(asn, items, title="入库标签"):
     body.append('<div class="note">每个 SKU 一张：收货点数时贴在这一批货的外箱/吊牌上，'
                 '上架扫码就知道这批是哪个 ASN 来的。</div></div>')
     return page(title, css + "".join(body))
+
+
+# ---------------------------------------------------------------- 增值作业单
+VAS_CN = {"retag": "更换吊牌", "repack": "更换包装", "relabel": "重贴箱唛",
+          "inspect": "开箱查验", "defect": "不良品处理"}
+VAS_STEPS = {
+    "retag": ["按箱号找到货物，核对箱数", "开箱，取出货品", "剪除旧吊牌，注意不要勾破面料",
+              "按客户要求装新吊牌（位置、朝向一致）", "按原折法回装，恢复原包装",
+              "贴回箱唛 / 封箱，箱外标注已处理"],
+    "repack": ["核对箱号与件数", "开箱取出货品", "更换新胶袋 / 新外箱", "检查外观无污渍、无线头",
+               "按客户要求贴新标签", "封箱并称重记录"],
+    "relabel": ["核对箱号", "撕除或覆盖旧箱唛", "贴新箱唛，位置居中、不歪斜", "核对新箱唛与订单一致"],
+    "inspect": ["按抽样比例开箱", "核对颜色 / 尺码 / 数量", "检查外观、缝线、污渍",
+                "记录不良数量与类型", "原样回装并封箱"],
+    "defect": ["隔离不良品，挂红牌", "登记不良数量与类型", "拍照留证",
+               "按客户指示：返工 / 报废 / 退回", "在系统登记处理结果"],
+}
+
+
+def vas_sheet(v, title="增值作业单"):
+    """v: 工单行（no/service_type/customer/order_no/target_type/target_ref/sku/qty/priority/note/status/assignee/created_at）"""
+    svc = (v.get("service_type") or "").strip()
+    steps = VAS_STEPS.get(svc, ["按客户指示执行", "完成后在系统登记结果"])
+    body = ['<div class="sheet">']
+    body.append(_head(title, "VALUE-ADDED WORK ORDER / 增值服务作业单",
+                      "<b>%s</b><br>%s" % (e(v.get("no") or "-"), e(v.get("created_at") or ""))))
+    body.append(_meta([
+        ("客户 / Customer", v.get("customer")), ("订单 / Order", v.get("order_no")),
+        ("服务 / Service", "%s %s" % (VAS_CN.get(svc, svc), svc)), ("优先级 / Priority", v.get("priority")),
+        ("作业对象 / Target", "%s %s" % (v.get("target_type") or "", v.get("target_ref") or "")),
+        ("SKU", v.get("sku")), ("数量 / Qty", v.get("qty")), ("状态 / Status", v.get("status")),
+    ]))
+    body.append('<div style="font-size:11px;font-weight:700;margin:8px 0 4px">作业指示 / Instruction</div>')
+    body.append('<div style="border:1.4px solid #0f172a;border-radius:2mm;padding:4mm 5mm;'
+                'font-size:12pt;line-height:1.6;min-height:20mm">%s</div>' % (
+                    e(v.get("note") or "（无特别指示，按标准流程执行）")))
+    body.append('<div style="font-size:11px;font-weight:700;margin:8mm 0 4px">作业步骤 / Steps</div>')
+    body.append('<table><thead><tr><th style="width:8mm">#</th><th>步骤 Step</th>'
+                '<th style="width:14mm">完成 ✓</th></tr></thead><tbody>')
+    for i, st in enumerate(steps, 1):
+        body.append('<tr><td>%d</td><td>%s</td><td></td></tr>' % (i, e(st)))
+    body.append('</tbody></table>')
+    body.append('<div style="font-size:11px;font-weight:700;margin:8mm 0 4px">结果登记 / Result</div>')
+    body.append('<table><tbody>'
+                '<tr><td style="width:34mm">完成数量 Done qty</td><td style="width:34mm"></td>'
+                '<td style="width:34mm">不良数量 Defect qty</td><td></td></tr>'
+                '<tr><td>不良类型 Defect type</td><td></td><td>完工库位 Location</td><td></td></tr>'
+                '<tr><td>备注 Remark</td><td colspan="3" style="height:16mm"></td></tr>'
+                '</tbody></table>')
+    body.append('<div class="note">作业前先核对外箱与工单对象是否一致；开箱作业时发现封条已破损，'
+                '先拍照留证再动货。不良品必须进「不良库存」，不得直接混回良品。</div>')
+    body.append('<div class="sign"><div>作业人 Operator</div><div>复核 Checker</div>'
+                '<div>日期 Date</div></div>')
+    body.append("</div>")
+    return page(title, "".join(body))

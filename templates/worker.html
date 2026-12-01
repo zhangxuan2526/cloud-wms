@@ -36,6 +36,7 @@
     <div class="seg" id="seg">
       <button data-mode="inbound" class="on">入库</button>
       <button data-mode="outbound">出库</button>
+      <button data-mode="vas">增值</button>
     </div>
     <div class="who">
       <span id="uname">—</span>
@@ -118,6 +119,34 @@
   <div class="recent">
     <h3>今天最近的操作</h3>
     <ul id="recentList"><li class="muted">还没有记录</li></ul>
+  </div>
+
+  <!-- 增值工单（换吊牌 / 换包装 / 开箱查验） -->
+  <div class="vaswrap hidden" id="vasWrap">
+    <div class="vas-head">
+      <h3>增值工单</h3>
+      <button id="vasRefresh" class="link">刷新</button>
+    </div>
+    <div class="seg" id="vasFilter">
+      <button data-v="open" class="on">待处理</button>
+      <button data-v="done">已完成</button>
+    </div>
+    <ul id="vasList" class="vaslist"><li class="muted">加载中…</li></ul>
+
+    <div class="vassheet hidden" id="vasSheet">
+      <h3 id="vsTitle">完成工单</h3>
+      <label class="f"><span>作业结果</span><textarea id="vsNote" rows="2" placeholder="例如：已换 20 张吊牌"></textarea></label>
+      <div class="f2">
+        <label class="f"><span>不良数量</span><input id="vsQty" type="number" min="0" value="0"></label>
+        <label class="f"><span>不良类型</span><input id="vsType" placeholder="污渍 / 尺码错"></label>
+      </div>
+      <label class="f"><span>SKU（登记不良时必填）</span><input id="vsSku" placeholder="SPU-1001-05"></label>
+      <label class="f"><span>完工库位</span><input id="vsLoc" placeholder="Q-01"></label>
+      <div class="vsfoot">
+        <button id="vsCancel" class="btn ghost">取消</button>
+        <button id="vsSubmit" class="btn primary">提交</button>
+      </div>
+    </div>
   </div>
 </section>
 

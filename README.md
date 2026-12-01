@@ -815,3 +815,36 @@ python3 reset_demo.py                      # SQLite 模式：删库重建
 ### 4. 分配策略：真 FIFO
 出库不再「哪个库位货多先扣哪个」，改成**按该库位最早一次入库时间先进先出**（`FIFO_SQL`）。
 订单池页面原来那个 `Allocation Rule: FIFO/FEFO` 下拉是假开关（后端没读），已删掉；`Batch Limit · Orders/CBM` 两栏现在真的会截断超限订单，剩下的留到下一波。
+
+## 第二十四节 · 增值服务工单 / 订单加急
+
+### 1. 增值服务工单（VAS）
+中转仓默认不开箱，只有客户要求时才拆箱做增值作业。系统把这类作业做成独立工单，不再是群聊里一句话。
+
+- 五种服务：`retag` 换吊牌 / `repack` 换包装 / `relabel` 重贴箱唛 / `inspect` 开箱查验 / `defect` 不良品处理
+- 作业对象：`carton` 箱号 / `tray` 托盘号 / `sku` / `order`，可再绑 SKU 与数量
+- 生命周期：`pending → working（认领）→ done`，取消只能管理员做
+- 入口：后台 Outbound › Value-Added；手机 `/w` 顶部第三个标签「增值」
+- 现场流程：手机认领 → 换吊牌/换包装 → 完成时填结果、不良数量、不良类型、完工库位
+- **不良联动**：完成时填了不良数量且工单（或现场补填）有 SKU，自动写入 `defect_stock`，源单号=`VAS-xxxx`，在 Quality › Defect Stock 能看到
+- 打印：`/print/vas?id=` 出 A4 增值作业单（工单号 / 服务 / 对象 / 作业指示 / 分服务步骤勾选表 / 结果登记 / 签名）
+
+接口：
+```
+GET  /api/wms/vas?status=pending|working|done|open
+GET  /api/wms/vas/<id>
+POST /api/wms/vas                    {service_type, order_no?, target_type, target_ref, sku?, qty?, priority?, note?}
+POST /api/wms/vas/<id>/claim
+POST /api/wms/vas/<id>/done          {result_note, defect_qty, defect_type, location, sku?}
+POST /api/wms/vas/<id>/cancel        （仅 admin）
+```
+
+### 2. 订单加急
+- `orders.priority`：`normal / urgent / critical` 三档，默认 normal
+- 标记入口：订单行 ⋮ 菜单「Mark urgent / Mark critical / Clear priority」，或建工单时直接选优先级（会自动把关联订单一起标急）
+- 视觉：订单列表、订单池整行高亮（加急浅橙、特急浅红 + 左侧色条），首页顶部多一枚「⚡ N urgent open」徽标
+- 排序：订单列表、订单池都按 特急 → 加急 → 普通 排前，紧急单先被组波
+- 波次继承：组波时若没手动选 Priority，波次自动继承所选订单里最高那一档
+- 边界：加急只改排序和高亮，**不会强行打断正在做的大单**，是否抽人由主管决定
+
+接口：`POST /api/wms/orders/<id>/priority {priority}`

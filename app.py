@@ -348,7 +348,8 @@ def migrate(conn):
             conn.execute("ALTER TABLE asns ADD COLUMN %s %s" % (col, decl))
 
     ord_c = _cols("orders")
-    for col, decl in [("dest_country", "TEXT"), ("incoterm", "TEXT"), ("customs_status", "TEXT DEFAULT 'pending'")]:
+    for col, decl in [("dest_country", "TEXT"), ("incoterm", "TEXT"), ("customs_status", "TEXT DEFAULT 'pending'"),
+                      ("priority", "TEXT DEFAULT 'normal'")]:
         if col not in ord_c:
             conn.execute("ALTER TABLE orders ADD COLUMN %s %s" % (col, decl))
 
@@ -415,6 +416,31 @@ def migrate(conn):
         nw REAL DEFAULT 0,
         created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_snap_day ON stock_snapshots(day)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS vas_orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE,
+        order_id INTEGER,
+        asn_id INTEGER,
+        customer_id INTEGER,
+        service_type TEXT,
+        target_type TEXT,
+        target_ref TEXT,
+        sku TEXT,
+        qty INTEGER DEFAULT 0,
+        priority TEXT DEFAULT 'normal',
+        status TEXT DEFAULT 'pending',
+        note TEXT,
+        result_note TEXT,
+        defect_qty INTEGER DEFAULT 0,
+        defect_type TEXT,
+        location TEXT,
+        assignee TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        done_at TEXT)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_vas_status ON vas_orders(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_vas_order ON vas_orders(order_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_spu ON products(spu_id)")
     # 历史数据：每个没有 SPU 的商品，生成一个同名单规格 SPU
@@ -709,6 +735,18 @@ MSG = {
         "user_missing": "找不到这个账号",
         "admin_add": "只有管理员可以新增商品",
         "finance_readonly": "财务账号只能查看和导出，不能修改或出入库",
+        "order_missing": "订单不存在",
+        "vas_need_service": "请选择增值服务类型（换吊牌 / 换包装 / 重贴箱唛 / 开箱查验 / 不良品处理）",
+        "vas_qty_bad": "数量必须是不小于 0 的整数",
+        "vas_missing": "增值工单不存在",
+        "vas_not_open": "这张工单当前状态是 {status}，不能再操作",
+        "vas_created": "已创建增值工单 {no}",
+        "vas_claim": "已认领 {no}，可以开始作业",
+        "vas_done": "工单 {no} 已完成",
+        "vas_cancel": "工单 {no} 已取消",
+        "vas_defect_need_sku": "登记不良数量前，工单必须先绑定 SKU",
+        "order_prio_bad": "优先级只能是 normal / urgent / critical",
+        "order_prio_set": "订单 {no} 已标记为 {p}",
         "admin_only": "只有管理员可以做这个操作",
         "adjust_admin": "只有管理员可以调整库存",
         "adjust_ok": "库存已调整：{name} {before} → {after}（{diff}）",
@@ -782,6 +820,18 @@ MSG = {
         "user_missing": "Account not found",
         "admin_add": "Only an admin can add products",
         "finance_readonly": "Finance accounts can only view and export - no edits or stock movements",
+        "order_missing": "Order not found",
+        "vas_need_service": "Pick a value-added service (re-tag / re-pack / relabel carton / open-box check / defect)",
+        "vas_qty_bad": "Quantity must be an integer >= 0",
+        "vas_missing": "Work order not found",
+        "vas_not_open": "This work order is {status} and cannot be changed",
+        "vas_created": "Work order {no} created",
+        "vas_claim": "Claimed {no} - ready to work",
+        "vas_done": "Work order {no} completed",
+        "vas_cancel": "Work order {no} cancelled",
+        "vas_defect_need_sku": "Bind a SKU to the work order before recording defect quantity",
+        "order_prio_bad": "Priority must be normal / urgent / critical",
+        "order_prio_set": "Order {no} marked {p}",
         "admin_only": "Only an admin can do this",
         "adjust_admin": "Only an admin can adjust stock",
         "adjust_ok": "Stock adjusted: {name} {before} → {after} ({diff})",
@@ -1374,6 +1424,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_html(prints.picklist(info, lines))
                 return True
 
+            if path == "/print/vas":
+                key = self._qq(qs, "id") or self._qq(qs, "no")
+                v = conn.execute("SELECT * FROM vas_orders WHERE id=? OR no=?",
+                                 (int(key) if key.isdigit() else -1, key)).fetchone()
+                if not v:
+                    self.send_html(prints.page("增值作业单",
+                                               "<div class='sheet'><div class='empty'>找不到这张工单</div></div>"))
+                    return True
+                c = conn.execute("SELECT name FROM customers WHERE id=?", (_v(v, "customer_id") or -1,)).fetchone()
+                o = None
+                if _v(v, "order_id"):
+                    o = conn.execute("SELECT no FROM orders WHERE id=?", (v["order_id"],)).fetchone()
+                info = {k: _v(v, k) for k in ("no", "service_type", "target_type", "target_ref", "sku", "qty",
+                                              "priority", "status", "note", "assignee", "created_at")}
+                info["customer"] = c["name"] if c else ""
+                info["order_no"] = o["no"] if o else ""
+                self.send_html(prints.vas_sheet(info))
+                return True
+
             if path == "/print/load":
                 key = self._qq(qs, "id") or self._qq(qs, "no")
                 l = conn.execute("SELECT * FROM loads WHERE id=? OR no=?",
@@ -1538,6 +1607,163 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- GET ----------
     # ================= QC / 盘点 API =================
+    # ---------------- 增值服务工单（VAS） ----------------
+    VAS_SERVICES = ("retag", "repack", "relabel", "inspect", "defect")
+    VAS_PRIO = ("normal", "urgent", "critical")
+
+    def _vas_row(self, conn, vid):
+        return conn.execute("""SELECT v.*, IFNULL(c.name,'') customer, IFNULL(o.no,'') order_no,
+                                 IFNULL(p.name,'') product_name, IFNULL(p.color,'') color,
+                                 IFNULL(p.size,'') size
+                               FROM vas_orders v
+                               LEFT JOIN customers c ON c.id=v.customer_id
+                               LEFT JOIN orders o ON o.id=v.order_id
+                               LEFT JOIN products p ON p.sku=v.sku
+                               WHERE v.id=?""", (vid,)).fetchone()
+
+    def wms_vas_get(self, path, qs, user):
+        if not path.startswith("/api/wms/vas"):
+            return False
+        conn = db()
+        try:
+            if path == "/api/wms/vas":
+                st = (qs.get("status") or [""])[0]
+                sql = """SELECT v.*, IFNULL(c.name,'') customer, IFNULL(o.no,'') order_no,
+                           IFNULL(p.name,'') product_name, IFNULL(p.color,'') color, IFNULL(p.size,'') size
+                         FROM vas_orders v
+                         LEFT JOIN customers c ON c.id=v.customer_id
+                         LEFT JOIN orders o ON o.id=v.order_id
+                         LEFT JOIN products p ON p.sku=v.sku WHERE 1=1"""
+                args = []
+                if st == "open":
+                    sql += " AND v.status IN ('pending','working')"
+                elif st:
+                    sql += " AND v.status=?"
+                    args.append(st)
+                sql += """ ORDER BY CASE v.status WHEN 'working' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                           CASE v.priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 ELSE 2 END,
+                           v.id DESC LIMIT 500"""
+                rows = [dict(r) for r in conn.execute(sql, args)]
+                st_rows = {r["status"]: r["c"] for r in conn.execute(
+                    "SELECT status, COUNT(*) c FROM vas_orders GROUP BY status")}
+                stats = {
+                    "pending": st_rows.get("pending", 0),
+                    "working": st_rows.get("working", 0),
+                    "done": st_rows.get("done", 0),
+                    "urgent": conn.execute("""SELECT COUNT(*) c FROM vas_orders
+                        WHERE status IN ('pending','working') AND priority<>'normal'""").fetchone()["c"],
+                }
+                return self.send_json({"ok": True, "data": rows, "stats": stats}) or True
+
+            m = re.match(r"^/api/wms/vas/(\d+)$", path)
+            if m:
+                v = self._vas_row(conn, int(m.group(1)))
+                if not v:
+                    raise BizError("vas_missing")
+                return self.send_json({"ok": True, "data": dict(v)}) or True
+        finally:
+            conn.close()
+
+    def wms_vas_post(self, path, body, user):
+        if not path.startswith("/api/wms/vas"):
+            return False
+        conn = db()
+        try:
+            if path == "/api/wms/vas":
+                svc = (body.get("service_type") or "").strip()
+                if svc not in self.VAS_SERVICES:
+                    raise BizError("vas_need_service")
+                prio = (body.get("priority") or "normal").strip()
+                if prio not in self.VAS_PRIO:
+                    prio = "normal"
+                order = None
+                if body.get("order_no"):
+                    order = conn.execute("SELECT * FROM orders WHERE no=?",
+                                         (str(body.get("order_no")).strip(),)).fetchone()
+                    if not order:
+                        raise BizError("order_missing")
+                elif body.get("order_id"):
+                    order = conn.execute("SELECT * FROM orders WHERE id=?", (int(body.get("order_id")),)).fetchone()
+                cust_id = body.get("customer_id") or (order["customer_id"] if order else None)
+                try:
+                    qty = int(body.get("qty") or 0)
+                except (TypeError, ValueError):
+                    raise BizError("vas_qty_bad")
+                if qty < 0:
+                    raise BizError("vas_qty_bad")
+                sku = (body.get("sku") or "").strip().upper()
+                if sku and not conn.execute("SELECT 1 FROM products WHERE UPPER(sku)=?", (sku,)).fetchone():
+                    raise BizError("product_not_found", sku=sku)
+                no = doc_no(conn, "vas_orders", "no", "VAS-", 4)
+                cur = conn.execute("""INSERT INTO vas_orders(no,order_id,asn_id,customer_id,service_type,target_type,
+                                        target_ref,sku,qty,priority,status,note,created_by,created_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)""",
+                                   (no, order["id"] if order else None, body.get("asn_id") or None, cust_id, svc,
+                                    (body.get("target_type") or "sku").strip(),
+                                    (body.get("target_ref") or "").strip(), sku, qty, prio,
+                                    (body.get("note") or "").strip(), user["username"], now()))
+                vid = getattr(cur, "lastrowid", None)
+                if not vid:
+                    vid = conn.execute("SELECT id FROM vas_orders WHERE no=?", (no,)).fetchone()["id"]
+                # 加急工单顺带把关联订单也标成加急
+                if order and prio != "normal":
+                    conn.execute("UPDATE orders SET priority=? WHERE id=?", (prio, order["id"]))
+                audit(conn, user, "vas", "vas", vid, "%s %s qty=%d" % (no, svc, qty))
+                conn.commit()
+                return self.send_json({"ok": True, "data": dict(self._vas_row(conn, vid)),
+                                       "message": tr(self.lang(), "vas_created", no=no)}) or True
+
+            m = re.match(r"^/api/wms/vas/(\d+)/(claim|done|cancel)$", path)
+            if m:
+                vid = int(m.group(1)); act = m.group(2)
+                v = conn.execute("SELECT * FROM vas_orders WHERE id=?", (vid,)).fetchone()
+                if not v:
+                    raise BizError("vas_missing")
+                if act == "claim":
+                    if v["status"] not in ("pending", "working"):
+                        raise BizError("vas_not_open", status=v["status"])
+                    conn.execute("UPDATE vas_orders SET status='working', assignee=?, started_at=? WHERE id=?",
+                                 (user["username"], now(), vid))
+                    event = "claim"
+                elif act == "done":
+                    if v["status"] in ("done", "cancelled"):
+                        raise BizError("vas_not_open", status=v["status"])
+                    try:
+                        dq = int(body.get("defect_qty") or 0)
+                    except (TypeError, ValueError):
+                        dq = 0
+                    dq = max(0, dq)
+                    if dq > 0:
+                        use_sku = (body.get("sku") or v["sku"] or "").strip()
+                        p = conn.execute("SELECT id FROM products WHERE UPPER(sku)=UPPER(?)",
+                                         (use_sku,)).fetchone() if use_sku else None
+                        if not p:
+                            raise BizError("vas_defect_need_sku")
+                        if use_sku and not v["sku"]:
+                            conn.execute("UPDATE vas_orders SET sku=? WHERE id=?", (use_sku, vid))
+                        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,status,created_at)
+                                        VALUES(?,?,?,?,?,'open',?)""",
+                                     (p["id"], dq, (body.get("defect_type") or "VAS").strip(), v["no"],
+                                      (body.get("result_note") or "").strip(), now()))
+                    conn.execute("""UPDATE vas_orders SET status='done', result_note=?, defect_qty=?, defect_type=?,
+                                      location=?, done_at=?, assignee=COALESCE(assignee,?) WHERE id=?""",
+                                 ((body.get("result_note") or "").strip(), dq,
+                                  (body.get("defect_type") or "").strip(), (body.get("location") or "").strip(),
+                                  now(), user["username"], vid))
+                    event = "done"
+                else:
+                    if user["role"] != "admin":
+                        raise BizError("admin_only")
+                    conn.execute("UPDATE vas_orders SET status='cancelled', done_at=? WHERE id=?",
+                                 (now(), vid))
+                    event = "cancel"
+                audit(conn, user, "vas_" + event, "vas", vid, v["no"])
+                conn.commit()
+                return self.send_json({"ok": True, "data": dict(self._vas_row(conn, vid)),
+                                       "message": tr(self.lang(), "vas_%s" % event, no=v["no"])}) or True
+        finally:
+            conn.close()
+
     def wms_qc_get(self, path, qs, user):
         if not path.startswith("/api/wms/qc") and not path.startswith("/api/wms/defects") \
            and not path.startswith("/api/wms/stocktakes"):
@@ -2238,6 +2464,28 @@ class Handler(BaseHTTPRequestHandler):
             if u0 and (u0.get("role") or "") == "finance":
                 raise BizError("finance_readonly")
 
+        m = re.match(r"^/api/wms/orders/(\d+)/priority$", path)
+        if m:
+            user = self.require_login()
+            if not user:
+                return
+            b = self.body_json()
+            pri = (b.get("priority") or "normal").strip()
+            if pri not in ("normal", "urgent", "critical"):
+                raise BizError("order_prio_bad")
+            conn = db()
+            try:
+                o = conn.execute("SELECT * FROM orders WHERE id=?", (int(m.group(1)),)).fetchone()
+                if not o:
+                    raise BizError("order_missing")
+                conn.execute("UPDATE orders SET priority=? WHERE id=?", (pri, o["id"]))
+                audit(conn, user, "order_priority", "order", o["id"], "%s -> %s" % (o["no"], pri))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": o["id"], "no": o["no"], "priority": pri},
+                                       "message": tr(self.lang(), "order_prio_set", no=o["no"], p=pri)}) or True
+            finally:
+                conn.close()
+
         if self.portal_post(path):
             return
         if self.wms_post(path):
@@ -2857,6 +3105,8 @@ class Handler(BaseHTTPRequestHandler):
         user = self.require_login()
         if not user:
             return True
+        if self.wms_vas_get(path, qs, user):
+            return True
         if self.wms_qc_get(path, qs, user):
             return True
         if path == "/api/wms/logout":
@@ -2880,6 +3130,8 @@ class Handler(BaseHTTPRequestHandler):
                     "awaiting_pickup": g("SELECT COUNT(*) FROM loads WHERE status='pending'"),
                     "today_in": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='inbound' AND substr(created_at,1,10)=date('now','localtime')"),
                     "today_out": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='outbound' AND substr(created_at,1,10)=date('now','localtime')"),
+                    "urgent_orders": g("SELECT COUNT(*) FROM orders WHERE IFNULL(priority,'normal')<>'normal' AND status NOT IN ('loaded','shipped','cancelled')"),
+                    "vas_pending": g("SELECT COUNT(*) FROM vas_orders WHERE status IN ('pending','working')"),
                 }
                 loads = conn.execute("""
                     SELECT l.*, IFNULL(c.name,'') customer,
@@ -2889,7 +3141,7 @@ class Handler(BaseHTTPRequestHandler):
                     FROM loads l LEFT JOIN customers c ON c.id=l.customer_id
                     WHERE l.status!='departed' ORDER BY l.id DESC LIMIT 100""").fetchall()
                 orders = conn.execute("""
-                    SELECT o.no, o.status, IFNULL(c.name,'') customer, o.carrier, o.created_at,
+                    SELECT o.no, o.status, IFNULL(o.priority,'normal') priority, IFNULL(c.name,'') customer, o.carrier, o.created_at,
                       (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
                       (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines
                     FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
@@ -2964,7 +3216,8 @@ class Handler(BaseHTTPRequestHandler):
                 if st:
                     sql += " AND o.status=?"
                     args.append(st)
-                sql += " ORDER BY o.id DESC"
+                sql += (" ORDER BY CASE IFNULL(o.priority,'normal') WHEN 'critical' THEN 0"
+                        " WHEN 'urgent' THEN 1 ELSE 2 END, o.id DESC")
                 rows = [dict(r) for r in conn.execute(sql, args)]
                 for r in rows:
                     r["status"] = self._order_status_map(r["status"])
@@ -2984,14 +3237,16 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/wms/pool":
                 rows = conn.execute("""
-                    SELECT o.id, o.no, o.customer_id, o.carrier, IFNULL(c.name,'') customer,
+                    SELECT o.id, o.no, o.customer_id, o.carrier, IFNULL(o.priority,'normal') priority,
+                      IFNULL(c.name,'') customer,
                       (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines,
                       (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
                       (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) skus,
                       (SELECT IFNULL(SUM(qty),0)*0.005 FROM order_items i WHERE i.order_id=o.id) cbm
                     FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
                     WHERE o.status IN ('created','draft','allocated','partial')
-                    ORDER BY o.id DESC""").fetchall()
+                    ORDER BY CASE IFNULL(o.priority,'normal') WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 ELSE 2 END,
+                             o.id DESC""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             if path == "/api/wms/batches":
@@ -3111,6 +3366,8 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             return True
         body = self.body_json()
+        if self.wms_vas_post(path, body, user):
+            return True
         if self.wms_qc_post(path, body, user):
             return True
 
@@ -3310,11 +3567,22 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 no = doc_no(conn, "batches", "no", "B", 6)
                 customer = conn.execute("SELECT customer_id FROM orders WHERE id=?", (ids[0],)).fetchone()["customer_id"]
+                # 波次优先级：没手动指定时，跟随选中订单里最高的那一档
+                prio = (body.get("priority") or "").strip()
+                if not prio or prio.lower() == "normal":
+                    rank = {"normal": 0, "urgent": 1, "critical": 2}
+                    best = "normal"
+                    for i in ids:
+                        row = conn.execute("SELECT IFNULL(priority,'normal') p FROM orders WHERE id=?", (i,)).fetchone()
+                        v = ((row["p"] if row else "normal") or "normal").lower()
+                        if rank.get(v, 0) > rank.get(best, 0):
+                            best = v
+                    prio = {"critical": "Critical", "urgent": "Urgent"}.get(best, "Normal")
                 cur = conn.execute("""INSERT INTO batches(no,customer_id,carrier,type,priority,status,created_at,created_by)
                                       VALUES(?,?,?,?,?,'pending',?,?)""",
                                    (no, customer, (body.get("carrier") or "Default").strip(),
                                     (body.get("type") or "Single").strip(),
-                                    (body.get("priority") or "Normal").strip(), now(), user["username"]))
+                                    prio, now(), user["username"]))
                 bid = cur.lastrowid
                 for oid in ids:
                     o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()

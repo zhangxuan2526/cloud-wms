@@ -192,3 +192,30 @@ h1, h2, h3 { margin: 0; font-weight: 700; }
 .lastlist .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; margin-right: 6px;
   background: #dcfce7; color: #166534; }
 .lastlist .tag.out { background: #ffedd5; color: #9a3412; }
+
+/* ---------- 增值工单 ---------- */
+.vaswrap { padding-bottom: 20px; }
+.vas-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 10px; }
+.vas-head h3 { font-size: 15px; }
+#vasFilter { margin-bottom: 10px; }
+.vaslist { list-style: none; margin: 0; padding: 0; }
+.vitem { background: #fff; border: 1px solid #e5e9f0; border-radius: 12px; padding: 12px 13px; margin-bottom: 10px; }
+.vitem.urg { border-left: 4px solid #f59e0b; }
+.vitem.crit { border-left: 4px solid #dc2626; background: #fffbfb; }
+.vrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vrow b { font-size: 14px; }
+.vsvc { font-size: 11px; background: #eef2ff; color: #4338ca; padding: 2px 7px; border-radius: 6px; }
+.vprio { font-size: 11px; background: #fee2e2; color: #b91c1c; padding: 2px 7px; border-radius: 6px; font-weight: 700; }
+.vmeta { font-size: 12px; color: #64748b; margin-top: 6px; }
+.vnote { font-size: 12.5px; color: #334155; margin-top: 6px; line-height: 1.45; }
+.vacts { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.vbtn { border: 0; background: #4f46e5; color: #fff; font: inherit; font-size: 13px; font-weight: 600;
+  padding: 8px 18px; border-radius: 9px; }
+.vbtn.ok { background: #059669; }
+.vmuted { font-size: 12px; color: #94a3b8; }
+.vassheet { background: #fff; border: 1px solid #dbe2ea; border-radius: 12px; padding: 14px; margin-top: 12px; }
+.vassheet h3 { font-size: 14px; margin-bottom: 10px; }
+.vassheet textarea { width: 100%; border: 1px solid #d5dce5; border-radius: 8px; padding: 9px 10px; font: inherit; font-size: 13px; }
+
+.vsfoot { display: flex; gap: 10px; margin-top: 12px; }
+.vsfoot .btn { flex: 1; white-space: nowrap; }
