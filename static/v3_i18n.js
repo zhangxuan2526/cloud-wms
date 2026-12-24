@@ -396,7 +396,24 @@
     '贴在货架横梁上。扫二维码 = 打开该库位的在库明细，任何人不用问都能知道这一位放了什么。':
       'Stick on the shelf beam. Scanning the QR opens the stock detail of this location, so anyone can see what is stored here without asking.',
     '作业前先核对外箱与工单对象是否一致；开箱作业时发现封条已破损，先拍照留证再动货。不良品必须进「不良库存」，不得直接混回良品。':
-      'Before work, verify the carton matches the work order target; if the seal is broken during opening, take photos before moving goods. Defects must go to defect stock and must not be mixed back with good stock.'
+      'Before work, verify the carton matches the work order target; if the seal is broken during opening, take photos before moving goods. Defects must go to defect stock and must not be mixed back with good stock.',
+
+    /* 库位 / 商品主数据页（旧界面硬编码中文，英文模式下会漏） */
+    '打印全部库位标签': 'Print All Location Labels',
+    '批量新增': 'Batch Add', '新增库位': 'New Location', '编辑库位': 'Edit Location',
+    '库位码': 'Location Code', '库位名称': 'Location Name', '暂无库位': 'No locations yet',
+    '打印标签': 'Print Labels', '导出所选': 'Export Selected',
+
+    /* V3 空状态与行状态（模板字符串里带标签的文本节点） */
+    '暂无发运单。': 'No shipments yet.',
+    '暂无待发运出库单。': 'No outbound orders awaiting shipment.',
+    '未识别到有效数据行。': 'No valid data rows recognized.',
+    '还没加行。': 'No lines added yet.',
+    '未填费用': 'Fee not set', '计费中': 'Billing', '未匹配': 'Unmatched',
+    '作废': 'Void', '全部匹配': 'All matched', '在库': 'On Hand',
+    '差异': 'Diff', '处理': 'Action', '已加入': 'Added', '行明细': 'Line Items',
+    '系统中暂无该颜色/尺码': 'This color/size is not in the system',
+    '未找到该款式：': 'Style not found: '
   };
 
   /* ---------------- 参数化句子规则（整节点匹配） ---------------- */
