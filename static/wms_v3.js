@@ -21,10 +21,11 @@
   const sizeRank = s => { const i = SIZE_ORDER.indexOf(String(s || '').toUpperCase()); return i < 0 ? 99 : i; };
   const money = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  const MODES = [['sea', '海运 Sea'], ['air', '空运 Air'], ['rail', '铁路 Rail'], ['road', '陆运 Road'], ['courier', '快递 Courier']];
+  const MODES = [['sea', '海运'], ['air', '空运'], ['rail', '铁路'], ['road', '陆运'], ['courier', '快递']];
   const MODE_CN = { sea: '海运', air: '空运', rail: '铁路', road: '陆运', courier: '快递' };
   const DIFFS = [['none', '正常'], ['short', '短装'], ['over', '多装'], ['damaged', '破箱'], ['wrong_color', '颜色不符'], ['wrong_size', '尺码不符'], ['other', '其他']];
   const DIFF_CN = { none: '正常', short: '短装', over: '多装', damaged: '破箱', wrong_color: '颜色不符', wrong_size: '尺码不符', other: '其他' };
+  const TRADE_CN = { general: '一般贸易', bonded: '保税', reexport: '复出口', transit: '中转' };
   const LINE_IN = { ok: ['已入库', 'green'], pending: ['待客户确认', 'amber'], rejected: ['已拒收', 'red'] };
   const STATE_CN = { ok: ['可发', 'green'], short: ['库存不足', 'amber'], empty: ['缺货', 'red'], done: ['已发完', 'grey'], unmatched: ['未匹配', 'violet'] };
 
@@ -56,6 +57,14 @@
 
   const inPill = s => { const x = LINE_IN[s || 'ok'] || [s, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
   const stPill = s => { const x = STATE_CN[s || 'ok'] || [s, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
+  const STATUS_CN = {
+    draft: ['草稿', 'grey'], created: ['待发运', 'amber'], partial: ['部分发运', 'blue'],
+    shipped: ['已发运', 'green'], confirmed: ['已确认', 'green'], cancelled: ['已取消', 'grey'],
+    open: ['待入库', 'amber'], closed: ['已完成', 'green'], voided: ['已作废', 'red']
+  };
+  const v3Status = s => { const x = STATUS_CN[s] || [s, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
+  const PRIO_CN = { normal: ['普通', 'grey'], urgent: ['加急', 'amber'], critical: ['特急', 'red'] };
+  const v3Prio = v => { const x = PRIO_CN[v || 'normal'] || [v, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
   const dueCell = (due, status) => {
     if (!due) return '-';
     const late = (status === 'created' || status === 'partial') && due < today();
@@ -69,7 +78,7 @@
     const box = D.getElementById('v3mx');
     if (!box) return;
     const st = V3.b;
-    if (!st.spu) { box.innerHTML = '<div class="mx-hint">先在上面填款号，点「载入色码」</div>'; return; }
+    if (!st.spu) { box.innerHTML = '<div class="mx-hint">请先填写款号，再点击「载入款式」</div>'; return; }
     const vars = st.spu.variants || [];
     const colors = [];
     vars.forEach(v => { const c = v.color || '-'; if (!colors.includes(c)) colors.push(c); });
@@ -123,7 +132,7 @@
     const st = V3.b;
     const rows = st.rows;
     if (!rows.length) {
-      box.innerHTML = '<div class="mx-hint">还没加明细。上面矩阵填完数字点「加入明细」，或者用「粘贴导入」。</div>';
+      box.innerHTML = '<div class="mx-hint">尚未添加明细。请在矩阵中填写数量并点击「加入明细」，也可使用「粘贴导入」。</div>';
       return;
     }
     const mode = st.mode;
@@ -217,7 +226,7 @@
              <option value="general">一般贸易</option><option value="bonded">保税</option>
              <option value="reexport">复出口</option><option value="transit">中转</option></select></div>
            <div class="field"><span>这批货仓储费 (USD)</span><input id="v3_charge" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(sel('v3_charge', ''))}"></div>
-           <div class="field"><span>费用备注</span><input id="v3_chargenote" placeholder="一次收柜 20 箱" value="${esc(sel('v3_chargenote', ''))}"></div>
+           <div class="field"><span>费用备注</span><input id="v3_chargenote" placeholder="例如：本批共 20 箱" value="${esc(sel('v3_chargenote', ''))}"></div>
          </div>`
       : `<div class="f2">
            <div class="field"><span>客户 *</span><select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select></div>
@@ -226,21 +235,21 @@
            <div class="field"><span>目的地</span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
            <div class="field"><span>贸易条款</span><select id="v3_inc">
              <option>FOB</option><option>CIF</option><option>EXW</option><option>DDP</option><option>DAP</option></select></div>
-           <div class="field"><span>整单备注</span><input id="v3_rm" placeholder="缺的等下一柜" value="${esc(sel('v3_rm', ''))}"></div>
+           <div class="field"><span>整单备注</span><input id="v3_rm" placeholder="缺货部分待后续到货补发" value="${esc(sel('v3_rm', ''))}"></div>
          </div>`;
-    openDrawer(mode === 'in' ? '新建入库单（建单即入库）' : '新建出库单（缺货也能建）', `
+    openDrawer(mode === 'in' ? '新建入库单' : '新建出库单', `
       ${head}
       <div class="sec-t">① 选款号</div>
       <div class="pick-row">
         <input id="v3_spu" placeholder="款号，例如 SPU-1001" list="v3_spu_list" style="flex:1">
         <datalist id="v3_spu_list">${(await items()).map(i => i.spu).filter((v, i2, a) => v && a.indexOf(v) === i2)
         .map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
-        <button class="btn-solid mini" data-v3="loadspu">载入色码</button>
+        <button class="btn-solid mini" data-v3="loadspu">载入款式</button>
         <button class="btn-dash mini" data-v3="paste">📋 粘贴导入</button>
       </div>
       <div class="sec-t">② 按颜色 × 尺码填数量</div>
       <div id="v3mx"></div>
-      <div class="sec-t">③ 明细确认 <span class="mx-sub">（差异、库位、备注在这里改）</span></div>
+      <div class="sec-t">③ 明细确认 <span class="mx-sub">（可维护差异类型、库位及备注）</span></div>
       <div id="v3lines"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
@@ -257,22 +266,22 @@
     const card = (label, val, meta, cls) => `<div class="kpi ${cls || ''}"><div class="k">${label}</div>
         <div class="v">${typeof val === 'number' ? num(val) : esc(String(val))}</div><div class="meta">${meta || ''}</div></div>`;
     const ro = isRO();
-    let h = head('📊 首页 · 办公室视角', `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
+    let h = head('📊 工作台', `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
       ${ro ? '' : `<button class="btn-solid" data-v3="newin">＋ 入库</button>
       <button class="btn-o" data-v3="newout">＋ 出库</button>`}`);
     h += `<div class="kpi-grid">
-      ${card('今日到货批次', k.today_batches, '今天入库的柜/批')}
-      ${card('在库计费批次', k.earning_batches, '还没出清的批次')}
-      ${card('计费中金额 USD', money(k.earning_usd), '全部出清才停下')}
-      ${card('待发运出库单', k.to_ship_orders, '含只发了一部分的', 'amber')}
+      ${card('今日到货批次', k.today_batches, '按到货日期统计')}
+      ${card('在库计费批次', k.earning_batches, '尚未出清批次')}
+      ${card('计费中金额 USD', money(k.earning_usd), '全部出清后停止计费')}
+      ${card('待发运出库单', k.to_ship_orders, '含部分发运订单', 'amber')}
       ${card('待客户确认行', k.pending_diff, k.diff_lines ? `另有 ${k.diff_lines} 行有差异` : '无差异行', k.pending_diff ? 'amber' : '')}
       ${card('今日入库件数', k.today_in, '按流水统计')}
       ${card('今日出库件数', k.today_out, '按流水统计')}
       ${card('在库总件数', k.in_stock_pcs, '全仓合计')}
     </div>`;
     const orders = d.orders || [];
-    h += `<div class="sec-t" style="margin-top:26px">待发运的出库单 <span class="mx-sub">按优先级排，交期过了标红</span></div>`;
-    if (!orders.length) h += '<div class="mx-hint">没有待发运的单子。</div>';
+    h += `<div class="sec-t" style="margin-top:26px">待发运的出库单 <span class="mx-sub">按优先级排序，逾期交期标红</span></div>`;
+    if (!orders.length) h += '<div class="mx-hint">暂无待发运出库单。</div>';
     else {
       h += `<div class="tablewrap"><table class="wt"><thead><tr><th>单号</th><th>客户</th><th>下单日</th>
         <th>要求交期</th><th class="num">订购</th><th class="num">已发</th><th class="num">未发</th>
@@ -286,14 +295,14 @@
           <td>${dueCell(o.due_date, o.status)}</td>
           <td class="num">${num(o.qty)}</td><td class="num">${num(o.shipped)}</td>
           <td class="num ${remain ? 'warn' : ''}">${num(remain)}</td>
-          <td>${prioPill(pr)}</td><td>${statusPill(o.status)}</td>
+          <td>${v3Prio(pr)}</td><td>${v3Status(o.status)}</td>
           <td class="act">${isRO() ? '' : `<button class="btn-dash mini" data-v3="shipfrom" data-id="${o.id}">去发运</button>`}</td></tr>`;
       });
       h += '</tbody></table></div>';
     }
     const loads = d.loads || [];
-    h += `<div class="sec-t" style="margin-top:26px">发运单 <span class="mx-sub">草稿要先点确认才真正扣库存</span></div>`;
-    if (!loads.length) h += '<div class="mx-hint">还没有发运单。</div>';
+    h += `<div class="sec-t" style="margin-top:26px">发运单 <span class="mx-sub">草稿确认后扣减库存</span></div>`;
+    if (!loads.length) h += '<div class="mx-hint">暂无发运单。</div>';
     else {
       h += `<div class="tablewrap"><table class="wt"><thead><tr><th>发运单</th><th>发运日</th><th>客户</th>
         <th>运输方式</th><th>承运商</th><th class="num">订单</th><th class="num">件数</th><th>状态</th><th></th></tr></thead><tbody>`;
@@ -301,7 +310,7 @@
         h += `<tr><td class="mono">${esc(s.no)}</td><td>${esc(s.ship_date || '-')}</td>
           <td>${esc(s.customer || '-')}</td><td>${esc(MODE_CN[s.mode] || s.mode || '-')}</td>
           <td>${esc(s.carrier || '-')}</td><td class="num">${num(s.orders)}</td><td class="num">${num(s.qty)}</td>
-          <td>${statusPill(s.status)}</td>
+          <td>${v3Status(s.status)}</td>
           <td class="act">${s.status === 'draft' && !isRO()
             ? `<button class="btn-green mini" data-v3="shipconfirm" data-id="${s.id}">确认发运</button>`
             : `<button class="btn-dash mini" data-v3="printship" data-id="${s.id}">打印</button>`}</td></tr>`;
@@ -324,7 +333,7 @@
       ['customer', (r, v) => (r.customer || '') === v],
       ['status', (r, v) => ((r.voided_at ? 'void' : r.status) || '') === v],
     ]);
-    let h = head('📥 入库单 <span class="mx-sub">一次收柜建一张，建完货就在库里了</span>',
+    let h = head('📥 入库单 <span class="mx-sub">按到货批次建立入库单，确认后自动入账</span>',
       `<button class="btn-o" data-act="export" data-kind="asn">⬇ 导出</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="newin">＋ 新建入库单</button>`}`);
     h += filterBar([
@@ -336,7 +345,7 @@
       id: 'asn', rows, key: 'id',
       cols: [
         { t: '入库单', k: 'no', render: r => `<span class="link" data-v3="asndetail" data-id="${r.id}">${esc(r.no)}</span>
-            ${r.voided_at ? '<span class="pill red" style="margin-left:6px">已作废</span>' : ''}
+            ${r.voided_at ? '<span class="pill red" style="margin-left:6px">入库单已作废</span>' : ''}
             <div class="sub">${esc(r.container_no || '')}${r.bl_no ? ' · ' + esc(r.bl_no) : ''}</div>` },
         { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
         { t: '到货日', k: 'arrived_date', render: r => esc((r.arrived_date || r.created_at || '').slice(0, 10)) },
@@ -374,7 +383,7 @@
       <div><span>已停留</span><b>${a.charge_closed_at ? '已出清' : days + ' 天'}</b></div>
       <div><span>清零日</span><b>${esc(String(a.charge_closed_at || '').slice(0, 10) || '未出清')}</b></div>
       <div><span>柜号 / B/L</span><b>${esc(a.container_no || '-')} ${a.bl_no ? '/ ' + esc(a.bl_no) : ''}</b></div>
-      <div><span>贸易方式</span><b>${esc(a.trade_mode || '-')}</b></div>
+      <div><span>贸易方式</span><b>${esc(TRADE_CN[a.trade_mode] || a.trade_mode || '-')}</b></div>
       <div><span>实收件数</span><b>${num(a.received_pcs)}</b></div>
       <div><span>批次余量</span><b>${num(a.remaining)}</b></div>
       <div><span>仓储费</span><b>${a.charge_usd ? money(a.charge_usd) + ' USD' : '未填'}</b></div>
@@ -398,7 +407,7 @@
           <td>${esc(i.location || '-')}</td>
           <td>${inPill(i.line_status)}</td>
           <td class="rm">${esc(i.remark || '')}${i.diff_note ? '<div class="sub">' + esc(i.diff_note) + '</div>' : ''}
-            ${i.want_color || i.want_size ? `<div class="sub">客户要 ${esc(i.want_color || '')} ${esc(i.want_size || '')}</div>` : ''}</td>
+            ${i.want_color || i.want_size ? `<div class="sub">客户要求：${esc(i.want_color || '')} ${esc(i.want_size || '')}</div>` : ''}</td>
           <td>${i.line_status === 'pending' ? `
             <button class="btn-green mini" data-v3="release" data-id="${a.id}" data-iid="${i.id}">放行</button>
             <button class="btn-ghost mini" data-v3="reject" data-id="${a.id}" data-iid="${i.id}">拒收</button>` : ''}</td></tr>`;
@@ -425,7 +434,7 @@
       ['customer', (r, v) => (r.customer || '') === v],
       ['status', (r, v) => (r.status || '') === v],
     ]);
-    let h = head('📤 出库单 <span class="mx-sub">库存不全也能建，缺的部分挂「未发」</span>',
+    let h = head('📤 出库单 <span class="mx-sub">支持库存不足时建单，缺口数量计入未发</span>',
       `<button class="btn-o" data-act="export" data-kind="orders">⬇ 导出</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="newout">＋ 新建出库单</button>`}`);
     h += filterBar([
@@ -443,9 +452,9 @@
         { t: '下单日', k: 'created_at', render: r => esc((r.created_at || '').slice(0, 10)) },
         { t: '要求交期', k: 'due_date', render: r => dueCell(r.due_date, r.status) },
         { t: '订购 · 未发', k: 'qty', render: r => `${num(r.qty)} · <b class="${r.remaining ? 'warn' : ''}">${num(r.remaining)}</b>` },
-        { t: '优先级', k: 'priority', render: r => prioPill(r.priority) },
+        { t: '优先级', k: 'priority', render: r => v3Prio(r.priority) },
         { t: '行状态', k: 'lines', render: r => r.unmatched ? `<span class="pill violet">未匹配 ${num(r.unmatched)}</span>` : '<span class="sub">全部匹配</span>' },
-        { t: '状态', k: 'status', render: r => statusPill(r.status) },
+        { t: '状态', k: 'status', render: r => v3Status(r.status) },
       ],
       actions: r => `<button class="btn-dash mini" data-v3="printorder" data-id="${r.id}">出库单</button>
         ${!isRO() && (r.status === 'created' || r.status === 'partial')
@@ -468,7 +477,7 @@
       <div><span>要求交期</span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
       <div><span>目的地</span><b>${esc(o.dest_country || '-')}</b></div>
       <div><span>贸易条款</span><b>${esc(o.incoterm || '-')}</b></div>
-      <div><span>状态</span><b>${statusPill(o.status)}</b></div>
+      <div><span>状态</span><b>${v3Status(o.status)}</b></div>
       <div><span>首次发运日</span><b>${esc(o.ship_date || '-')}</b></div>
     </div>`;
     if (its.length) {
@@ -483,19 +492,19 @@
           <td class="num ${i.remain ? 'warn' : ''}"><b>${num(i.remain)}</b></td>
           <td class="num">${num(i.on_hand)}</td>
           <td>${stPill(i.line_state)}</td>
-          <td class="rm">${esc(i.remark || '')}${i.short_reason ? '<div class="sub">缺因：' + esc(i.short_reason) + '</div>' : ''}
-            ${i.want_color || i.want_size ? `<div class="sub">客户要 ${esc(i.want_color || '')} ${esc(i.want_size || '')}</div>` : ''}</td></tr>`;
+          <td class="rm">${esc(i.remark || '')}${i.short_reason ? '<div class="sub">缺口原因：' + esc(i.short_reason) + '</div>' : ''}
+            ${i.want_color || i.want_size ? `<div class="sub">客户要求：${esc(i.want_color || '')} ${esc(i.want_size || '')}</div>` : ''}</td></tr>`;
       });
       h += '</tbody></table>';
     }
     if (ships.length) {
-      h += `<div class="sec-t">已发运 <span class="mx-sub">一张发运单 = 一次装车</span></div>
+      h += `<div class="sec-t">已发运 <span class="mx-sub">一张发运单对应一次装车发运</span></div>
         <table class="lines"><thead><tr><th>发运单</th><th>发运日</th><th>方式</th><th>承运商</th>
         <th class="num">件数</th><th>状态</th><th></th></tr></thead><tbody>`;
       ships.forEach(s => {
         h += `<tr><td class="mono">${esc(s.no)}</td><td>${esc(s.ship_date || '-')}</td>
           <td>${esc(MODE_CN[s.mode] || s.mode || '-')}</td><td>${esc(s.carrier || '-')}</td>
-          <td class="num">${num(s.qty)}</td><td>${statusPill(s.status)}</td>
+          <td class="num">${num(s.qty)}</td><td>${v3Status(s.status)}</td>
           <td><button class="btn-dash mini" data-v3="printship" data-id="${s.id}">打印</button></td></tr>`;
       });
       h += '</tbody></table>';
@@ -527,11 +536,11 @@
         <div class="field"><span>封条号</span><input id="s_seal" placeholder="HK998877"></div>
         <div class="field"><span>船名航次</span><input id="s_vessel" placeholder="EVER GIVEN 052W"></div>
         <div class="field"><span>航班号</span><input id="s_flight" placeholder="CX880"></div>
-        <div class="field"><span>车牌 / 司机</span><input id="s_plate" placeholder="粤B12345 / 张师傅"></div>
+        <div class="field"><span>车牌 / 司机</span><input id="s_plate" placeholder="例如：粤B12345 / 司机姓名"></div>
         <div class="field"><span>目的地</span><input id="s_dest" placeholder="Los Angeles"></div>
-        <div class="field" style="grid-column:1/-1"><span>备注</span><input id="s_rm" placeholder="第一批先走"></div>
+        <div class="field" style="grid-column:1/-1"><span>备注</span><input id="s_rm" placeholder="首批发运"></div>
       </div>
-      <div class="sec-t">选要发的出库单 <span class="mx-sub">可以只发一部分，剩下的挂在这张单上继续等货</span></div>
+      <div class="sec-t">选择待发运出库单 <span class="mx-sub">支持分批发运，未发数量保留在原订单</span></div>
       <div class="pick-row">
         <select id="s_order" style="flex:1">${open.map(o =>
           `<option value="${o.id}" ${String(o.id) === String(presetOrderId) ? 'selected' : ''}>${esc(o.no)} · ${esc(o.customer || '-')} · 未发 ${num(o.remaining)}</option>`).join('')}</select>
@@ -578,7 +587,7 @@
         <td><button class="xmini" data-v3="delpick" data-i="${i}">✕</button></td></tr>`;
     });
     h += `</tbody><tfoot><tr><td colspan="6">合计 ${ps.length} 行</td><td class="num">${num(tot)}</td><td></td></tr></tfoot></table>
-      <div class="mx-hint">在库不够的会先扣完能扣的，剩下的记「因库存不足挂未发」，不会让整张单发不出去。</div>`;
+      <div class="mx-hint">库存不足时优先扣减可用库存，未满足部分计入未发，不影响整张发运单确认。</div>`;
     box.innerHTML = h;
     $$v('#s_lines .sh-qty').forEach(x => x.addEventListener('input', () => {
       V3.sh.picks[Number(x.dataset.i)].qty = Math.max(0, Number(x.value) || 0);
@@ -590,7 +599,7 @@
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
     drop, V3, spuOf, customers, locations, items, money, DIFFS, DIFF_CN, MODES, MODE_CN,
-    stPill, inPill, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
+    stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
   };
 })();
 
@@ -607,6 +616,8 @@
   const num = (x, d) => d ? Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : Number(x || 0).toLocaleString('en-US');
   const money = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const v3Status = U.v3Status;
+  const v3Prio = U.v3Prio;
 
   /* ---------------- 结算：批次一次性总价 ---------------- */
   async function pageSettle() {
@@ -616,7 +627,7 @@
     const t = b.totals || {};
     const card = (label, val, meta, cls) => `<div class="kpi ${cls || ''}"><div class="k">${label}</div>
       <div class="v">${val}</div><div class="meta">${meta || ''}</div></div>`;
-    let h = head('💰 仓储费结算 <span class="mx-sub">一次收柜一个批次，一次性总价，全部出清才停下</span>',
+    let h = head('💰 仓储费结算 <span class="mx-sub">按到货批次一次性计收仓储费，批次全部出清后停止计费</span>',
       `<input type="month" id="stMonth" value="${esc(m)}" data-v3="month" style="height:32px;border:1px solid #d9e0ea;border-radius:7px;padding:0 8px">
        <button class="btn-o" data-v3="exportbilling">⬇ 导出 CSV</button>
        <button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
@@ -624,15 +635,15 @@
       ${card('本月应收 USD', money(t.due_usd), num(t.due_batches) + ' 个批次本月清零', 'green')}
       ${card('在库未结 USD', money(t.open_usd), num(t.open_batches) + ' 个批次还在库')}
       ${card('在库件数', num(t.open_pcs), '这些货还在计费中')}
-      ${card('币种', 'USD', '金额由办公室手填')}
+      ${card('币种', 'USD', '金额由操作人员填写')}
     </div>`;
-    h += `<div class="sec-t" style="margin-top:24px">本月应收 <span class="mx-sub">这些批次在本月全部出清了，服务到此结束，收一次总价</span></div>`;
-    h += billingTable(b.due, '本月没有清零的批次。');
-    h += `<div class="sec-t" style="margin-top:24px">在库未结 · 预告 <span class="mx-sub">还没出清，不计入本月应收，避免重复收</span></div>`;
-    h += billingTable(b.open, '没有在库计费的批次。');
+    h += `<div class="sec-t" style="margin-top:24px">本月应收 <span class="mx-sub">本月已全部出清的批次，按一次性总价结算</span></div>`;
+    h += billingTable(b.due, '本月无已出清批次。');
+    h += `<div class="sec-t" style="margin-top:24px">在库未结 · 预告 <span class="mx-sub">尚未出清的批次不计入本月应收，避免重复计费</span></div>`;
+    h += billingTable(b.open, '暂无在库计费批次。');
     h += `<div class="mx-hint" style="margin-top:16px">
-      计费口径：起点=到货日，没有免租期；金额=入库时手填的那一个数，跟件数、货值、压多久都无关；
-      终点=这一批全部出清那天（留一件都不算结束）；出账时点=出清日所在月。</div>`;
+      计费口径：自到货日起算，无免租期；仓储费按入库时填写的批次一次性总价计收，与件数、货值及存放时长无关；
+      批次全部出清之日为计费终止日；结算归属月为出清日所在月份。</div>`;
     return h;
   }
 
@@ -662,7 +673,7 @@
     const cs = await U.customers();
     openDrawer('粘贴导入客户订单', `
       <div class="field"><span>客户</span><select id="im_cust">${U.custOpts(cs)}</select></div>
-      <div class="sec-t">第 1 步：把 Excel 里的内容粘贴进来 <span class="mx-sub">表头随便写，Item / 品名 / Color / Size / Qty 都认</span></div>
+      <div class="sec-t">第 1 步：把 Excel 里的内容粘贴进来 <span class="mx-sub">支持自定义表头，可识别 Item、品名、Color、Size、Qty 等字段</span></div>
       <textarea id="im_text" class="ta" rows="8" placeholder="Item	Color	Size	Qty
 SPU-1001-01	Black	M	10
 Cotton Tee	Navy	L	5"></textarea>
@@ -696,7 +707,7 @@ Cotton Tee	Navy	L	5"></textarea>
     const st = V3.im.stats || {};
     const cols = ['sku', 'name', 'color', 'size', 'qty'];
     const cn = { sku: '款号/SKU', name: '品名', color: '颜色', size: '尺码', qty: '数量' };
-    mapBox.innerHTML = `<div class="sec-t">第 2 步：确认列对应关系 <span class="mx-sub">猜错了就改，下次会记住这个客户的表头</span></div>
+    mapBox.innerHTML = `<div class="sec-t">第 2 步：确认列对应关系 <span class="mx-sub">如识别有误可手动调整，系统将保存该客户的列映射</span></div>
       <div class="maprow">${cols.map(k => `<label>${cn[k]}
         <select data-map="${k}"><option value="-1">（不用）</option>${V3.im.headers.map((h, i) =>
           `<option value="${i}" ${String(V3.im.mapping[k]) === String(i) ? 'selected' : ''}>${esc(h || ('第' + (i + 1) + '列'))}</option>`).join('')}
@@ -706,9 +717,9 @@ Cotton Tee	Navy	L	5"></textarea>
         <label class="mx-hint"><input type="checkbox" id="im_save"> 记住这个客户的表头</label>
       </div>`;
     const rows = V3.im.rows || [];
-    if (!rows.length) { box.innerHTML = '<div class="mx-hint">没有读到数据行。</div>'; return; }
+    if (!rows.length) { box.innerHTML = '<div class="mx-hint">未识别到有效数据行。</div>'; return; }
     let h = `<div class="sec-t">第 3 步：核对匹配结果
-        <span class="mx-sub">绿=精准匹配 · 黄=模糊（要你选一个）· 红=系统里没有</span></div>
+        <span class="mx-sub">绿色：精确匹配；黄色：模糊匹配，需人工确认；红色：系统中暂无对应商品</span></div>
       <div class="impstat"><span class="pill green">精准 ${num(st.ok || 0)}</span>
         <span class="pill amber">模糊 ${num(st.fuzzy || 0)}</span>
         <span class="pill red">未匹配 ${num(st.none || 0)}</span>
@@ -729,7 +740,7 @@ Cotton Tee	Navy	L	5"></textarea>
             `<option value="${esc(c.sku)}">${esc(c.sku)} · ${esc(c.name)} ${esc(c.color || '')} ${esc(c.size || '')}</option>`).join('')}</select>`
           : (r.sku ? '<span class="sub">已对上</span>'
             : `<select class="im-none" data-i="${i}">
-                 <option value="keep" selected>保留为缺口行（记未发 + 备注）</option>
+                 <option value="keep" selected>保留为缺口行（计入未发并备注）</option>
                  <option value="skip">跳过这行</option>
                </select>`)}${
             r.sku && r.match !== 'ok' ? '' : ''}</td></tr>`;
@@ -757,7 +768,7 @@ Cotton Tee	Navy	L	5"></textarea>
   async function pageShipList() {
     const d = await api('/api/wms/shipments');
     const rows = d.data || [];
-    let h = head('🚚 发运单 <span class="mx-sub">一张发运单 = 一次装车发运，可以只发订单的一部分</span>',
+    let h = head('🚚 发运单 <span class="mx-sub">一张发运单对应一次装车发运，可分批发运订单</span>',
       `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="newship">＋ 新建发运单</button>`}`);
     h += table({
@@ -771,7 +782,7 @@ Cotton Tee	Navy	L	5"></textarea>
         { t: '承运商', k: 'carrier', render: r => esc(r.carrier || '-') },
         { t: '柜号 / 封条', k: 'container_no', render: r => `${esc(r.container_no || '-')}<div class="sub">${esc(r.seal_no || '')}</div>` },
         { t: '订单 · 件数', k: 'qty', render: r => `${num(r.orders)} 单 · <b>${num(r.qty)}</b> 件` },
-        { t: '状态', k: 'status', render: r => statusPill(r.status) },
+        { t: '状态', k: 'status', render: r => v3Status(r.status) },
       ],
       actions: r => `${r.status === 'draft' && !isRO()
         ? `<button class="btn-green mini" data-v3="shipconfirm" data-id="${r.id}">确认发运</button>
@@ -795,7 +806,7 @@ Cotton Tee	Navy	L	5"></textarea>
       <div><span>船名航次</span><b>${esc(s.vessel_voyage || '-')}</b></div>
       <div><span>航班</span><b>${esc(s.flight_no || '-')}</b></div>
       <div><span>车牌 / 司机</span><b>${esc(s.plate_no || '-')} ${esc(s.driver || '')}</b></div>
-      <div><span>状态</span><b>${statusPill(s.status)}</b></div>
+      <div><span>状态</span><b>${v3Status(s.status)}</b></div>
     </div>`;
     h += `<table class="lines"><thead><tr><th>出库单</th><th>SKU</th><th>品名</th><th>色 / 码</th>
       <th class="num">件数</th></tr></thead><tbody>`;
@@ -822,16 +833,16 @@ Cotton Tee	Navy	L	5"></textarea>
 
     loadspu: async () => {
       const code = gv('v3_spu');
-      if (!code) return toast('先填款号', 'err');
+      if (!code) return toast('请填写款号', 'err');
       const spu = await U.spuOf(code);
-      if (!spu) return toast('没有这个款号：' + code, 'err');
+      if (!spu) return toast('未找到该款式：' + code, 'err');
       V3.b.spu = spu;
       U.paintMatrix(V3.b.mode);
     },
     mxclear: () => { $$v('#v3mx .mx-in').forEach(i => { i.value = ''; }); $$v('#v3mx td[data-rowtot]').forEach(t => { t.textContent = 0; }); },
     mxadd: () => {
       const st = V3.b;
-      if (!st.spu) return toast('先载入款号', 'err');
+      if (!st.spu) return toast('请先载入款式', 'err');
       const vars = st.spu.variants || [];
       const add = [];
       $$v('#v3mx .mx-in').forEach(inp => {
@@ -841,7 +852,7 @@ Cotton Tee	Navy	L	5"></textarea>
         if (!v) return;
         add.push({ sku: v.sku, name: st.spu.name, color: v.color, size: v.size, qty: q, on_hand: v.total_qty || 0 });
       });
-      if (!add.length) return toast('矩阵里还没填数量', 'err');
+      if (!add.length) return toast('请在矩阵中填写数量', 'err');
       U.addRows(add);
       A.mxclear();
       toast('已加入 ' + add.length + ' 行明细');
@@ -850,9 +861,9 @@ Cotton Tee	Navy	L	5"></textarea>
 
     submit: async () => {
       const st = V3.b;
-      if (!st.rows.length) return toast('明细是空的', 'err');
+      if (!st.rows.length) return toast('请先添加明细', 'err');
       const items = st.rows.filter(r => Number(r.qty) > 0);
-      if (!items.length) return toast('明细数量都是 0', 'err');
+      if (!items.length) return toast('明细数量均为 0，请填写有效数量', 'err');
       try {
         if (st.mode === 'in') {
           const body = {
@@ -888,37 +899,37 @@ Cotton Tee	Navy	L	5"></textarea>
 
     release: async (el) => {
       try {
-        const loc = prompt('放行到哪个库位？留空就用默认库位', '');
+        const loc = prompt('请选择入账库位（留空使用默认库位）', '');
         await api('/api/wms/asns/' + el.dataset.id + '/item/' + el.dataset.iid + '/release',
           { method: 'POST', body: { location: loc || '' } });
-        toast('已放行，货已入账');
+        toast('已放行并完成入账');
         U.drop(); closeDrawer(); openPage(S.cur);
       } catch (e) { toast(e.message, 'err'); }
     },
     reject: async (el) => {
       try {
-        const why = prompt('拒收原因？', '外箱破损/客户拒收');
+        const why = prompt('请填写拒收原因', '外箱破损/客户拒收');
         await api('/api/wms/asns/' + el.dataset.id + '/item/' + el.dataset.iid + '/reject',
           { method: 'POST', body: { reason: why || '' } });
-        toast('已标为拒收，不入账');
+        toast('已标记拒收，未入账');
         U.drop(); closeDrawer(); openPage(S.cur);
       } catch (e) { toast(e.message, 'err'); }
     },
     voidasn: async (el) => {
-      if (!confirm('撤销入库会把这批货从库存里冲回去，确定？')) return;
+      if (!confirm('撤销后将冲回该批次已入账库存，是否继续？')) return;
       try {
-        const why = prompt('撤销原因？', '录错了');
+        const why = prompt('请填写撤销原因', '录入有误');
         const r = await api('/api/wms/asns/' + el.dataset.id + '/void', { method: 'POST', body: { reason: why || '' } });
-        toast(r.msg || '已撤销');
+        toast(r.msg || '入库单已撤销');
         U.drop(); closeDrawer(); openPage(S.cur);
       } catch (e) { toast(e.message, 'err'); }
     },
     voidorder: async (el) => {
-      if (!confirm('作废这张出库单？')) return;
+      if (!confirm('确认作废该出库单？')) return;
       try {
-        const why = prompt('作废原因？', '客户取消');
+        const why = prompt('请填写作废原因', '客户取消');
         const r = await api('/api/wms/orders/' + el.dataset.id + '/void', { method: 'POST', body: { reason: why || '' } });
-        toast(r.msg || '已作废');
+        toast(r.msg || '出库单已作废');
         U.drop(); closeDrawer(); openPage(S.cur);
       } catch (e) { toast(e.message, 'err'); }
     },
@@ -926,13 +937,13 @@ Cotton Tee	Navy	L	5"></textarea>
     shipfrom: async (el) => { closeDrawer(); await U.openShipDrawer(el.dataset.id); },
     addorder: async () => {
       const oid = gv('s_order');
-      if (!oid) return toast('没有可选订单', 'err');
+      if (!oid) return toast('暂无可选订单', 'err');
       await U.addOrderLines(oid);
     },
     delpick: (el) => { V3.sh.picks.splice(Number(el.dataset.i), 1); U.paintShipLines(); },
     submitship: async () => {
       const ps = (V3.sh.picks || []).filter(p => Number(p.qty) > 0);
-      if (!ps.length) return toast('没有要发的行', 'err');
+      if (!ps.length) return toast('请选择需要发运的明细', 'err');
       const byOrder = {};
       ps.forEach(p => {
         byOrder[p.order_id] = byOrder[p.order_id] || { order_id: p.order_id, items: [] };
@@ -950,15 +961,15 @@ Cotton Tee	Navy	L	5"></textarea>
       } catch (e) { toast(e.message, 'err'); }
     },
     shipconfirm: async (el) => {
-      if (!confirm('确认发运？会真正扣库存，这一步不能撤销。')) return;
+      if (!confirm('确认发运后将扣减库存，且不可撤销，是否继续？')) return;
       try {
         const r = await api('/api/wms/shipments/' + el.dataset.id + '/confirm', { method: 'POST', body: {} });
-        toast(r.msg || '已确认发运');
+        toast(r.msg || '发运单已确认');
         U.drop(); closeDrawer(); openPage(S.cur);
       } catch (e) { toast(e.message, 'err'); }
     },
     shipcancel: async (el) => {
-      if (!confirm('取消这张发运草稿？')) return;
+      if (!confirm('确认取消该发运草稿？')) return;
       try {
         await api('/api/wms/shipments/' + el.dataset.id + '/cancel', { method: 'POST', body: {} });
         toast('已取消'); U.drop(); openPage(S.cur);
@@ -982,7 +993,7 @@ Cotton Tee	Navy	L	5"></textarea>
       const src = V3.im.rows || [];
       const rows = src.filter(r => (Number(r.qty) || 0) > 0
         && (r.sku || (r.keep_none !== false && r.match === 'none')));
-      if (!rows.length) return toast('没有可加入的行', 'err');
+      if (!rows.length) return toast('没有可加入的有效明细', 'err');
       if (D.getElementById('im_save') && D.getElementById('im_save').checked) {
         try {
           await api('/api/wms/import/profiles', { method: 'POST', body: {
@@ -991,8 +1002,9 @@ Cotton Tee	Navy	L	5"></textarea>
       }
       U.addRows(rows.map(r => r.sku
         ? { sku: r.sku, name: r.name, color: r.color, size: r.size, qty: Number(r.qty) || 0, on_hand: r.on_hand || 0 }
-        : { sku: '', name: '⚠ 系统里没有这款色码', color: r.color, size: r.size, qty: Number(r.qty) || 0,
-            raw_text: r.raw_text || '', remark: '客户要的色码系统里没有，待建档后再发',
+        : { sku: '', name: '⚠ 系统中暂无该颜色/尺码', color: r.color, size: r.size, qty: Number(r.qty) || 0,
+            raw_text: r.raw_text || '', remark: '客户要求的颜色/尺码尚未建档，建档后安排发运',
+            short_reason: '客户要求的颜色/尺码尚未建档',
             line_status: 'unmatched' }));
       U.drawBuilder();          // 回到建单抽屉，之前填的表头和明细都还在
       toast('已加入 ' + rows.length + ' 行明细');

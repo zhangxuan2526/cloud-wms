@@ -791,7 +791,7 @@ MSG = {
         "need_location": "请选择库位",
         "product_missing": "找不到「{sku}」。SKU 要填款号-规格（如 SPU-1001-01），也可以直接输入款式名从下拉里选",
         "insufficient": "库存不足：{name} 在 {loc} 只有 {have} {unit}，无法出库 {want}",
-        "stock_fail": "库存操作失败：{err}",
+        "stock_fail": "库存操作失败，请稍后重试或联系管理员",
         "bad_request": "请求格式错误",
         "login_required": "请先登录",
         "server_error": "服务器错误：{err}",
@@ -803,7 +803,7 @@ MSG = {
         "user_pw_weak": "密码至少 6 位",
         "user_need_name": "请填姓名",
         "user_need_username": "请填登录账号（字母/数字，3 位以上）",
-        "user_bad_role": "角色只能是管理员或仓务员",
+        "user_bad_role": "角色只能是管理员、操作员或财务",
         "user_last_admin": "至少要留一个启用中的管理员，不能停用/降级最后一个",
         "user_self": "不能停用或降级自己的账号",
         "user_created": "已创建账号 {username}（首次登录请让他自己改密码）",
@@ -824,7 +824,7 @@ MSG = {
         "vas_done": "工单 {no} 已完成",
         "vas_cancel": "工单 {no} 已取消",
         "vas_defect_need_sku": "登记不良数量前，工单必须先绑定 SKU",
-        "order_prio_bad": "优先级只能是 normal / urgent / critical",
+        "order_prio_bad": "优先级无效，请选择普通、加急或特急",
         "order_prio_set": "订单 {no} 已标记为 {p}",
         "admin_only": "只有管理员可以做这个操作",
         "adjust_admin": "只有管理员可以调整库存",
@@ -847,7 +847,7 @@ MSG = {
         "carton_saved": "外箱条码已绑定 {n} 个规格",
         "carton_inbound": "已按外箱清单入库 {n} 个规格，共 {total} 件",
         "variants_skipped": "已生成 {n} 个规格，跳过 {k} 个重复（该款式下已有这个颜色+尺码）",
-        "variant_dup": "这款已经有「{color} / {size}」这个规格（{sku}），直接扫码入库就行",
+        "variant_dup": "该款式已存在「{color} / {size}」规格（{sku}），可直接扫码入库",
         "matrix_too_big": "一次最多生成 300 个规格",
         "spu_missing": "款式不存在",
         "spu_deleted": "款式 {code} 已删除",
@@ -876,7 +876,7 @@ MSG = {
         "asn_arrived_required": "请填到货日",
         "charge_saved": "仓储费已记录：{usd} USD",
         "charge_closed": "批次 {no} 已全部出清，{date} 停止计费",
-        "order_created": "出库单 {no} 已建，{lines} 行 / {qty} 件（其中 {short} 件暂无库存，已挂未发）",
+        "order_created": "出库单 {no} 已建立，共 {lines} 行 / {qty} 件；其中 {short} 件暂无库存，已计入未发",
         "order_voided": "出库单 {no} 已作废",
         "order_void_has_ship": "这张单已经发过货，不能作废",
         "ship_created": "发运单 {no} 已建（草稿），核对后点确认发运",
@@ -890,7 +890,7 @@ MSG = {
         "alias_missing": "别名和 SKU 都要填",
         "import_empty": "没解析出数据行",
         "import_no_rows": "没有可导入的行",
-        "import_done": "导入完成：{ok} 行入库，{pending} 行挂待处理",
+        "import_done": "导入完成：{ok} 行已加入，{pending} 行待处理",
         "profile_saved": "列映射已存为该客户的模板",
     },
     "en": {
@@ -900,7 +900,7 @@ MSG = {
         "need_location": "Please select a location",
         "product_missing": "\"{sku}\" not found. Use a variant SKU such as SPU-1001-01, or type the style name and pick from the list",
         "insufficient": "Insufficient stock: {name} only has {have} {unit} at {loc}, cannot issue {want}",
-        "stock_fail": "Stock operation failed: {err}",
+        "stock_fail": "Stock operation failed. Please retry or contact the administrator.",
         "bad_request": "Invalid request body",
         "login_required": "Please sign in first",
         "server_error": "Server error: {err}",
@@ -933,7 +933,7 @@ MSG = {
         "vas_done": "Work order {no} completed",
         "vas_cancel": "Work order {no} cancelled",
         "vas_defect_need_sku": "Bind a SKU to the work order before recording defect quantity",
-        "order_prio_bad": "Priority must be normal / urgent / critical",
+        "order_prio_bad": "Invalid priority. Choose normal, urgent or critical.",
         "order_prio_set": "Order {no} marked {p}",
         "admin_only": "Only an admin can do this",
         "adjust_admin": "Only an admin can adjust stock",
@@ -956,7 +956,7 @@ MSG = {
         "carton_saved": "Carton barcode bound to {n} variants",
         "carton_inbound": "Booked in {n} variant(s) from the carton, {total} pcs",
         "variants_skipped": "Created {n} variants, skipped {k} duplicates",
-        "variant_dup": "This style already has {color} / {size} ({sku}) — scan it to receive stock",
+        "variant_dup": "This style already has {color} / {size} ({sku}); scan to receive stock",
         "matrix_too_big": "At most 300 variants per batch",
         "spu_missing": "Style not found",
         "spu_deleted": "Style {code} deleted",
@@ -985,7 +985,7 @@ MSG = {
         "asn_arrived_required": "Arrival date is required",
         "charge_saved": "Storage charge saved: {usd} USD",
         "charge_closed": "Batch {no} fully shipped — billing stopped on {date}",
-        "order_created": "Order {no} created: {lines} lines / {qty} pcs ({short} pcs short, left open)",
+        "order_created": "Order {no} created: {lines} lines / {qty} pcs ({short} pcs short, recorded as unshipped)",
         "order_voided": "Order {no} voided",
         "order_void_has_ship": "This order has shipped goods — cannot void",
         "ship_created": "Shipment {no} drafted — review and confirm to ship",
@@ -999,7 +999,7 @@ MSG = {
         "alias_missing": "Both alias and SKU are required",
         "import_empty": "No data rows parsed",
         "import_no_rows": "Nothing to import",
-        "import_done": "Imported {ok} lines, {pending} left pending",
+        "import_done": "Imported {ok} lines; {pending} pending review",
         "profile_saved": "Column mapping saved for this customer",
     },
 }
@@ -2572,6 +2572,21 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
 
+        if path == "/favicon.ico":
+            icon = (
+                b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+                b'<rect width="64" height="64" rx="14" fill="#1e293b"/>'
+                b'<path d="M14 28l18-10 18 10v18H14z" fill="#38bdf8"/>'
+                b'<rect x="28" y="34" width="8" height="12" fill="#1e293b"/></svg>'
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Content-Length", str(len(icon)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(icon)
+            return
+
         if path.startswith("/print/"):
             if self.print_get(path, qs):
                 return
@@ -2605,16 +2620,15 @@ class Handler(BaseHTTPRequestHandler):
             # 手机端入口保留成一个说明页，不再提供扫码/出入库作业。
             self.send_html("""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>请使用电脑后台</title>
+<title>请使用电脑端访问</title>
 <style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
 background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}
 .card{max-width:420px;text-align:center}h1{font-size:19px;margin:0 0 12px}
 p{font-size:13.5px;line-height:1.8;color:#94a3b8;margin:0 0 20px}
 a{display:inline-block;background:#6366f1;color:#fff;text-decoration:none;padding:11px 22px;
 border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class="card">
-<h1>手机端已停用</h1>
-<p>这套系统现在只给办公室在电脑上使用：收货、上架、出库、发运都在后台一次录完，
-仓库现场不需要再扫码或点单。<br>请在电脑上打开管理后台。</p>
+<h1>当前版本仅支持电脑端</h1>
+<p>入库、出库、发运及结算均在电脑端统一录入与管理。<br>请使用电脑访问管理后台。</p>
 <a href="/">前往后台</a></div></body></html>""")
             return True
 

@@ -58,7 +58,7 @@ def main():
     print("\n[2] 矩阵入库：建单即入库 + 差异 + 待确认")
     st, r = call("/api/wms/asns", {
         "customer_id": 1, "container_no": "MSKU7654321", "bl_no": "BL-T-001",
-        "arrived_date": "2026-12-20", "charge_usd": 480, "charge_note": "一次收柜 20 箱",
+        "arrived_date": "2026-12-20", "charge_usd": 480, "charge_note": "本批共 20 箱",
         "location": "A-01",
         "items": [
             {"sku": "SPU-1003-03", "qty": 60, "expected_qty": 60},
@@ -202,7 +202,7 @@ def main():
 
     print("\n[16] 手机端已下线")
     st, payload = call("/w", cookie=False, raw=True)
-    check("/w 变成停用说明页", st == 200 and "手机端已停用".encode() in payload, st)
+    check("/w 变成电脑端访问说明页", st == 200 and "当前版本仅支持电脑端".encode() in payload, st)
 
     print("\n[17] 首页指标是新口径")
     st, r = call("/api/wms/home")

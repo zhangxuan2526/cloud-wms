@@ -633,7 +633,7 @@ window.I18N = {
   }
 };
 
-window.WMS_LANG = localStorage.getItem('wms_lang') || 'en';
+window.WMS_LANG = localStorage.getItem('wms_lang') || 'zh';
 
 window.t = function (key, vars) {
   const dict = window.I18N[window.WMS_LANG] || window.I18N.zh;

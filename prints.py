@@ -16,6 +16,34 @@ def e(s):
     return html.escape("" if s is None else str(s))
 
 
+TRADE_CN = {
+    "general": "一般贸易",
+    "bonded": "保税",
+    "reexport": "复出口",
+    "transit": "中转",
+}
+
+
+def trade_cn(v):
+    v = "" if v is None else str(v).strip()
+    return TRADE_CN.get(v.lower(), v)
+
+
+ORDER_STATUS_CN = {
+    "draft": "草稿",
+    "created": "待发运",
+    "partial": "部分发运",
+    "shipped": "已发运",
+    "cancelled": "已取消",
+    "voided": "已作废",
+}
+
+
+def order_status_cn(v):
+    v = "" if v is None else str(v).strip()
+    return ORDER_STATUS_CN.get(v.lower(), v)
+
+
 BASE_CSS = """
 *{box-sizing:border-box}
 img{image-rendering:pixelated}   /* 二维码缩小显示时保持方块锐利，别糊成噪点 */
@@ -252,7 +280,7 @@ def packing_list(order, boxes, totals, title="装箱单"):
                       "<b>%s</b><br>%s" % (e(order.get("no") or "-"), e(order.get("printed_at") or ""))))
     body.append(_meta([
         ("客户 / Consignee", order.get("customer")), ("目的地 / Destination", order.get("dest_country")),
-        ("贸易方式 / Trade mode", order.get("trade_mode") or order.get("incoterm")),
+        ("贸易方式 / Trade mode", trade_cn(order.get("trade_mode") or order.get("incoterm"))),
         ("柜号 / Container", order.get("container_no")),
         ("提单号 / B/L", order.get("bol_no")), ("总箱数 / Cartons", totals.get("boxes")),
         ("总件数 / Total pcs", totals.get("qty")),
@@ -323,6 +351,8 @@ def asn_labels(asn, items, title="入库标签"):
 # ---------------------------------------------------------------- 增值作业单
 VAS_CN = {"retag": "更换吊牌", "repack": "更换包装", "relabel": "重贴箱唛",
           "inspect": "开箱查验", "defect": "不良品处理"}
+VAS_STATUS_CN = {"pending": "待处理", "working": "处理中", "done": "已完成", "cancelled": "已取消"}
+PRIORITY_CN = {"normal": "普通", "urgent": "加急", "critical": "特急"}
 VAS_STEPS = {
     "retag": ["按箱号找到货物，核对箱数", "开箱，取出货品", "剪除旧吊牌，注意不要勾破面料",
               "按客户要求装新吊牌（位置、朝向一致）", "按原折法回装，恢复原包装",
@@ -346,9 +376,11 @@ def vas_sheet(v, title="增值作业单"):
                       "<b>%s</b><br>%s" % (e(v.get("no") or "-"), e(v.get("created_at") or ""))))
     body.append(_meta([
         ("客户 / Customer", v.get("customer")), ("订单 / Order", v.get("order_no")),
-        ("服务 / Service", "%s %s" % (VAS_CN.get(svc, svc), svc)), ("优先级 / Priority", v.get("priority")),
+        ("服务 / Service", VAS_CN.get(svc, svc)),
+        ("优先级 / Priority", PRIORITY_CN.get(str(v.get("priority") or "normal"), v.get("priority"))),
         ("作业对象 / Target", "%s %s" % (v.get("target_type") or "", v.get("target_ref") or "")),
-        ("SKU", v.get("sku")), ("数量 / Qty", v.get("qty")), ("状态 / Status", v.get("status")),
+        ("SKU", v.get("sku")), ("数量 / Qty", v.get("qty")),
+        ("状态 / Status", VAS_STATUS_CN.get(str(v.get("status") or ""), v.get("status"))),
     ]))
     body.append('<div style="font-size:11px;font-weight:700;margin:8px 0 4px">作业指示 / Instruction</div>')
     body.append('<div style="border:1.4px solid #0f172a;border-radius:2mm;padding:4mm 5mm;'
@@ -388,7 +420,7 @@ def order_sheet(o, items, title="出库单"):
         ("下单日 / Order date", (o.get("created_at") or "")[:10]),
         ("要求交期 / Due", o.get("due_date")),
         ("目的地 / Destination", o.get("dest_country")), ("贸易条款 / Incoterm", o.get("incoterm")),
-        ("状态 / Status", o.get("status")), ("发运日 / Shipped", o.get("ship_date")),
+        ("状态 / Status", order_status_cn(o.get("status"))), ("发运日 / Shipped", o.get("ship_date")),
     ]))
     body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'
                 '<th>SKU</th><th>品名 / Item</th><th style="width:24mm">颜色/尺码</th>'
@@ -406,7 +438,7 @@ def order_sheet(o, items, title="出库单"):
                     tq, ts, tq - ts))
     if o.get("remark"):
         body.append('<div class="note">订单备注：%s</div>' % e(o["remark"]))
-    body.append('<div class="note">未发数量是暂时没库存的部分，货到了会按这张单继续发，不会作废。</div>')
+    body.append('<div class="note">未发数量为当前库存不足的部分；后续到货后可继续按本单发货，原订单不会自动作废。</div>')
     body.append('<div class="sign"><div>制单 Issued by</div><div>仓库 Warehouse</div>'
                 '<div>签收 Received by</div><div>日期 Date</div></div>')
     body.append("</div>")
@@ -453,7 +485,7 @@ def shipment_sheet(s, items, title="发运单"):
     if s.get("remark"):
         body.append('<div class="note">备注：%s</div>' % e(s["remark"]))
     body.append('<div class="note">装车时按「出库单 + SKU」逐项点件，点完打勾；'
-                '本单是一次发运，不等于订单全部发完，剩余数量在出库单上继续挂着。</div>')
+                '本单为分批发运，未发数量仍保留在原出库单中。</div>')
     body.append('<div class="sign"><div>仓库经手 Warehouse</div><div>司机 Driver</div>'
                 '<div>客户/收货 Received</div><div>日期 Date</div></div>')
     body.append("</div>")
@@ -468,7 +500,7 @@ def putaway_sheet(a, items, title="上架单"):
     body.append(_meta([
         ("客户 / Customer", a.get("customer")), ("供应商 / Supplier", a.get("supplier")),
         ("柜号 / Container", a.get("container_no")), ("B/L", a.get("bl_no")),
-        ("贸易方式 / Trade mode", a.get("trade_mode")),
+        ("贸易方式 / Trade mode", trade_cn(a.get("trade_mode"))),
         ("总件数 / Total pcs", sum(int(i.get("qty") or 0) for i in items)),
     ]))
     body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'

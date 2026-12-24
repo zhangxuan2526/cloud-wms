@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CloudWMS · Supply Chain Workstation</title>
+<title>外贸服装中转仓管理系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231e293b'/%3E%3Cpath d='M14 28l18-10 18 10v18H14z' fill='%2338bdf8'/%3E%3Crect x='28' y='34' width='8' height='12' fill='%231e293b'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/wms.css">
 </head>
 <body>
@@ -12,43 +13,43 @@
 <div id="login" class="login-wrap">
   <div class="login-card">
     <div class="login-brand">Cloud<b>WMS</b></div>
-    <h1>Sign in</h1>
-    <p class="sub">Warehouse Management · Supply Chain Workstation</p>
+    <h1>登录</h1>
+    <p class="sub">外贸服装中转仓管理系统</p>
     <div id="loginErr" class="login-err hidden"></div>
     <form id="loginForm">
-      <label>Username<input id="username" autocomplete="username" placeholder="admin" required></label>
-      <label>Password<input id="password" type="password" autocomplete="current-password" placeholder="••••••••" required></label>
-      <button class="login-btn" type="submit">Sign in</button>
+      <label>用户名<input id="username" autocomplete="username" placeholder="请输入用户名" required></label>
+      <label>密码<input id="password" type="password" autocomplete="current-password" placeholder="请输入密码" required></label>
+      <button class="login-btn" type="submit">登录</button>
     </form>
-    <div class="login-foot">Demo · admin / admin123 &nbsp;·&nbsp; keeper / keeper123</div>
+    <div class="login-foot">演示账号：admin / admin123　财务账号：finance / finance123</div>
   </div>
 </div>
 
 <!-- ============ WORKSTATION ============ -->
 <div id="desk" class="desk hidden">
   <div class="desk-card">
-    <h1>Supply Chain Workstation</h1>
+    <h1>供应链工作台</h1>
     <div class="desk-tiles">
       <div class="desk-tile oms" data-go="orders">
-        <div class="ico">🧾</div><b>OMS PORTAL</b>
-        <div style="font-size:11.5px;color:#64748b;margin-top:6px">Order management</div>
+        <div class="ico">🧾</div><b>订单管理</b>
+        <div style="font-size:11.5px;color:#64748b;margin-top:6px">订单、缺口与发运跟踪</div>
       </div>
       <div class="desk-tile wms" data-go="home">
-        <div class="ico">🏭</div><b>WMS PORTAL</b>
-        <div style="font-size:11.5px;color:#64748b;margin-top:6px">Warehouse operations</div>
+        <div class="ico">🏭</div><b>仓储管理</b>
+        <div style="font-size:11.5px;color:#64748b;margin-top:6px">入库、库存、发运与结算</div>
       </div>
     </div>
-    <button class="desk-dual" data-go="home">🚀 DUAL-MONITOR MODE</button>
-    <div class="desk-status"><span><i class="on"></i>OMS ONLINE</span><span><i class="on2"></i>WMS ONLINE</span></div>
+    <button class="desk-dual" data-go="home">进入仓储工作台</button>
+    <div class="desk-status"><span><i class="on"></i>订单模块已就绪</span><span><i class="on2"></i>仓储模块已就绪</span></div>
   </div>
 </div>
 
 <!-- ============ APP ============ -->
 <div id="app" class="shell hidden">
   <aside class="side" id="side">
-    <div class="side-search"><input id="menuSearch" placeholder="Search Menu..."></div>
+    <div class="side-search"><input id="menuSearch" placeholder="搜索菜单…"></div>
     <div class="menu" id="menu"></div>
-    <div class="side-foot" id="collapseBtn"><span>☰</span><span class="lbl">Collapse</span></div>
+    <div class="side-foot" id="collapseBtn"><span>☰</span><span class="lbl">收起菜单</span></div>
   </aside>
   <div class="work">
     <div class="topbar">

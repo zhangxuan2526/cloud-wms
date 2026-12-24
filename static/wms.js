@@ -247,7 +247,7 @@ const ZH_RULES = [
   [/^Packed orders \((\d+)\)$/, '已打包订单 ($1)'],
   [/^QC (QC-\S+) posted · (\d+) pcs to defect stock$/, '质检 $1 已提交 · $2 件转不良品'],
 ];
-let LANG = (localStorage.getItem('wms_lang') || 'en');
+let LANG = (localStorage.getItem('wms_lang') || 'zh');
 function zhOfText(t) {
   const k = t.trim();
   if (!k) return null;
@@ -1859,6 +1859,7 @@ const ACT = {
     const v = el.dataset.v === 'zh' ? 'zh' : 'en';
     document.querySelector('.usermenu')?.remove();
     localStorage.setItem('wms_lang', v);
+    document.cookie = 'lang=' + v + ';path=/;max-age=31536000';
     location.reload();
   },
   umOut: () => { document.querySelector('.usermenu')?.remove(); logout(); },

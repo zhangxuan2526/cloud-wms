@@ -63,7 +63,7 @@ def seed_v3(conn):
                          (aid, pid(sku), exp, got, remark, diff, dnote, ls, wc, ws, loc))
         return aid
 
-    asn("ASN-0001", 1, d4, 1200.00, "20 箱一次收柜，按批次一口价", "MSKU 4712 883", "BL-SHA-2026-0118", [
+    asn("ASN-0001", 1, d4, 1200.00, "本批共 20 箱，按批次一次性计收仓储费", "MSKU 4712 883", "BL-SHA-2026-0118", [
         ("SPU-1001-01", 24, 24, "none", "", "ok", "A-01", "", "", ""),
         ("SPU-1001-02", 36, 36, "none", "", "ok", "A-01", "", "", ""),
         ("SPU-1002-01", 15, 15, "none", "", "ok", "A-02", "", "", ""),
@@ -71,7 +71,7 @@ def seed_v3(conn):
         ("SPU-1001-05", 12, 12, "mismatch", "客户订 Red / M，来货是 Black / M",
          "pending", "A-02", "等客户确认是否接受改色", "Red", "M"),
     ])
-    asn("ASN-0002", 2, today, 480.00, "一次收柜 20 箱", "MSKU 4712 997", "BL-HK-2026-0224", [
+    asn("ASN-0002", 2, today, 480.00, "本批共 20 箱", "MSKU 4712 997", "BL-HK-2026-0224", [
         ("SPU-1003-01", 40, 40, "none", "", "ok", "B-01", "", "", ""),
         ("SPU-1004-01", 40, 40, "none", "", "ok", "B-01", "", "", ""),
         ("SPU-1004-02", 12, 15, "damaged", "外箱压破，少 3 件", "ok", "B-02", "已拍照留证，客户同意按短装", "", ""),
@@ -86,13 +86,13 @@ def seed_v3(conn):
         ("SPU-1001-01", 10, "SPU-1001-01", "", ""),
         ("SPU-1001-02", 12, "SPU-1001-02", "", ""),
         # 客户表里的写法系统里没有 → 缺口行，原文留着，等建档后再发
-        ("", 8, "NP-9999 / Red / M", "unmatched", "客户要的色码系统里没有，待建档后再发"),
+        ("", 8, "NP-9999 / Red / M", "unmatched", "客户要求的颜色/尺码尚未建档，建档后安排发运"),
     ]:
         conn.execute("""INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty,
                           remark,raw_text,short_reason,line_status,want_color,want_size)
                         VALUES(?,?,?,0,0,0,?,?,?,?,?,?)""",
                      (oid, pid(sku) if sku else 0, q, remark, raw,
-                      "系统里没有这款色码" if lstat == "unmatched" else "", lstat, "", ""))
+                      "客户要求的颜色/尺码尚未建档" if lstat == "unmatched" else "", lstat, "", ""))
     conn.commit()
     print("  已补 V3 演示单：ASN-0001（4 天前 · 1200 USD · 1 行待确认）")
     print("                    ASN-0002（今天 · 480 USD · 1 行破箱）")

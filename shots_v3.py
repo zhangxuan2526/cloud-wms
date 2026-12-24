@@ -38,7 +38,7 @@ async def shot(pg, name):
 
 async def main():
     async with async_playwright() as pw:
-        br = await pw.chromium.launch()
+        br = await pw.chromium.launch(executable_path="/usr/local/bin/chromium", args=["--no-sandbox"])
         ctx = await br.new_context(viewport={"width": 1600, "height": 1000}, device_scale_factor=1)
         pg = await ctx.new_page()
         pg.on("console", lambda m: ERRORS.append("console." + m.type + ": " + m.text) if m.type == "error" else None)
@@ -87,7 +87,7 @@ async def main():
 
         print("[5] 填费用提交入库")
         await pg.fill("#v3_charge", "480")
-        await pg.fill("#v3_chargenote", "一次收柜 20 箱")
+        await pg.fill("#v3_chargenote", "本批共 20 箱，按批次一次性计收仓储费")
         await pg.select_option('[data-v3="submit"]', index=0) if False else None
         await pg.click('[data-v3="submit"]')
         await pg.wait_for_timeout(1400)
