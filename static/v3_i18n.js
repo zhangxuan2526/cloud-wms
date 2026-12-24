@@ -418,12 +418,81 @@
     '部分发出': 'Partially Shipped', '已发完': 'Shipped',
     '本单明细': 'Order Lines',
     '（已加入的行，提交前可改差异类型、库位和单行备注）': '(lines already added; diff type, location and per-line remark can still be edited before submitting)',
+    /* 确认表 / 发运合并后的新文案 */
+    '发运记录': 'Shipments', '本单确认（确认后入库）': 'Confirm this receipt (posts to stock)',
+    '本单确认（确认后建出库单）': 'Confirm this outbound order',
+    '确认入库': 'Confirm & Receive', '确认建单': 'Confirm', '返回修改': 'Back to Edit',
+    '确认发运（扣减库存）': 'Confirm Shipment (deducts stock)',
+    '✎ 改款名': '✎ Rename Style', '改颜色名': 'Rename color',
+    '品名': 'Item', '尺码': 'Size', '数量': 'Qty', '差异': 'Diff',
+    '到货日': 'Arrived', '默认库位': 'Default Location', '柜号': 'Container No.',
+    '贸易方式': 'Trade Mode', '仓储费 USD': 'Storage Fee USD',
+    '客户参考号': 'Customer Ref', '要求发运日': 'Requested Ship Date',
+    '目的地': 'Destination', '贸易条款': 'Incoterm',
+    '发运日': 'Ship Date', '运输方式': 'Transport Mode', '柜号 / 封条': 'Container / Seal',
+    '件数': 'Pcs', '明细 ›': 'Lines ›',
+    '一次装车一条，含柜号、封条、运输方式': 'One record per truckload, with container, seal and transport mode',
+    '确认后立即入账，行明细不能再改；要改请点「返回修改」。':
+      'Stock is posted as soon as you confirm and lines can no longer be edited; click "Back to Edit" to change them.',
+    '暂无发运记录。出库单行尾点「发运」就会生成一条。':
+      'No shipments yet. Click "Ship" on an outbound order line to create one.',
+    '请选择需要发运的明细': 'Select the lines to ship', '已发运：': 'Shipped: ',
+    '批量新增': 'Batch Add', '取消': 'Cancel',
+    '按到货批次建立入库单，确认后自动入账': 'Create an inbound order per arrival batch; stock posts after confirmation',
+    '库存不足的行自动记为缺口；发运时在行尾点「发运」，填柜号、封条和运输方式':
+      'Lines short of stock are recorded as shortage; at shipping time click "Ship" on the line and fill container, seal and transport mode',
+    /* 客户主数据页（新增） */
+    '客户': 'Customers', '客户名称': 'Customer Name', '联系人': 'Contact', '电话': 'Phone',
+    '邮箱': 'Email', '地址': 'Address', '编号': 'Code', '合作中': 'Active', '已停用': 'Inactive',
+    '＋ 新建客户': '＋ New Customer', '新建客户': 'New Customer', '编辑客户': 'Edit Customer',
+    '编辑资料': 'Edit Profile', '保存': 'Save',
+    '名称 / 编号 / 联系人 / 电话': 'Name / Code / Contact / Phone',
+    '客户资料在这里维护；入库、出库时的客户下拉就取自这里':
+      'Maintain customer profiles here; the customer dropdowns in inbound and outbound read from this list',
+    '该客户在库（按 SKU 汇总）': 'On hand for this customer (by SKU)',
+    'SKU 数': 'SKUs', '在库件数': 'On-hand pcs', '该客户暂无在库商品': 'No stock on hand for this customer',
+    '客户资料 · ': 'Customer · ',
+    '客户名称必填': 'Customer name is required', '客户资料已更新': 'Customer profile updated',
+    '已新建客户：': 'Customer created: ',
+    '例如：小明贸易 / North Peak Apparel': 'e.g. North Peak Apparel',
+    '张三': 'Amy Chan',
+    '例如：粤B12345 / 司机姓名': 'e.g. B12345 / driver name',
+    'e.g. 粤B12345 / driver name': 'e.g. B12345 / driver name', '香港九龙…': 'Kowloon, Hong Kong…',
+
+    /* 就地新建（入库/出库抽屉） */
+    '＋ 新建款号': '＋ New Style', '＋ 加颜色': '＋ Add Color', '＋ 新建': '＋ New',
+    '新建款号：款名，例如「加绒连帽卫衣」': 'New style: name, e.g. "Fleece Hoodie"',
+    '颜色，多个用逗号分隔，例如：黑 Black,灰 Grey': 'Colors, comma separated, e.g. Black,Grey',
+    '尺码，多个用逗号分隔': 'Sizes, comma separated',
+    '新增颜色名称，例如：藏青 Navy': 'New color name, e.g. Navy',
+    '新建客户：请输入客户名称（必填）': 'New customer: enter customer name (required)',
+    '联系人／电话（可留空，用逗号分隔）': 'Contact / phone (optional, comma separated)',
+    '已新建款号 ': 'Style created: ', '已新增颜色：': 'Colors added: ',
+    '新建失败': 'Create failed', '新增失败': 'Add failed', '保存失败': 'Save failed',
+    '请先填写款号，再点击「载入款式」': 'Enter a style code first, then click "Load Style"',
+    '，填数量即可入库': ', enter quantities to receive',
+
+    /* 库位 / 扫码 / 结算补充 */
+    '库位码随便起：A-01、C区-3架-2层、COLD-01 都行；改名会把在库、流水、盘点记录一起迁过去，不会断历史。':
+      'Code freely: A-01, C-3-2, COLD-01 all work. Renaming migrates stock, movements and stocktake records, so history stays intact.',
+    '开始扫码': 'Start Scan',
+    '点「开始扫码」拉出摄像头，把吊牌条码横向铺满框里（框是扁长条，专门照吊牌做的）；没有摄像头就直接输条码回车。':
+      'Click "Start Scan" to open the camera and fill the wide frame with the hangtag barcode (the frame is a long strip made for hangtags). No camera? Type the barcode and press Enter.',
+    '本批共 20 箱，按批次一次性计收仓储费': '20 cartons in this batch; storage is charged once per batch',
+    '本批共 20 箱': '20 cartons in this batch',
     '按订单建单，库存不足的行自动记为缺口，待补货后发运': 'Create per order; lines with insufficient stock are recorded as shortage and shipped after replenishment',
     '例如：缺箱 2 件待下次补发；外箱受潮已拍照': 'e.g. 2 cartons short, to be shipped next time; carton damp, photos taken'
   };
 
   /* ---------------- 参数化句子规则（整节点匹配） ---------------- */
   var RULES = [
+    [/^本单明细（(\d+) 行 · 共 ([\d,]+) 件(?: · (\d+) 行有差异)?）$/,
+      function (m) { return 'Lines (' + m[1] + ' lines · ' + m[2] + ' pcs' + (m[3] ? ' · ' + m[3] + ' with diff' : '') + ')'; }],
+    [/^✎ 改款名$/, function () { return '✎ Rename Style'; }],
+    [/^打印标签 \((\d+)\)$/, function (m) { return 'Print Labels (' + m[1] + ')'; }],
+    [/^客户资料 · (.+)$/, function (m) { return 'Customer · ' + m[1]; }],
+    [/^本批共 (\d+) 箱，按批次一次性计收仓储费$/, function (m) { return m[1] + ' cartons in this batch; storage is charged once per batch'; }],
+    [/^本批共 (\d+) 箱$/, function (m) { return m[1] + ' cartons in this batch'; }],
     [/^(\d+) 个批次本月清零$/, function (m) { return m[1] + ' batches cleared this month'; }],
     [/^(\d+) 个批次还在库$/, function (m) { return m[1] + ' batches still on hand'; }],
     [/^另有 (\d+) 行有差异$/, function (m) { return m[1] + ' lines with discrepancies'; }],

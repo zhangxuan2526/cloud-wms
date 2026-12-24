@@ -86,12 +86,13 @@
     const sizes = Array.from(new Set(vars.map(v => v.size || '-'))).sort((a, b) => sizeRank(a) - sizeRank(b) || String(a).localeCompare(String(b)));
     const find = (c, s) => vars.find(v => (v.color || '-') === c && (v.size || '-') === s);
     let h = `<div class="mx-title">${esc(st.spu.code)} · ${esc(st.spu.name)}
+        <button class="mx-ren-txt" data-v3="rnspu" data-id="${st.spu.id}" data-name="${esc(st.spu.name)}">✎ 改款名</button>
         <span class="mx-sub">${colors.length} 色 × ${sizes.length} 码 · 在库合计 ${num(st.spu.total_qty || 0)}</span></div>`;
     h += `<div class="mx-scroll"><table class="mx"><thead><tr><th class="mx-corner">颜色 \\ 尺码</th>`;
     sizes.forEach(s => { h += `<th>${esc(s)}</th>`; });
     h += `<th class="mx-tot">行合计</th></tr></thead><tbody>`;
     colors.forEach(c => {
-      h += `<tr><th class="mx-color">${esc(c)}</th>`;
+      h += `<tr><th class="mx-color">${esc(c)}<span class="mx-ren" data-v3="rncolor" data-id="${st.spu.id}" data-from="${esc(c)}" title="改颜色名">✎</span></th>`;
       sizes.forEach(s => {
         const v = find(c, s);
         if (!v) { h += `<td class="mx-na">·</td>`; return; }
@@ -217,7 +218,11 @@
     const optKeep = (list, cur) => list.replace(/selected/g, '').replace('value="' + esc(cur) + '"', 'value="' + esc(cur) + '" selected');
     const head = mode === 'in'
       ? `<div class="f2">
-           <div class="field"><span>客户 *</span><select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select></div>
+           <div class="field"><span>客户 *</span>
+             <div class="pick-inline">
+               <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
+               <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
+             </div></div>
            <div class="field"><span>到货日 *</span><input id="v3_arrived" type="date" value="${esc(sel('v3_arrived', today()))}"></div>
            <div class="field"><span>默认库位</span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>
            <div class="field"><span>柜号</span><input id="v3_ctr" placeholder="MSKU 4712 883" value="${esc(sel('v3_ctr', ''))}"></div>
@@ -244,6 +249,8 @@
         <datalist id="v3_spu_list">${(await items()).map(i => i.spu).filter((v, i2, a) => v && a.indexOf(v) === i2)
         .map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
         <button class="btn-solid mini" data-v3="loadspu">载入款式</button>
+        <button class="btn-dash mini" data-v3="newspu">＋ 新建款号</button>
+        <button class="btn-dash mini" data-v3="addcolor">＋ 加颜色</button>
         <button class="btn-dash mini" data-v3="paste">📋 粘贴导入</button>
       </div>
       <div class="sec-t">② 按颜色 × 尺码填数量</div>
@@ -434,8 +441,9 @@
       ['customer', (r, v) => (r.customer || '') === v],
       ['status', (r, v) => (r.status || '') === v],
     ]);
-    let h = head('📤 出库单 <span class="mx-sub">按订单建单，库存不足的行自动记为缺口，待补货后发运</span>',
-      `${isRO() ? '' : `<button class="btn-solid" data-v3="newout">＋ 新建出库单</button>`}`);
+    let h = head('📤 出库单 <span class="mx-sub">库存不足的行自动记为缺口；发运时在行尾点「发运」，填柜号、封条和运输方式</span>',
+      `<button class="btn-ghost" data-v3="shiplog">🚚 发运记录</button>
+       ${isRO() ? '' : `<button class="btn-solid" data-v3="newout">＋ 新建出库单</button>`}`);
     h += filterBar([
       fText('单号 / 客户单号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
@@ -548,7 +556,7 @@
       <div id="s_lines"></div>`;
     openDrawer('新建发运单（一次装车）', h, `
       <button class="btn-ghost" data-act="closeDrawer">取消</button>
-      <button class="btn-green" data-v3="submitship">存为草稿</button>`);
+      <button class="btn-green" data-v3="submitship">确认发运（扣减库存）</button>`);
     if (presetOrderId) addOrderLines(presetOrderId);
     else paintShipLines();
   }
@@ -597,7 +605,7 @@
   window.V3UI = {
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
-    drop, V3, spuOf, customers, locations, items, money, DIFFS, DIFF_CN, MODES, MODE_CN,
+    drop, V3, spuOf, customers, locations, items, money, TRADE_CN, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
   };
 })();
@@ -757,12 +765,113 @@ Cotton Tee	Navy	L	5"></textarea>
     }));
   }
 
+  /* ================================================================
+     页面：客户（主数据）
+     ================================================================ */
+  async function pageCust() {
+    const list = await U.customers();
+    const q = S.q.cust || {};
+    const kw = (q.kw || '').toLowerCase();
+    const rows = (list || []).filter(c => {
+      if (kw) {
+        const hay = [c.code, c.name, c.contact_name, c.phone, c.email].join(' ').toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      if (q.status && (c.status || 'active') !== q.status) return false;
+      return true;
+    }).sort((a, b) => String(a.code || '').localeCompare(String(b.code || '')));
+
+    let h = head('👥 客户 <span class="mx-sub">客户资料在这里维护；入库、出库时的客户下拉就取自这里</span>',
+      `${isRO() ? '' : `<button class="btn-solid" data-v3="custnew">＋ 新建客户</button>`}`);
+    h += filterBar([
+      fText('名称 / 编号 / 联系人 / 电话', 'kw', '模糊搜索', 240),
+      fSel('状态', 'status', ['- 全部 -', 'active|合作中', 'inactive|已停用']),
+    ], 'cust');
+    h += table({
+      id: 'cust', rows, key: 'id',
+      cols: [
+        { t: '编号', k: 'code', render: r => `<span class="mono">${esc(r.code || '')}</span>` },
+        { t: '客户名称', k: 'name', render: r => `<b>${esc(r.name || '')}</b>` },
+        { t: '联系人', k: 'contact_name', render: r => esc(r.contact_name || '-') },
+        { t: '电话', k: 'phone', render: r => esc(r.phone || '-') },
+        { t: '邮箱', k: 'email', render: r => esc(r.email || '-') },
+        { t: '地址', k: 'address', render: r => `<span class="sub">${esc(r.address || '-')}</span>` },
+        { t: '状态', k: 'status', render: r => (r.status === 'inactive'
+            ? '<span class="pill grey">已停用</span>' : '<span class="pill green">合作中</span>') },
+      ],
+      actions: r => `${isRO() ? '' : `<button class="btn-dash mini" data-v3="custedit" data-id="${r.id}">编辑</button>`}
+        <button class="chev" data-v3="custopen" data-id="${r.id}">›</button>`,
+    });
+    return h;
+  }
+
+  async function openCust(row) {
+    const c = row || {};
+    const v = k => esc(c[k] || '');
+    openDrawer(row ? '编辑客户' : '新建客户', `
+      <div class="f2">
+        <div class="field"><span>客户名称 *</span><input id="c_name" placeholder="例如：小明贸易 / North Peak Apparel" value="${v('name')}"></div>
+        <div class="field"><span>联系人</span><input id="c_contact" placeholder="张三" value="${v('contact_name')}"></div>
+        <div class="field"><span>电话</span><input id="c_phone" placeholder="+852 0000 0000" value="${v('phone')}"></div>
+        <div class="field"><span>邮箱</span><input id="c_email" placeholder="name@company.com" value="${v('email')}"></div>
+        <div class="field" style="grid-column:1/-1"><span>地址</span><input id="c_addr" placeholder="香港九龙…" value="${v('address')}"></div>
+        <div class="field"><span>状态</span><select id="c_status">
+          <option value="active"${!row || c.status !== 'inactive' ? ' selected' : ''}>合作中</option>
+          <option value="inactive"${row && c.status === 'inactive' ? ' selected' : ''}>已停用</option></select></div>
+      </div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-v3="custsave" data-id="${row ? row.id : ''}">保存</button>`);
+  }
+
+  async function custDetail(id) {
+    const list = await U.customers();
+    const c = (list || []).find(x => String(x.id) === String(id));
+    if (!c) return;
+    const its = await U.items();
+    const mine = (its || []).filter(x => String(x.customer_id) === String(id));
+    const skus = new Set(mine.map(x => x.sku));
+    const onhand = mine.reduce((a, x) => a + (Number(x.on_hand) || 0), 0);
+    openDrawer('客户资料 · ' + (c.name || ''), `
+      <div class="f2">
+        <div class="field"><span>编号</span><div class="ro-val">${esc(c.code || '-')}</div></div>
+        <div class="field"><span>联系人</span><div class="ro-val">${esc(c.contact_name || '-')}</div></div>
+        <div class="field"><span>电话</span><div class="ro-val">${esc(c.phone || '-')}</div></div>
+        <div class="field"><span>邮箱</span><div class="ro-val">${esc(c.email || '-')}</div></div>
+        <div class="field" style="grid-column:1/-1"><span>地址</span><div class="ro-val">${esc(c.address || '-')}</div></div>
+      </div>
+      <div class="sec-t">该客户在库（按 SKU 汇总）</div>
+      <div class="kv-row"><span>SKU 数</span><b>${skus.size}</b><span>在库件数</span><b>${onhand}</b></div>
+      ${mine.slice(0, 12).map(x => `<div class="stock-line"><span class="mono">${esc(x.sku)}</span>
+         <span>${esc(x.name || '')}</span><b>${x.on_hand || 0}</b></div>`).join('') || '<div class="mx-hint">该客户暂无在库商品</div>'}
+      `,
+      `<button class="btn-ghost" data-act="closeDrawer">关闭</button>
+       ${isRO() ? '' : `<button class="btn-solid" data-v3="custedit" data-id="${c.id}">编辑资料</button>`}`);
+  }
+
   /* ---------------- 覆盖 PAGES ---------------- */
   PAGES.home = () => U.pageHome();
   PAGES.asn = () => U.pageAsn();
   PAGES.order = () => U.pageOrder();
+  PAGES.cust = () => pageCust();
   PAGES.ship = () => pageShipList();
   PAGES.settle = () => pageSettle();
+
+  /* 出库单上的「发运记录」抽屉：把已发生的发运集中看，不必再开一个菜单 */
+  async function shipLog() {
+    const d = await api('/api/wms/shipments');
+    const rows = (d.data || []).slice(0, 80);
+    const h = rows.length ? `<table class="mini-tb"><thead><tr><th>发运单</th><th>发运日</th><th>客户</th>
+        <th>运输方式</th><th>柜号 / 封条</th><th class="r">件数</th><th></th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td class="mono">${esc(r.no)}</td><td>${esc(r.ship_date || '-')}</td>
+        <td>${esc(r.customer || '-')}</td><td>${esc(U.MODE_CN[r.mode] || r.mode || '-')}</td>
+        <td>${esc(r.container_no || '-')}<div class="sub">${esc(r.seal_no || '')}</div></td>
+        <td class="r">${num(r.qty)}</td>
+        <td><span class="link" data-v3="shipdetail" data-id="${r.id}">明细 ›</span></td></tr>`).join('')}
+      </tbody></table>` : '<div class="mx-hint">暂无发运记录。出库单行尾点「发运」就会生成一条。</div>';
+    openDrawer('发运记录 <span class="mx-sub">一次装车一条，含柜号、封条、运输方式</span>', h,
+      `${isRO() ? '' : '<button class="btn-solid" data-v3="newship">＋ 新建发运单</button>'}
+       <button class="btn-ghost" data-act="closeDrawer">关闭</button>`);
+  }
 
   async function pageShipList() {
     const d = await api('/api/wms/shipments');
@@ -830,6 +939,63 @@ Cotton Tee	Navy	L	5"></textarea>
     month: (el) => { S.settleMonth = el.value; S.cache.settle = null; openPage('settle'); },
     exportbilling: () => doExport('billing', S.settleMonth || U.today().slice(0, 7)),
 
+    /* ---- 就地改款名 / 改颜色名 ---- */
+    rnspu: async (el) => {
+      const id = el.dataset.id, cur = el.dataset.name || '';
+      const name = prompt('改款名：当前「' + cur + '」', cur);
+      if (name == null) return;
+      const v = String(name).trim();
+      if (!v || v === cur) return;
+      try {
+        await api('/api/spus/' + id, { method: 'PUT', body: { name: v } });
+        U.drop('items'); U.drop('spu:' + String(V3.b.spu ? V3.b.spu.code : '').toUpperCase());
+        const sp = await U.spuOf(V3.b.spu.code, true);
+        if (sp) { V3.b.spu = sp; U.paintMatrix(V3.b.mode); }
+        toast('款名已改为：' + v);
+      } catch (e) { toast(e.message || '改名失败', 'err'); }
+    },
+    rncolor: async (el) => {
+      const id = el.dataset.id, from = el.dataset.from || '';
+      const name = prompt('改颜色：当前「' + from + '」', from);
+      if (name == null) return;
+      const v = String(name).trim();
+      if (!v || v === from) return;
+      try {
+        await api('/api/spus/' + id + '/color', { method: 'PUT', body: { from: from, to: v } });
+        U.drop('items'); U.drop('spu:' + String(V3.b.spu ? V3.b.spu.code : '').toUpperCase());
+        const sp = await U.spuOf(V3.b.spu.code, true);
+        if (sp) { V3.b.spu = sp; U.paintMatrix(V3.b.mode); }
+        toast('颜色已改为：' + v);
+      } catch (e) { toast(e.message || '改名失败', 'err'); }
+    },
+
+    shiplog: () => window.V3SHIP.shipLog(),
+
+    /* ---- 客户主数据 ---- */
+    custnew: () => openCust(null),
+    custopen: (el) => custDetail(el.dataset.id),
+    custedit: async (el) => {
+      const list = await U.customers();
+      const c = (list || []).find(x => String(x.id) === String(el.dataset.id));
+      openCust(c || null);
+    },
+    custsave: async (el) => {
+      const g = id => { const x = document.getElementById(id); return x ? x.value.trim() : ''; };
+      const name = g('c_name');
+      if (!name) return toast('客户名称必填', 'err');
+      const body = { name: name, contact_name: g('c_contact'), phone: g('c_phone'),
+                     email: g('c_email'), address: g('c_addr'), status: g('c_status') || 'active' };
+      const id = el.dataset.id;
+      try {
+        if (id) await api('/api/customers/' + id, { method: 'PUT', body: body });
+        else await api('/api/customers', { method: 'POST', body: body });
+        U.drop('cust');
+        closeDrawer();
+        toast(id ? '客户资料已更新' : '已新建客户：' + name);
+        if (S.cur === 'cust') openPage('cust', true);
+      } catch (e) { toast(e.message || '保存失败', 'err'); }
+    },
+
     loadspu: async () => {
       const code = gv('v3_spu');
       if (!code) return toast('请填写款号', 'err');
@@ -837,6 +1003,69 @@ Cotton Tee	Navy	L	5"></textarea>
       if (!spu) return toast('未找到该款式：' + code, 'err');
       V3.b.spu = spu;
       U.paintMatrix(V3.b.mode);
+    },
+
+    /* 客户不在列表里：就地新建，建完自动选中 */
+    newcust: async () => {
+      const name = (prompt('新建客户：请输入客户名称（必填）', '') || '').trim();
+      if (!name) return;
+      const extra = (prompt('联系人／电话（可留空，用逗号分隔）', '') || '').trim();
+      const parts = extra.split(/[,，]/).map(x => x.trim());
+      try {
+        const r = await api('/api/customers', { method: 'POST',
+          body: { name: name, contact_name: parts[0] || '', phone: parts[1] || '' } });
+        U.drop('cust');
+        const list = await U.customers();
+        const selEl = document.getElementById('v3_cust');
+        const newId = r.data && r.data.id;
+        if (selEl) {
+          selEl.innerHTML = U.custOpts(list, newId);
+          selEl.value = String(newId);
+        }
+        toast('已新建客户：' + name);
+      } catch (e) { toast(e.message || '新建失败', 'err'); }
+    },
+
+    /* 新来一款货：就地建款号 + 颜色 + 尺码（自动生成 SKU 并可入库） */
+    newspu: async () => {
+      const name = (prompt('新建款号：款名，例如「加绒连帽卫衣」', '') || '').trim();
+      if (!name) return;
+      const colors = (prompt('颜色，多个用逗号分隔，例如：黑 Black,灰 Grey', '黑 Black') || '').trim();
+      const sizes = (prompt('尺码，多个用逗号分隔', 'S,M,L,XL') || '').trim();
+      try {
+        const sp = await api('/api/spus', { method: 'POST', body: { name: name } });
+        const spuId = sp.data.id, code = sp.data.code;
+        if (colors || sizes) {
+          await api('/api/spus/' + spuId + '/variants', { method: 'POST', body: {
+            colors: colors ? colors.split(/[,，]/).map(x => x.trim()).filter(Boolean) : [],
+            sizes: sizes ? sizes.split(/[,，]/).map(x => x.trim()).filter(Boolean) : [] } });
+        }
+        U.drop('spu:' + String(code).toUpperCase());
+        U.drop('items');
+        const inp = document.getElementById('v3_spu');
+        if (inp) inp.value = code;
+        const spu = await U.spuOf(code);
+        V3.b.spu = spu;
+        U.paintMatrix(V3.b.mode);
+        toast('已新建款号 ' + code + '，填数量即可入库');
+      } catch (e) { toast(e.message || '新建失败', 'err'); }
+    },
+
+    /* 老款号增加一个颜色（比如客户这季多一个颜色） */
+    addcolor: async () => {
+      const st = V3.b;
+      if (!st || !st.spu) return toast('请先载入款式', 'err');
+      const color = (prompt('新增颜色名称，例如：藏青 Navy', '') || '').trim();
+      if (!color) return;
+      const sizes = [...new Set((st.spu.variants || []).map(v => v.size).filter(Boolean))];
+      try {
+        await api('/api/spus/' + st.spu.id + '/variants', { method: 'POST',
+          body: { colors: [color], sizes: sizes.length ? sizes : ['S', 'M', 'L', 'XL'] } });
+        U.drop('spu:' + String(st.spu.code || '').toUpperCase());
+        st.spu = await U.spuOf(st.spu.code);
+        U.paintMatrix(st.mode);
+        toast('已新增颜色：' + color);
+      } catch (e) { toast(e.message || '新增失败', 'err'); }
     },
     mxclear: () => { $$v('#v3mx .mx-in').forEach(i => { i.value = ''; }); $$v('#v3mx td[data-rowtot]').forEach(t => { t.textContent = 0; }); },
     mxadd: () => {
@@ -858,40 +1087,72 @@ Cotton Tee	Navy	L	5"></textarea>
     },
     del: (el) => { V3.b.rows.splice(Number(el.dataset.i), 1); U.paintLines(); },
 
-    submit: async () => {
+    submit: () => {
       const st = V3.b;
       if (!st.rows.length) return toast('请先添加明细', 'err');
       const items = st.rows.filter(r => Number(r.qty) > 0);
       if (!items.length) return toast('明细数量均为 0，请填写有效数量', 'err');
+      let body;
+      if (st.mode === 'in') {
+        body = {
+          customer_id: Number(gv('v3_cust')) || null, arrived_date: gv('v3_arrived') || U.today(),
+          location: gv('v3_loc'), container_no: gv('v3_ctr'), bl_no: gv('v3_bl'),
+          trade_mode: gv('v3_tm'), charge_usd: gv('v3_charge'), charge_note: gv('v3_chargenote'),
+          items: items.map(r => ({ sku: r.sku, qty: Number(r.qty), expected_qty: Number(r.expected_qty || r.qty),
+            diff_type: r.diff_type || 'none', remark: r.remark || '', line_status: r.line_status || 'ok',
+            location: r.location || '', want_color: r.want_color || '', want_size: r.want_size || '' })),
+        };
+      } else {
+        body = {
+          customer_id: Number(gv('v3_cust')) || null, customer_ref: gv('v3_ref'),
+          due_date: gv('v3_due'), dest_country: gv('v3_dest'), incoterm: gv('v3_inc'), remark: gv('v3_rm'),
+          items: items.map(r => ({ sku: r.sku || '', raw_text: r.raw_text || '', qty: Number(r.qty),
+            remark: r.remark || '', want_color: r.want_color || '', want_size: r.want_size || '',
+            line_status: r.line_status || 'ok' })),
+        };
+      }
+      V3.pending = { mode: st.mode, body: body, hdr: U.snapHdr(), rows: st.rows.slice(), spu: st.spu };
+      const total = items.reduce((a, r) => a + Number(r.qty || 0), 0);
+      const diffs = items.filter(r => (r.diff_type && r.diff_type !== 'none') || Number(r.expected_qty || 0) > 0 && Number(r.expected_qty) !== Number(r.qty)).length;
+      const custName = ($v('#v3_cust') && $v('#v3_cust').selectedOptions[0]) ? $v('#v3_cust').selectedOptions[0].textContent : '-';
+      const head2 = st.mode === 'in'
+        ? [['客户', custName], ['到货日', body.arrived_date], ['默认库位', body.location || '-'],
+           ['柜号', body.container_no || '-'], ['B/L', body.bl_no || '-'], ['贸易方式', (U.TRADE_CN && U.TRADE_CN[body.trade_mode]) || body.trade_mode || '-'],
+           ['仓储费 USD', body.charge_usd || '0']]
+        : [['客户', custName], ['客户参考号', body.customer_ref || '-'], ['要求发运日', body.due_date || '-'],
+           ['目的地', body.dest_country || '-'], ['贸易条款', body.incoterm || '-']];
+      const h = `<div class="kv-row">${head2.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(String(v))}</b>`).join('')}</div>
+        <div class="sec-t">本单明细（${items.length} 行 · 共 ${num(total)} 件${diffs ? ' · ' + diffs + ' 行有差异' : ''}）</div>
+        <table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色</th><th>尺码</th><th class="r">数量</th><th>差异</th></tr></thead><tbody>
+        ${items.map(r => `<tr><td class="mono">${esc(r.sku || r.raw_text || '')}</td><td>${esc(r.name || '')}</td>
+          <td>${esc(r.color || '')}</td><td>${esc(r.size || '')}</td><td class="r">${num(r.qty)}</td>
+          <td>${esc((U.DIFF_CN && U.DIFF_CN[r.diff_type]) || '')}</td></tr>`).join('')}
+        </tbody></table>
+        <div class="mx-hint">确认后立即入账，行明细不能再改；要改请点「返回修改」。</div>`;
+      openDrawer(st.mode === 'in' ? '本单确认（确认后入库）' : '本单确认（确认后建出库单）', h, `
+        <button class="btn-ghost" data-v3="backedit">返回修改</button>
+        <button class="btn-green" data-v3="submitnow">${st.mode === 'in' ? '确认入库' : '确认建单'}</button>`);
+    },
+    backedit: async () => {
+      const p = V3.pending;
+      if (!p) return closeDrawer();
+      await U.openBuilder(p.mode, Object.assign({}, p.hdr, { __rows: p.rows }));
+      V3.b.spu = p.spu;
+      U.paintMatrix(p.mode);
+      U.paintLines();
+    },
+    submitnow: async () => {
+      const p = V3.pending;
+      if (!p) return;
       try {
-        if (st.mode === 'in') {
-          const body = {
-            customer_id: Number(gv('v3_cust')) || null, arrived_date: gv('v3_arrived') || U.today(),
-            location: gv('v3_loc'), container_no: gv('v3_ctr'), bl_no: gv('v3_bl'),
-            trade_mode: gv('v3_tm'), charge_usd: gv('v3_charge'), charge_note: gv('v3_chargenote'),
-            items: items.map(r => ({ sku: r.sku, qty: Number(r.qty), expected_qty: Number(r.expected_qty || r.qty),
-              diff_type: r.diff_type || 'none', remark: r.remark || '', line_status: r.line_status || 'ok',
-              location: r.location || '', want_color: r.want_color || '', want_size: r.want_size || '' })),
-          };
-          const r = await api('/api/wms/asns', { method: 'POST', body });
-          toast(r.msg || '入库单已建');
-        } else {
-          const body = {
-            customer_id: Number(gv('v3_cust')) || null, customer_ref: gv('v3_ref'),
-            due_date: gv('v3_due'), dest_country: gv('v3_dest'), incoterm: gv('v3_inc'), remark: gv('v3_rm'),
-            items: items.map(r => ({ sku: r.sku || '', raw_text: r.raw_text || '', qty: Number(r.qty),
-              remark: r.remark || '', want_color: r.want_color || '', want_size: r.want_size || '',
-              line_status: r.line_status || 'ok' })),
-          };
-          const r = await api('/api/wms/orders', { method: 'POST', body });
-          toast(r.msg || '出库单已建');
-        }
+        const r = await api(p.mode === 'in' ? '/api/wms/asns' : '/api/wms/orders', { method: 'POST', body: p.body });
+        V3.pending = null;
+        toast(r.msg || (p.mode === 'in' ? '入库单已建' : '出库单已建'));
         closeDrawer();
         U.drop();
-        openPage(st.mode === 'in' ? 'asn' : 'order');
-      } catch (e) { toast(e.message, 'err'); }
+        openPage(p.mode === 'in' ? 'asn' : 'order');
+      } catch (e) { toast(e.message || '提交失败', 'err'); }
     },
-
     asndetail: (el) => U.asnDetail(el.dataset.id),
     orderdetail: (el) => U.orderDetail(el.dataset.id),
     shipdetail: (el) => shipDetail(el.dataset.id),
@@ -955,8 +1216,10 @@ Cotton Tee	Navy	L	5"></textarea>
           flight_no: gv('s_flight'), plate_no: gv('s_plate'), dest: gv('s_dest'), remark: gv('s_rm'),
           orders: Object.values(byOrder),
         } });
-        toast(r.msg || '发运单已建');
-        closeDrawer(); U.drop(); openPage('ship');
+        const sid = (r.data && r.data.id) || r.id;
+        if (sid) await api('/api/wms/shipments/' + sid + '/confirm', { method: 'POST', body: {} });
+        toast('已发运：' + ((r.data && r.data.no) || ''));
+        closeDrawer(); U.drop(); openPage('order');
       } catch (e) { toast(e.message, 'err'); }
     },
     shipconfirm: async (el) => {
@@ -1030,14 +1293,16 @@ Cotton Tee	Navy	L	5"></textarea>
   /* ---------------- 菜单：办公室版精简 ---------------- */
   MENU.length = 0;
   MENU.push(
-    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'location', t: '库位', te: 'Locations' }] },
+    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'location', t: '库位', te: 'Locations' }] },
     { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }] },
-    { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }, { k: 'ship', t: '发运单', te: 'Shipments' }] },
+    { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }] },
     { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
     { key: 'vas', label: '增值服务', ge: 'Value-Added', icon: '🔧', items: [{ k: 'vas', t: '换吊牌 / 换包装', te: 'Re-tag / Re-pack' }] },
     { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出任务', te: 'Export Tasks' }] },
     { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
   );
+  TITLES.cust = '客户'; TITLES.cust_en = 'Customers';
+  RO_PAGES.add('cust');
   TITLES.ship = '发运单';
   TITLES.asn = '入库单';
   TITLES.order = '出库单';
@@ -1047,5 +1312,5 @@ Cotton Tee	Navy	L	5"></textarea>
   TITLES.order_en = 'Outbound Orders'; TITLES.settle_en = 'Storage Settlement';
   RO_PAGES.add('ship');
 
-  window.V3SHIP = { shipDetail, pageShipList, pageSettle, openImport };
+  window.V3SHIP = { shipDetail, pageShipList, pageSettle, openImport, shipLog };
 })();

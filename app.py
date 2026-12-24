@@ -3563,6 +3563,37 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                         SESSIONS.pop(sid, None)
             return self.send_json({"ok": True, "message": msg})
 
+        if path.startswith("/api/spus/") and path.endswith("/color"):
+            # 改颜色名（该款式下所有该颜色的 SKU 一起改）
+            user = self.require_login()
+            if not user:
+                return
+            if user["role"] != "admin":
+                raise BizError("admin_edit")
+            try:
+                spu_id = int(path.split("/")[3])
+            except (ValueError, IndexError):
+                return self.send_error(404, "Not Found")
+            b = self.body_json()
+            old = (b.get("from") or "").strip()
+            new = (b.get("to") or "").strip()
+            if not old or not new:
+                raise BizError("field_required")
+            conn = db()
+            n = conn.execute("SELECT COUNT(*) c FROM products WHERE spu_id=? AND color=?",
+                             (spu_id, old)).fetchone()["c"]
+            if not n:
+                conn.close()
+                raise BizError("record_absent")
+            dup = conn.execute("SELECT COUNT(*) c FROM products WHERE spu_id=? AND color=?",
+                               (spu_id, new)).fetchone()["c"]
+            if dup:
+                conn.close()
+                raise BizError("exists")
+            conn.execute("UPDATE products SET color=? WHERE spu_id=? AND color=?", (new, spu_id, old))
+            conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
+
         if path.startswith("/api/spus/") and path.count("/") == 3:
             # 改款式主数据（名称 / 分类 / 品牌 / 货品来源公司 / 联系方式）
             user = self.require_login()

@@ -65,7 +65,13 @@ async function boot() {
   $('#login').classList.add('hidden');
   $('#uName').textContent = (S.user.username || 'SAAS').toUpperCase();
   const _ur=$('#uRole'); if(_ur) _ur.textContent = (S.user.role || 'user');
-  $('#uAv').textContent = (S.user.name || S.user.username || 'S').slice(0, 1).toUpperCase();
+  var _nm = S.user.name || S.user.username || 'S';
+  var _av = _nm.slice(0, 1).toUpperCase();
+  if (LANG !== 'zh') {
+    var _role = String(S.user.role || '').toLowerCase();
+    _av = _role === 'admin' ? 'A' : (_role === 'finance' ? 'F' : (_role === 'keeper' ? 'O' : 'U'));
+  }
+  $('#uAv').textContent = _av;
   /* 登录后直接进工作台首页，中间那层「供应链工作台」选择页已取消 */
   $('#desk').classList.add('hidden');
   $('#app').classList.remove('hidden');
@@ -2138,11 +2144,11 @@ Object.assign(PAGES, {
       <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
         <div class="f-item" style="flex:1;min-width:280px"><label>Barcode / SKU</label>
           <input id="scanCode" placeholder="Scan the hangtag barcode or type SKU, then Enter" style="width:100%" value="${d ? esc(d.data.sku) : ''}" onkeydown="if(event.key==='Enter'){event.preventDefault();ACT.scanLookup()}"></div>
-        <button class="btn-brand" data-act="startScan">📷 开始扫码 Start Scan</button>
+        <button class="btn-brand" data-act="startScan">📷 开始扫码</button>
         <button class="btn-o" data-act="scanLookup">Look up</button>
       </div>`;
     if (!d) {
-      h += `<div class="empty" style="margin-top:18px">点「开始扫码 Start Scan」拉出摄像头，把吊牌条码横向铺满框里（框是扁长条，专门照吊牌做的）；没有摄像头就直接输条码回车。</div></div>`;
+      h += `<div class="empty" style="margin-top:18px">点「开始扫码」拉出摄像头，把吊牌条码横向铺满框里（框是扁长条，专门照吊牌做的）；没有摄像头就直接输条码回车。</div></div>`;
       return h;
     }
     const p = d.data, vs = d.variants || [], mv = d.moves || [];
