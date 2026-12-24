@@ -1,0 +1,582 @@
+/* ===================================================================
+   CloudWMS · V3 办公室版 中文 → English 运行时翻译层
+   -------------------------------------------------------------------
+   与 wms.js 里的 EN→ZH 词典对称：
+     · 默认界面源文案是英文，zh 模式由 ZH 词典把英文翻成中文；
+     · V3（wms_v3.js）源文案是中文，en 模式由本文件翻成英文。
+   只改“展示文本”（textNode / placeholder / title / aria-label），
+   不改任何业务数据、请求、权限或数据库内容。
+   仅当 localStorage / cookie 的 lang=en 时生效；zh 模式完全不介入。
+   =================================================================== */
+(function () {
+  'use strict';
+
+  function currentLang() {
+    try {
+      var c = document.cookie.match(/(?:^|;\s*)lang=([^;]+)/);
+      return (localStorage.getItem('wms_lang') || (c ? c[1] : '') || 'zh').toLowerCase();
+    } catch (e) { return 'zh'; }
+  }
+  var EN = currentLang() === 'en';
+  if (!EN) return;
+
+  /* ---------------- 精确词典（不含 emoji 前缀，前缀由符号规则剥离） ---------------- */
+  var CN = {
+    /* 静态外壳：登录 / 工作台 / 菜单 */
+    '登录': 'Sign In', '用户名': 'Username', '密码': 'Password',
+    '请输入用户名': 'Enter your username', '请输入密码': 'Enter your password',
+    '演示账号：': 'Demo accounts:',
+    '外贸服装中转仓管理系统': 'Apparel Transit Warehouse Management System',
+    '供应链工作台': 'Supply Chain Workbench',
+    '订单管理': 'Orders', '订单、缺口与发运跟踪': 'Orders, shortages & shipping tracking',
+    '仓储管理': 'Warehouse', '入库、库存、发运与结算': 'Inbound, stock, shipping & settlement',
+    '进入仓储工作台': 'Enter Warehouse',
+    '订单模块已就绪': 'Orders module ready', '仓储模块已就绪': 'Warehouse module ready',
+    '搜索菜单…': 'Search menu…', '收起菜单': 'Collapse',
+    '我的需求': 'My Requests', '暂无需求': 'No requests yet',
+    '管理员': 'Administrator', '财务': 'Finance', '仓务员': 'Operator',
+    '用户中心': 'User center', '我的公告': 'My announcements', '导出中心': 'Export center',
+    '语言': 'Language', '退出': 'Sign out',
+
+    /* V3 菜单 / 分组 */
+    '主数据': 'Master Data', '商品': 'Items', '库位': 'Locations',
+    '入库': 'Inbound', '入库单': 'Inbound Orders',
+    '出库': 'Outbound', '出库单': 'Outbound Orders', '发运单': 'Shipments',
+    '库存': 'Inventory', '库存查询': 'Inventory Query', '库存流水': 'Inventory Log',
+    '盘点': 'Stocktake', '货品检验': 'QC Check', '不良品': 'Defect Stock',
+    '增值服务': 'Value-Added', '换吊牌 / 换包装': 'Re-tag / Re-pack',
+    '结算': 'Settlement', '仓储费结算': 'Storage Settlement',
+    '导出任务': 'Export Tasks', '系统': 'System', '用户': 'Users',
+    '操作日志': 'Audit Log', '扫码查询': 'Scan Lookup',
+
+    /* 通用按钮 / 动作 */
+    '刷新': 'Refresh', '导出': 'Export', '导出 CSV': 'Export CSV',
+    '新建入库单': 'New Inbound Order', '新建出库单': 'New Outbound Order',
+    '新建发运单': 'New Shipment', '加入明细': 'Add Lines',
+    '载入款式': 'Load Style', '粘贴导入': 'Paste Import',
+    '读取并匹配': 'Read & Match', '返回明细': 'Back to Lines',
+    '把识别结果加进明细': 'Add Matched Lines', '按这个对应关系重新匹配': 'Re-match with this mapping',
+    '记住这个客户的表头': 'Remember this customer’s headers',
+    '取消': 'Cancel', '关闭': 'Close', '清空': 'Clear',
+    '确认发运': 'Confirm Shipment', '打印': 'Print', '去发运': 'Ship',
+    '发运': 'Ship', '作废': 'Void', '放行': 'Release', '拒收': 'Reject',
+    '撤销入库': 'Void Inbound', '存为草稿': 'Save Draft',
+    '加这张单的行': 'Add this order’s lines',
+    '建单并入库': 'Create & Post', '建出库单': 'Create Order',
+    '上架单': 'Putaway List', '入库标签': 'ASN Label',
+    '打印发运单': 'Print Shipment', '打印 / 保存 PDF': 'Print / Save PDF',
+    '删除': 'Delete', '编辑': 'Edit', '保存': 'Save', '查询': 'Search',
+    '重置': 'Reset', '更多筛选': 'More Filters',
+
+    /* 首页 KPI */
+    '工作台': 'Workbench',
+    '今日到货批次': "Today's Arrival Batches", '按到货日期统计': 'By arrival date',
+    '在库计费批次': 'Billable Batches On Hand', '尚未出清批次': 'Not yet cleared',
+    '计费中金额 USD': 'Billable Amount USD', '全部出清后停止计费': 'Billing stops once fully cleared',
+    '待发运出库单': 'Orders to Ship', '含部分发运订单': 'Incl. partial shipments',
+    '待客户确认行': 'Lines Pending Confirmation', '无差异行': 'No discrepancy lines',
+    '今日入库件数': 'Inbound Pcs Today', '按流水统计': 'By stock movement',
+    '今日出库件数': 'Outbound Pcs Today',
+    '在库总件数': 'Total Pcs On Hand', '全仓合计': 'Whole warehouse',
+    '待发运的出库单': 'Orders Awaiting Shipment',
+    '按优先级排序，逾期交期标红': 'Sorted by priority; overdue due dates in red',
+    '暂无待发运出库单。': 'No orders awaiting shipment.',
+    '草稿确认后扣减库存': 'Stock is deducted when the draft is confirmed',
+    '暂无发运单。': 'No shipments yet.',
+
+    /* 表头 / 字段 */
+    '单号': 'No.', '客户': 'Customer', '下单日': 'Order Date', '要求交期': 'Due Date',
+    '订购': 'Ordered', '已发': 'Shipped', '未发': 'Unshipped', '优先级': 'Priority',
+    '状态': 'Status', '到货日': 'Arrival Date', '发运日': 'Ship Date',
+    '运输方式': 'Mode', '承运商': 'Carrier', '件数': 'Pcs', '订单': 'Orders',
+    '批次余量': 'Batch Remaining', '差异 / 待确认': 'Diff / Pending',
+    '差异': 'Diff', '待确认': 'Pending', '无': 'None',
+    '仓储费 USD': 'Storage Fee USD', '计费': 'Billing', '已停': 'Stopped',
+    '未填费用': 'No fee entered', '计费中': 'Billing',
+    '行 · 实收 / 入账': 'Lines · Received / Posted',
+    '客户 *': 'Customer *', '到货日 *': 'Arrival Date *', '默认库位': 'Default Location',
+    '柜号': 'Container', '柜号 / B/L': 'Container / B/L', 'B/L 提单号': 'B/L No.',
+    '贸易方式': 'Trade Mode', '贸易条款': 'Incoterm',
+    '这批货仓储费 (USD)': 'Storage Fee for This Batch (USD)', '费用备注': 'Fee Note',
+    '客户单号': 'Customer Ref', '客户 PO 号': 'Customer PO', '目的地': 'Destination',
+    '整单备注': 'Order Remark', '备注': 'Remark', '库位': 'Location',
+    '数量': 'Qty', '品名': 'Name', 'SKU': 'SKU', '颜色 / 尺码': 'Color / Size',
+    '颜色': 'Color', '尺码': 'Size', '在库': 'On Hand', '应收': 'Expected',
+    '实收': 'Received', '余量': 'Remaining', '处理': 'Action',
+    '行状态': 'Line Status', '未匹配': 'Unmatched', '全部匹配': 'All matched',
+    '订购 · 未发': 'Ordered · Unshipped', '首次发运日': 'First Ship Date',
+    'SKU / 客户原文': 'SKU / Customer Text', '缺口原因：': 'Shortage reason: ',
+    '客户要求：': 'Customer request: ',
+    '已发运': 'Shipped', '一张发运单对应一次装车发运': 'One shipment = one truck load',
+    '主运单号 B/L·AWB': 'Master B/L · AWB', '封条号': 'Seal No.',
+    '船名航次': 'Vessel / Voyage', '航班号': 'Flight No.', '车牌 / 司机': 'Plate / Driver',
+    '首批发运': 'First batch', '选择待发运出库单': 'Select orders to ship',
+    '支持分批发运，未发数量保留在原订单': 'Partial shipping supported; unshipped qty stays on the original order',
+    '本次发': 'Ship Now', '色 / 码': 'Color / Size', '合计': 'Total',
+    '库存不足时优先扣减可用库存，未满足部分计入未发，不影响整张发运单确认。':
+      'Available stock is deducted first; unmet qty stays unshipped and does not block confirming the shipment.',
+    '还没加行。': 'No lines added yet.',
+    '一张发运单对应一次装车发运，可分批发运订单': 'One shipment per load; orders can be shipped in batches',
+    '柜号 / 封条': 'Container / Seal', '订单 · 件数': 'Orders · Pcs',
+    '支持库存不足时建单，缺口数量计入未发': 'Create even with insufficient stock; shortages count as unshipped',
+    '单号 / 客户单号': 'No. / Customer Ref', '单号 / 柜号': 'No. / Container',
+    '按到货批次建立入库单，确认后自动入账': 'Create by arrival batch; auto-posted on confirmation',
+    '新建发运单（一次装车）': 'New Shipment (One Load)',
+    '计费口径：自到货日起算，无免租期；仓储费按入库时填写的批次一次性总价计收，与件数、货值及存放时长无关；批次全部出清之日为计费终止日；结算归属月为出清日所在月份。':
+      'Billing starts on the arrival date with no free period; the storage fee is the one-time batch total entered at inbound, independent of pcs, value or storage duration. Billing ends on the day the batch is fully cleared; the settlement month is the clearance month.',
+    '件': 'pcs',
+    '模糊搜索': 'Search', '- 全部 -': '- All -',
+    '入库单已作废': 'Inbound order voided',
+    '已停留': 'Stayed', '已出清': 'Cleared', '清零日': 'Cleared Date', '未出清': 'Not cleared',
+    '实收件数': 'Received Pcs', '仓储费': 'Storage Fee',
+    '到货': 'Arrived', '出清': 'Cleared', '停留': 'Stayed', '结束': 'Ended',
+    '客户要求的颜色/尺码尚未建档，建档后安排发运':
+      'Requested color/size not created yet; will ship after setup',
+    '客户要求的颜色/尺码尚未建档': 'Requested color/size not created yet',
+
+    /* 矩阵 */
+    '请先填写款号，再点击「载入款式」': 'Enter a style code, then click "Load Style"',
+    '颜色 \\ 尺码': 'Color \\ Size', '行合计': 'Row Total',
+    '键盘也能用：Tab 换格、↑↓ 改数量': 'Keyboard: Tab moves between cells, ↑↓ edits qty',
+    '款号，例如 SPU-1001': 'Style code, e.g. SPU-1001',
+    '① 选款号': '1. Select style',
+    '② 按颜色 × 尺码填数量': '2. Enter qty by color × size',
+    '③ 明细确认': '3. Confirm lines',
+    '（可维护差异类型、库位及备注）': '(diff type, location and remark are editable)',
+    '尚未添加明细。请在矩阵中填写数量并点击「加入明细」，也可使用「粘贴导入」。':
+      'No lines yet. Enter quantities in the matrix and click "Add Lines", or use "Paste Import".',
+    '无此货': 'Not found', '默认': 'Default',
+
+    /* 差异 / 状态 / 优先级 / 运输 / 贸易 */
+    '正常': 'Normal', '短装': 'Short', '多装': 'Over', '破箱': 'Damaged',
+    '颜色不符': 'Wrong Color', '尺码不符': 'Wrong Size', '其他': 'Other',
+    '已入库': 'Posted', '待客户确认': 'Pending Customer', '已拒收': 'Rejected',
+    '可发': 'Available', '库存不足': 'Insufficient Stock', '缺货': 'Out of Stock',
+    '已发完': 'Fully Shipped',
+    '草稿': 'Draft', '待发运': 'To Ship', '部分发运': 'Partial',
+    '已确认': 'Confirmed', '已取消': 'Cancelled', '待入库': 'Pending Inbound',
+    '已完成': 'Completed', '已作废': 'Voided',
+    '普通': 'Normal', '加急': 'Urgent', '特急': 'Critical',
+    '海运': 'Sea', '空运': 'Air', '铁路': 'Rail', '陆运': 'Road', '快递': 'Courier',
+    '一般贸易': 'General Trade', '保税': 'Bonded', '复出口': 'Re-export', '中转': 'Transit',
+
+    /* 结算 */
+    '按到货批次一次性计收仓储费，批次全部出清后停止计费':
+      'One-time storage fee per arrival batch; billing stops when the batch is fully cleared',
+    '本月应收 USD': 'Receivable This Month USD',
+    '在库未结 USD': 'Open On-hand USD', '在库件数': 'Pcs On Hand',
+    '这些货还在计费中': 'Still being billed', '币种': 'Currency',
+    '金额由操作人员填写': 'Entered by the operator',
+    '本月应收': 'Receivable This Month',
+    '本月已全部出清的批次，按一次性总价结算':
+      'Batches fully cleared this month are settled at their one-time total',
+    '本月无已出清批次。': 'No batches cleared this month.',
+    '在库未结 · 预告': 'Open On-hand · Forecast',
+    '尚未出清的批次不计入本月应收，避免重复计费':
+      'Uncleared batches are excluded from this month’s receivable to avoid double billing',
+    '暂无在库计费批次。': 'No billable on-hand batches.',
+    '批次': 'Batch', '出清日': 'Cleared Date', '停留天': 'Days Stayed',
+    '计费口径：自到货日起算，无免租期；仓储费按入库时填写的批次一次性总价计收，与件数、货值及存放时长无关；':
+      'Billing: counted from the arrival date with no free period; the storage fee is the one-time batch total entered at inbound, independent of pcs, value or storage duration;',
+    '批次全部出清之日为计费终止日；结算归属月为出清日所在月份。':
+      'Billing ends on the day the batch is fully cleared; the settlement month is the month of clearance.',
+
+    /* 粘贴导入 */
+    '粘贴导入客户订单': 'Paste Import Customer Orders',
+    '第 1 步：把 Excel 里的内容粘贴进来': 'Step 1: Paste Excel content',
+    '支持自定义表头，可识别 Item、品名、Color、Size、Qty 等字段':
+      'Custom headers supported; recognizes Item, Name, Color, Size, Qty and more',
+    '颜色一律按你填的原样走，系统不猜颜色名':
+      'Colors are used exactly as entered; the system does not guess color names',
+    '第 2 步：确认列对应关系': 'Step 2: Confirm column mapping',
+    '如识别有误可手动调整，系统将保存该客户的列映射':
+      'Adjust manually if needed; the mapping is saved for this customer',
+    '款号/SKU': 'Style/SKU', '（不用）': '(unused)',
+    '第 3 步：核对匹配结果': 'Step 3: Review matches',
+    '绿色：精确匹配；黄色：模糊匹配，需人工确认；红色：系统中暂无对应商品':
+      'Green: exact match; yellow: fuzzy, needs review; red: no matching item in the system',
+    '精准': 'Exact', '模糊': 'Fuzzy', '客户原文': 'Customer Text',
+    '匹配到': 'Matched', '依据：': 'Basis: ',
+    '款号直接命中': 'Direct SKU hit', '客户别名记忆': 'Saved customer alias',
+    '款号+色+码': 'Style+color+size', '品名+色+码': 'Name+color+size',
+    '精确': 'Exact', '模糊候选': 'Fuzzy candidate', '（跳过）': '(skip)',
+    '已对上': 'Matched',
+    '保留为缺口行（计入未发并备注）': 'Keep as shortage line (counted unshipped & noted)',
+    '跳过这行': 'Skip this line', '未识别到有效数据行。': 'No valid data rows recognized.',
+
+    /* 客户端提示 / 确认框 / 输入框 */
+    '请填写款号': 'Please enter a style code',
+    '请先载入款式': 'Load the style first',
+    '请在矩阵中填写数量': 'Enter quantities in the matrix',
+    '请先添加明细': 'Add lines first',
+    '明细数量均为 0，请填写有效数量': 'All line quantities are 0; enter a valid quantity',
+    '入库单已建': 'Inbound order created', '出库单已建': 'Outbound order created',
+    '请选择入账库位（留空使用默认库位）': 'Choose a posting location (leave blank for the default)',
+    '已放行并完成入账': 'Released and posted',
+    '请填写拒收原因': 'Enter the rejection reason',
+    '外箱破损/客户拒收': 'Carton damaged / customer rejected',
+    '已标记拒收，未入账': 'Marked rejected; not posted',
+    '撤销后将冲回该批次已入账库存，是否继续？':
+      'Voiding will reverse the posted stock of this batch. Continue?',
+    '请填写撤销原因': 'Enter the void reason', '录入有误': 'Entry error',
+    '入库单已撤销': 'Inbound order voided',
+    '确认作废该出库单？': 'Void this outbound order?',
+    '请填写作废原因': 'Enter the void reason', '客户取消': 'Customer cancelled',
+    '出库单已作废': 'Outbound order voided',
+    '暂无可选订单': 'No selectable orders',
+    '请选择需要发运的明细': 'Select lines to ship',
+    '发运单已建': 'Shipment draft created',
+    '确认发运后将扣减库存，且不可撤销，是否继续？':
+      'Confirming will deduct stock and cannot be undone. Continue?',
+    '发运单已确认': 'Shipment confirmed',
+    '确认取消该发运草稿？': 'Cancel this shipment draft?',
+    '已取消': 'Cancelled',
+    '没有可加入的有效明细': 'No valid lines to add',
+    '先粘贴内容': 'Paste content first',
+
+    /* 占位符 */
+    '例如：本批共 20 箱': 'e.g. 20 cartons in this batch',
+    '例如：粤B12345 / 司机姓名': 'e.g. 粤B12345 / driver name',
+    '客户 PO 号': 'Customer PO no.',
+    '缺货部分待后续到货补发': 'Shortage to be shipped on the next arrival',
+    '首批发运': 'First batch',
+    'OOCL / CX / 顺丰': 'OOCL / CX / SF Express',
+    'MSKU 4712 883': 'MSKU 4712 883',
+    'BL-SHA-2026-0118': 'BL-SHA-2026-0118',
+    'OOCL-HK-88921': 'OOCL-HK-88921',
+    'OOCL1234567': 'OOCL1234567',
+    'HK998877': 'HK998877',
+    'EVER GIVEN 052W': 'EVER GIVEN 052W',
+    'CX880': 'CX880',
+    'Los Angeles': 'Los Angeles',
+    '默认库位': 'Default location',
+
+    /* 打印：标题 / 状态 / 标签 */
+    '拣货单': 'Pick List', '装车单': 'Load Sheet', '装箱单': 'Packing List',
+    '商品标签': 'Product Labels', '库位标签': 'Location Labels',
+    '增值作业单': 'Value-Added Work Order',
+    '更换吊牌': 'Re-tag', '更换包装': 'Re-pack', '重贴箱唛': 'Relabel Carton',
+    '开箱查验': 'Open-box Inspection', '不良品处理': 'Defect Handling',
+    '处理中': 'In Progress', '待处理': 'Pending',
+    '个库位': 'locations', '张': 'labels',
+    '客户联': 'Customer Copy', '打印时间': 'Printed',
+    '没有可打印的标签': 'No labels to print', '没有库位': 'No locations',
+    '没有可打印的内容': 'Nothing to print',
+
+    /* 打印：中英混排表头（整节点替换） */
+    '下单日 / Order date': 'Order Date',
+    '发运日 / Shipped': 'Shipped Date',
+    '司机 / Driver': 'Driver',
+    '主运单号 / B/L · AWB': 'Master B/L · AWB',
+    '优先级 / Priority': 'Priority',
+    '作业对象 / Target': 'Target',
+    '供应商 / Supplier': 'Supplier',
+    '净重 / N.W.(kg)': 'N.W. (kg)',
+    '客户 / Consignee': 'Consignee',
+    '客户 / Customer': 'Customer',
+    '客户单号 / Customer ref': 'Customer Ref',
+    '封条号 / Seal': 'Seal No.',
+    '承运商 / Carrier': 'Carrier',
+    '总件数 / Total pcs': 'Total Pcs',
+    '总件数 / Total units': 'Total Units',
+    '总件数 / Units': 'Total Units',
+    '总箱数 / Cartons': 'Total Cartons',
+    '提单号 / B/L': 'B/L No.',
+    '数量 / Qty': 'Qty',
+    '服务 / Service': 'Service',
+    '柜号 / Container': 'Container No.',
+    '船名航次 / Vessel': 'Vessel / Voyage',
+    '航班 / Flight': 'Flight No.',
+    '车牌 / Plate': 'Plate No.',
+    '运输方式 / Mode': 'Mode',
+    '目的地 / Dest': 'Destination',
+    '目的地 / Destination': 'Destination',
+    '贸易方式 / Trade mode': 'Trade Mode',
+    '贸易条款 / Incoterm': 'Incoterm',
+    '订单 / Order': 'Order',
+    '订单数 / Orders': 'Orders',
+    '行数 / Lines': 'Lines',
+    '波次 / Batch': 'Batch',
+    '要求交期 / Due': 'Due Date',
+    '预提时间 / Pickup': 'Pickup Time',
+    '状态 / Status': 'Status',
+    '库位 Location': 'Location',
+    '拣货人 Picker': 'Picker', '复核 Checker': 'Checker', '时间 Time': 'Time',
+
+    /* 打印：作业说明 */
+    '剪除旧吊牌，注意不要勾破面料': 'Remove old tags carefully; do not tear the fabric',
+    '原样回装并封箱': 'Repack as-is and seal the carton',
+    '在系统登记处理结果': 'Record the result in the system',
+    '完成后在系统登记结果': 'Record the result in the system when done',
+    '开箱取出货品': 'Open the carton and take out the goods',
+    '按原折法回装，恢复原包装': 'Refold and restore the original packaging',
+    '按客户指示执行': 'Follow the customer’s instructions',
+    '按客户指示：返工 / 报废 / 退回': 'Per customer: rework / scrap / return',
+    '按客户要求装新吊牌（位置、朝向一致）': 'Attach new tags per customer (same position and orientation)',
+    '按客户要求贴新标签': 'Apply new labels per customer',
+    '按抽样比例开箱': 'Open cartons per the sampling ratio',
+    '按箱号找到货物，核对箱数': 'Locate by carton no. and verify the count',
+    '检查外观、缝线、污渍': 'Check appearance, stitching and stains',
+    '检查外观无污渍、无线头': 'Check for stains and loose threads',
+    '登记不良数量与类型': 'Record defect quantity and type',
+    '记录不良数量与类型': 'Record defect quantity and type',
+    '隔离不良品，挂红牌': 'Isolate defects and hang a red tag',
+    '贴回箱唛 / 封箱，箱外标注已处理': 'Reapply carton mark / seal; mark processed outside',
+    '贴新箱唛，位置居中、不歪斜': 'Apply the new carton mark centered and straight',
+    '核对新箱唛与订单一致': 'Verify the new mark matches the order',
+    '核对箱号与件数': 'Verify carton no. and piece count',
+    '核对颜色 / 尺码 / 数量': 'Verify color / size / quantity',
+    '撕除或覆盖旧箱唛': 'Remove or cover the old carton mark',
+    '拍照留证': 'Take photos for evidence',
+    '（无特别指示，按标准流程执行）': '(No special instructions; follow the standard process)',
+    '封箱并称重记录': 'Seal and record the weight',
+    '更换新胶袋 / 新外箱': 'Use a new polybag / carton',
+    '标签内容 = 条码/二维码 + SKU + 品名 + 颜色尺码 + 库位。':
+      'Label content = barcode/QR + SKU + name + color/size + location.',
+    '扫任意一个都能查到这批货在哪个库位、属于哪个客户、还剩多少。':
+      'Scan any code to find the location, customer and remaining quantity of this batch.',
+    '贴在货架横梁上。扫二维码 = 打开该库位的在库明细，':
+      'Stick on the shelf beam. Scanning the QR opens the stock detail of this location;',
+    '任何人不用问都能知道这一位放了什么。':
+      'everyone can see what is stored here without asking.',
+    '按库位顺序走，不要跳行。拣完在这一行打勾；':
+      'Follow the location order; do not skip rows. Tick each row after picking;',
+    '拣货单按库位顺序打印，拣完一行勾一行。':
+      'The pick list is printed by location; tick each row as you finish it.',
+
+    /* ---- 打印页补充：标题副标 / 表头 / 签字栏 ---- */
+    'LOAD SHEET / 装车发运单': 'LOAD SHEET',
+    'OUTBOUND ORDER / 出库单': 'OUTBOUND ORDER',
+    'PUTAWAY LIST / 上架单': 'PUTAWAY LIST',
+    'SHIPMENT / 装车发运单': 'SHIPMENT',
+    'VALUE-ADDED WORK ORDER / 增值服务作业单': 'VALUE-ADDED WORK ORDER',
+    'A 客户联 Customer copy': 'Customer copy',
+    '合计 TOTAL': 'TOTAL', '合计 Total': 'TOTAL',
+    '件数': 'Pcs', '行数': 'Lines', '中文品名': 'Chinese Name',
+    '品名 / Item': 'Item', '品名 Item': 'Item', '颜色/尺码': 'Color/Size',
+    '应拣 Qty': 'Picking Qty', '出库单 Order': 'Outbound Order',
+    '订单号 Order': 'Order No.', '客户参考 Customer Ref': 'Customer Ref',
+    '箱号 Carton': 'Carton No.', '申报品名 Description': 'Description',
+    '数量 Pcs': 'Qty', '体积 CBM': 'CBM', '原产地 Origin': 'Origin',
+    '完成 ✓': 'Done ✓', '上架 ✓': 'Putaway ✓', '核对 ✓': 'Check ✓',
+    '完成数量 Done qty': 'Done Qty', '不良数量 Defect qty': 'Defect Qty',
+    '不良类型 Defect type': 'Defect Type', '完工库位 Location': 'Completion Location',
+    '作业步骤 / Steps': 'Steps', '结果登记 / Result': 'Result', '作业指示 / Instruction': 'Instruction',
+    '步骤 Step': 'Steps', '备注 Remark': 'Remark',
+    '开箱，取出货品': 'Open the carton and take out the goods',
+    '封条号 SEAL NO.': 'Seal No.', '柜号 CONTAINER NO.': 'Container No.',
+    '装车人 Loader': 'Loader', '仓库主管 Supervisor': 'Supervisor', '离场时间 Time': 'Departure Time',
+    '作业人 Operator': 'Operator', '复核 Checker': 'Checker',
+    '制单 Issued by': 'Issued by', '制单 Prepared by': 'Prepared by',
+    '仓库 Warehouse': 'Warehouse', '签收 Received by': 'Received by',
+    '日期 Date': 'Date', '仓库经手 Warehouse': 'Warehouse Handler',
+    '司机 Driver': 'Driver', '客户/收货 Received': 'Received by',
+    '拣货人 Picker': 'Picker', '时间 Time': 'Time',
+    '海运 Sea': 'Sea', '空运 Air': 'Air', '铁路 Rail': 'Rail', '陆运 Road': 'Road', '快递 Courier': 'Courier',
+    '这张 ASN 没有明细': 'This ASN has no lines',
+    '客户原文如上': 'Customer text as above',
+    '找不到这张入库单': 'Inbound order not found',
+    '找不到这张 ASN': 'ASN not found',
+    '找不到这张工单': 'Work order not found',
+    '找不到这个波次': 'Batch not found',
+
+    /* ---- 打印页长说明（整句） ---- */
+    '司机到场核对柜号、封条号与件数后再签字；封条号一旦撕毁需重新报关，务必现场确认。':
+      'Check the container no., seal no. and piece count on site before signing; a broken seal requires re-customs clearance, so confirm on site.',
+    '按库位顺序走，不要跳行。拣完在这一行打勾；数量不符不要自己改，先在扫码工作站登记差异再叫主管。':
+      'Follow the location order and do not skip rows. Tick each row after picking; if the quantity does not match, do not change it yourself—record the discrepancy at the scan station and call the supervisor.',
+    '未发数量为当前库存不足的部分；后续到货后可继续按本单发货，原订单不会自动作废。':
+      'Unshipped qty is the part currently short of stock; it can be shipped from this order after the next arrival, and the original order is not auto-voided.',
+    '每个 SKU 一张：收货点数时贴在这一批货的外箱/吊牌上，上架扫码就知道这批是哪个 ASN 来的。':
+      'One label per SKU: stick it on the carton/tag during receiving; scanning at putaway shows which ASN this batch came from.',
+    '箱号规则：优先按「外箱清单」的箱规拆箱；没有箱规资料的 SKU 按每行一箱展示，实际装箱后请在系统里补外箱条码。净重/体积按商品主数据的单件值累加。':
+      'Carton rule: split by the carton spec in the packing list first; SKUs without spec are shown one carton per row. Add the carton barcode in the system after packing. N.W./CBM are summed from the item master per-unit values.',
+    '装车时按「出库单 + SKU」逐项点件，点完打勾；本单为分批发运，未发数量仍保留在原出库单中。':
+      'Count each item by outbound order + SKU at loading and tick when done; this is a partial shipment, and unshipped qty remains on the original outbound order.',
+    '贴在货架横梁上。扫二维码 = 打开该库位的在库明细，任何人不用问都能知道这一位放了什么。':
+      'Stick on the shelf beam. Scanning the QR opens the stock detail of this location, so anyone can see what is stored here without asking.',
+    '作业前先核对外箱与工单对象是否一致；开箱作业时发现封条已破损，先拍照留证再动货。不良品必须进「不良库存」，不得直接混回良品。':
+      'Before work, verify the carton matches the work order target; if the seal is broken during opening, take photos before moving goods. Defects must go to defect stock and must not be mixed back with good stock.'
+  };
+
+  /* ---------------- 参数化句子规则（整节点匹配） ---------------- */
+  var RULES = [
+    [/^(\d+) 个批次本月清零$/, function (m) { return m[1] + ' batches cleared this month'; }],
+    [/^(\d+) 个批次还在库$/, function (m) { return m[1] + ' batches still on hand'; }],
+    [/^另有 (\d+) 行有差异$/, function (m) { return m[1] + ' lines with discrepancies'; }],
+    [/^另有 (\d+) 件待确认$/, function (m) { return m[1] + ' more pcs pending confirmation'; }],
+    [/^(\d+) 色 × (\d+) 码 · 在库合计 ([\d,]+)$/,
+      function (m) { return m[1] + ' colors × ' + m[2] + ' sizes · On hand ' + m[3]; }],
+    [/^(\d+) 行 · 实收 ([\d,]+)\s*(件)?$/, function (m) { return m[1] + ' lines · Received ' + m[2] + ' pcs'; }],
+    [/^(\d+) 单 ·\s*$/, function (m) { return m[1] + ' orders ·'; }],
+    [/^出清\s+(.*)$/, function (m) { return 'Cleared ' + m[1]; }],
+    [/^([一-鿿A-Za-z/]+) \*$/, function (m) { return (CN[m[1]] || m[1]) + ' *'; }],
+    [/^(管理员|财务|仓务员)\s+(.+)$/, function (m) {
+      var role = { '管理员': 'Administrator', '财务': 'Finance', '仓务员': 'Operator' }[m[1]];
+      var rest = m[2].trim();
+      if (/^(Admin|Finance|Operator)$/i.test(rest)) return role;
+      return role + ' ' + rest;
+    }],
+    [/^演示账号：(.*?)财务账号：(.*)$/, function (m) {
+      return 'Demo accounts: ' + m[1].trim() + '   Finance: ' + m[2].trim();
+    }],
+    [/^入账 ([\d,]+)（其余待确认）$/, function (m) { return 'Posted ' + m[1] + ' (rest pending)'; }],
+    [/^差异 ([\d,]+)$/, function (m) { return 'Diff ' + m[1]; }],
+    [/^待确认 ([\d,]+)$/, function (m) { return 'Pending ' + m[1]; }],
+    [/^未匹配 ([\d,]+)$/, function (m) { return 'Unmatched ' + m[1]; }],
+    [/^合计 ([\d,]+) 行$/, function (m) { return 'Total ' + m[1] + ' lines'; }],
+    [/^合计 ([\d,]+) 件$/, function (m) { return 'Total ' + m[1] + ' pcs'; }],
+    [/^(\d+) 天$/, function (m) { return m[1] + ' days'; }],
+    [/^停留 (\d+) 天$/, function (m) { return 'Stayed ' + m[1] + ' days'; }],
+    [/^到货 (\d{4}-\d{2}-\d{2})$/, function (m) { return 'Arrived ' + m[1]; }],
+    [/^出清 (\d{4}-\d{2}-\d{2})$/, function (m) { return 'Cleared ' + m[1]; }],
+    [/^客户要求：(.*)$/, function (m) { return 'Customer request: ' + (translate(m[1]) || m[1]); }],
+    [/^缺口原因：(.*)$/, function (m) { return 'Shortage reason: ' + (translate(m[1]) || m[1]); }],
+    [/^依据：(.*)$/, function (m) { return 'Basis: ' + (translate(m[1]) || m[1]); }],
+    [/^第 (\d+) 列$/, function (m) { return 'Column ' + m[1]; }],
+    [/^精准 (\d+)$/, function (m) { return 'Exact ' + m[1]; }],
+    [/^模糊 (\d+)$/, function (m) { return 'Fuzzy ' + m[1]; }],
+    [/^(\d+) 单 · ([\d,]+) 件$/, function (m) { return m[1] + ' orders · ' + m[2] + ' pcs'; }],
+    [/^(.+?) · 未发 ([\d,]+)$/, function (m) { return m[1] + ' · Unshipped ' + m[2]; }],
+    [/^入库单 (.*)$/, function (m) { return 'Inbound ' + m[1]; }],
+    [/^出库单 (.*)$/, function (m) { return 'Outbound ' + m[1]; }],
+    [/^发运单 (.*)$/, function (m) { return 'Shipment ' + m[1]; }],
+    [/^已加入 (\d+) 行明细$/, function (m) { return 'Added ' + m[1] + ' line(s)'; }],
+    [/^未找到该款式：(.*)$/, function (m) { return 'Style not found: ' + m[1]; }],
+    [/^客户\s+(.+)$/, function (m) { return 'Customer ' + m[1]; }],
+    [/^(\d+) 件$/, function (m) { return m[1] + ' pcs'; }],
+    [/^(\d+) 个库位$/, function (m) { return m[1] + ' locations'; }],
+    [/^(\d+) 张$/, function (m) { return m[1] + ' labels'; }],
+    [/^(\d+) 个批次$/, function (m) { return m[1] + ' batches'; }],
+    /* 打印页参数化 */
+    [/^(到货日|发运日|打印时间)\s+(.*)$/, function (m) {
+      return ({ '到货日': 'Arrival Date', '发运日': 'Ship Date', '打印时间': 'Printed' })[m[1]] + ' ' + m[2];
+    }],
+    [/^供应商 (.+?) ｜ 客户 (.+?) ｜ 柜号 (.+?) ｜ B\/L (.+?) ｜ ETA (.+)$/,
+      function (m) { return 'Supplier ' + m[1] + ' | Customer ' + m[2] + ' | Container ' + m[3] + ' | B/L ' + m[4] + ' | ETA ' + m[5]; }],
+    [/^SKU (.+?) · 在库 (.+)$/, function (m) { return 'SKU ' + m[1] + ' · On hand ' + m[2]; }],
+    [/^订单备注：(.*)$/, function (m) { return 'Order remark: ' + m[1]; }],
+    [/^备注：(.*)$/, function (m) { return 'Remark: ' + m[1]; }],
+    [/^▸ (.+?)　（该库位 (\d+) 行 \/ (\d+) 件）$/,
+      function (m) { return '▸ ' + m[1] + ' (' + m[2] + ' lines / ' + m[3] + ' pcs)'; }],
+    [/^应收\s+([\d,]+)\s*件$/, function (m) { return 'Expected ' + m[1] + ' pcs'; }],
+    [/^\[未匹配\]\s*(.*)$/, function (m) { return '[Unmatched] ' + m[1]; }],
+    [/^计费口径：[\s\S]*?结算归属月为出清日所在月份。$/,
+      function () {
+        return 'Billing starts on the arrival date with no free period; the storage fee is the one-time batch total entered at inbound, independent of pcs, value or storage duration. Billing ends on the day the batch is fully cleared; the settlement month is the clearance month.';
+      }]
+  ];
+
+  /* 前导符号（emoji / 箭头 / 全角加号 / 序号等）剥离后再查词典 */
+  var LEAD = /^([^一-鿿A-Za-z0-9]+)([一-鿿].*)$/;
+
+  function translate(raw) {
+    if (raw == null) return null;
+    var t = String(raw).trim();
+    if (!t || !/[一-鿿]/.test(t)) return null;
+    // 匹配时把内部连续空白（含换行/缩进）压成单空格，避免模板换行导致整句失配
+    var flat = t.replace(/\s+/g, ' ');
+    if (CN[flat] != null) return CN[flat];
+    for (var i = 0; i < RULES.length; i++) {
+      var m = flat.match(RULES[i][0]);
+      if (m) return RULES[i][1](m);
+    }
+    var lm = flat.match(LEAD);
+    if (lm) {
+      var rest = lm[2];
+      if (CN[rest] != null) return lm[1] + CN[rest];
+      for (var j = 0; j < RULES.length; j++) {
+        var rm = rest.match(RULES[j][0]);
+        if (rm) return lm[1] + RULES[j][1](rm);
+      }
+    }
+    return null;
+  }
+
+  /* ---------------- DOM 遍历 ---------------- */
+  var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, NOSCRIPT: 1 };
+  var applying = false;
+
+  function translateAttr(el, attr) {
+    var v = el.getAttribute(attr);
+    if (v == null) return;
+    var nv = translate(v);
+    if (nv != null && nv !== v) el.setAttribute(attr, nv);
+  }
+
+  function applyEn(root) {
+    if (!EN || applying) return;
+    applying = true;
+    try {
+      var scope = root && root.nodeType === 1 ? root : document.body;
+      if (!scope) return;
+      var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+        acceptNode: function (n) {
+          var p = n.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          if (SKIP_TAGS[p.tagName]) return NodeFilter.FILTER_REJECT;
+          if (p.classList && (p.classList.contains('no-i18n') || p.closest('.no-i18n')))
+            return NodeFilter.FILTER_REJECT;
+          if (p.closest('[data-act="setLang"]')) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      var nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      nodes.forEach(function (n) {
+        var v = n.nodeValue;
+        var nv = translate(v);
+        if (nv != null) n.nodeValue = v.replace(v.trim(), nv);
+      });
+      scope.querySelectorAll('[placeholder]').forEach(function (el) { translateAttr(el, 'placeholder'); });
+      scope.querySelectorAll('[title]').forEach(function (el) { translateAttr(el, 'title'); });
+      scope.querySelectorAll('[aria-label]').forEach(function (el) { translateAttr(el, 'aria-label'); });
+      if (document.title) {
+        var tt = translate(document.title);
+        if (tt) document.title = tt;
+      }
+    } finally {
+      applying = false;
+    }
+  }
+
+  /* 动态渲染（抽屉 / 表格 / 弹窗）后自动补翻 */
+  var timer = null;
+  var observer = new MutationObserver(function () {
+    if (!EN) return;
+    clearTimeout(timer);
+    timer = setTimeout(function () { applyEn(document.body); }, 12);
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+
+  function boot() {
+    applyEn(document.body);
+    setTimeout(function () { applyEn(document.body); }, 300);
+  }
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  /* ---------------- 包装 toast / confirm / prompt ---------------- */
+  function trMsg(msg) {
+    if (msg == null) return msg;
+    var out = translate(String(msg));
+    return out != null ? out : msg;
+  }
+  if (typeof window.toast === 'function') {
+    var _toast = window.toast;
+    window.toast = function (msg, kind) { return _toast(trMsg(msg), kind); };
+  }
+  if (typeof window.confirm === 'function') {
+    var _confirm = window.confirm;
+    window.confirm = function (msg) { return _confirm(trMsg(msg)); };
+  }
+  if (typeof window.prompt === 'function') {
+    var _prompt = window.prompt;
+    window.prompt = function (msg, def) { return _prompt(trMsg(msg), def); };
+  }
+
+  /* 打印页在自动打印前可手动调用一次 */
+  window.__v3Apply = function () { applyEn(document.body); };
+  window.__v3Translate = translate;
+})();

@@ -1031,18 +1031,21 @@ Cotton Tee	Navy	L	5"></textarea>
   /* ---------------- 菜单：办公室版精简 ---------------- */
   MENU.length = 0;
   MENU.push(
-    { key: 'master', label: '主数据', icon: '🗂', items: [{ k: 'item', t: '商品' }, { k: 'location', t: '库位' }] },
-    { key: 'inbound', label: '入库', icon: '📥', items: [{ k: 'asn', t: '入库单' }] },
-    { key: 'outbound', label: '出库', icon: '📤', items: [{ k: 'order', t: '出库单' }, { k: 'ship', t: '发运单' }] },
-    { key: 'inventory', label: '库存', icon: '📦', items: [{ k: 'invq', t: '库存查询' }, { k: 'invlog', t: '库存流水' }, { k: 'stocktake', t: '盘点' }, { k: 'qc', t: '货品检验' }, { k: 'defect', t: '不良品' }] },
-    { key: 'vas', label: '增值服务', icon: '🔧', items: [{ k: 'vas', t: '换吊牌 / 换包装' }] },
-    { key: 'money', label: '结算', icon: '💰', items: [{ k: 'settle', t: '仓储费结算' }, { k: 'export', t: '导出任务' }] },
-    { key: 'system', label: '系统', icon: '⚙', items: [{ k: 'users', t: '用户' }, { k: 'audit', t: '操作日志' }, { k: 'lookup', t: '扫码查询' }] },
+    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'location', t: '库位', te: 'Locations' }] },
+    { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }] },
+    { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }, { k: 'ship', t: '发运单', te: 'Shipments' }] },
+    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
+    { key: 'vas', label: '增值服务', ge: 'Value-Added', icon: '🔧', items: [{ k: 'vas', t: '换吊牌 / 换包装', te: 'Re-tag / Re-pack' }] },
+    { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出任务', te: 'Export Tasks' }] },
+    { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
   );
   TITLES.ship = '发运单';
   TITLES.asn = '入库单';
   TITLES.order = '出库单';
   TITLES.settle = '仓储费结算';
+  // 英文页签标题（paintTabs 直接使用）
+  TITLES.ship_en = 'Shipments'; TITLES.asn_en = 'Inbound Orders';
+  TITLES.order_en = 'Outbound Orders'; TITLES.settle_en = 'Storage Settlement';
   RO_PAGES.add('ship');
 
   window.V3SHIP = { shipDetail, pageShipList, pageSettle, openImport };

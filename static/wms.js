@@ -315,14 +315,18 @@ const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC C
 
 function renderMenu() {
   const q = ($('#menuSearch').value || '').toLowerCase();
+  const en = (localStorage.getItem('wms_lang') === 'en');
+  // V3 菜单是中文源，英文模式优先用 te；搜索同时匹配中英文
+  const ml = i => (en && i.te) ? i.te : i.t;
   let h = `<div class="mgroup open"><div class="msub" style="display:block;margin:0 0 4px"><a href="#" data-go="home" class="${S.cur === 'home' ? 'active' : ''}"><span style="margin-right:8px">📊</span>Home</a></div></div>`;
   h += MENU.map(g => {
-    const items = g.items.filter(i => (!q || i.t.toLowerCase().includes(q)) && (!isRO() || RO_PAGES.has(i.k)));
+    const items = g.items.filter(i => (!q || ml(i).toLowerCase().includes(q) || i.t.toLowerCase().includes(q)) && (!isRO() || RO_PAGES.has(i.k)));
     if (!items.length) return '';
     const open = S.open.has(g.key) || q;
+    const gl = (en && g.ge) ? g.ge : g.label;
     return `<div class="mgroup ${open ? 'open' : ''}" data-g="${g.key}">
-      <div class="mhead"><span class="ic">${g.icon}</span>${g.label}<span class="arw">▶</span></div>
-      <div class="msub">${items.map(i => `<a href="#" data-go="${i.k}" class="${S.cur === i.k ? 'active' : ''}">${i.t}</a>`).join('')}</div>
+      <div class="mhead"><span class="ic">${g.icon}</span>${gl}<span class="arw">▶</span></div>
+      <div class="msub">${items.map(i => `<a href="#" data-go="${i.k}" class="${S.cur === i.k ? 'active' : ''}">${ml(i)}</a>`).join('')}</div>
     </div>`;
   }).join('');
   $('#menu').innerHTML = h;
@@ -338,8 +342,10 @@ $('#collapseBtn').addEventListener('click', () => {
 
 /* ---------------- tabs ---------------- */
 function paintTabs() {
+  const en = (localStorage.getItem('wms_lang') === 'en');
+  const titleOf = t => (en && TITLES[t + '_en']) ? TITLES[t + '_en'] : TITLES[t];
   $('#tabs').innerHTML = S.tabs.map(t => `<div class="tab ${t === S.cur ? 'active' : ''}" data-tab="${t}">
-      ${TITLES[t]}<span class="x" data-close="${t}">✕</span></div>`).join('');
+      ${titleOf(t)}<span class="x" data-close="${t}">✕</span></div>`).join('');
 }
 function go(k, keep) {
   if (k === 'scan') { window.open('/w', '_blank'); return; }
@@ -516,7 +522,8 @@ function readFilters() {
 function filt(rows, q, spec) {
   let out = rows.filter(r => spec.every(([field, test]) => {
     const v = q[field];
-    if (!v || v.startsWith('All') || v === '') return true;
+    // “全部 / All / - All -” 都是不筛选的占位值（中英文两种界面都可能出现）
+    if (!v || v === '' || v.startsWith('All') || v.includes('All') || v.includes('全部')) return true;
     return test(r, v);
   }));
   if (q.from) out = out.filter(r => (r.created_at || '') >= q.from);
@@ -1833,16 +1840,17 @@ const ACT = {
   userMenu: (el) => {
     const m = document.createElement('div');
     m.className = 'kmenu usermenu';
+    const cur = (localStorage.getItem('wms_lang') || 'zh');
     m.innerHTML = `
-      <div class="umi" data-act="umUsers"><span>👤</span>用户中心<span class="um-en">User center</span></div>
-      <div class="umi" data-act="umAnn"><span>📢</span>我的公告<span class="um-en">My requests</span></div>
-      <div class="umi" data-act="umExport"><span>⭳</span>导出中心<span class="um-en">Export center</span></div>
-      <div class="umi has-sub" data-act="umLang"><span>🌐</span>语言<span class="um-en">Language</span><span class="ar">›</span></div>
+      <div class="umi" data-act="umUsers"><span>👤</span>用户中心<span class="um-en no-i18n">User center</span></div>
+      <div class="umi" data-act="umAnn"><span>📢</span>我的公告<span class="um-en no-i18n">My requests</span></div>
+      <div class="umi" data-act="umExport"><span>⭳</span>导出中心<span class="um-en no-i18n">Export center</span></div>
+      <div class="umi has-sub" data-act="umLang"><span>🌐</span>语言<span class="um-en no-i18n">Language</span><span class="ar">›</span></div>
       <div class="usub hidden">
-        <div class="umi" data-act="setLang" data-v="zh">✓ 中文</div>
-        <div class="umi" data-act="setLang" data-v="en">English</div>
+        <div class="umi no-i18n" data-act="setLang" data-v="zh">${cur === 'zh' ? '✓ ' : ''}中文</div>
+        <div class="umi no-i18n" data-act="setLang" data-v="en">${cur === 'en' ? '✓ ' : ''}English</div>
       </div>
-      <div class="umi" data-act="umOut"><span>⏻</span>退出<span class="um-en">Sign out</span></div>`;
+      <div class="umi" data-act="umOut"><span>⏻</span>退出<span class="um-en no-i18n">Sign out</span></div>`;
     document.body.appendChild(m);
     const r = el.getBoundingClientRect();
     m.style.top = (r.bottom + 8) + 'px';

@@ -83,14 +83,19 @@ tfoot td{font-weight:700;background:#f8fafc}
 
 
 def page(title, body, auto=False):
+    # 打印页与主应用共用同一套中英文词典；en 模式下由 v3_i18n.js 翻译静态文案。
+    # 脚本在 head 同步加载，自动打印前再强制翻译一次，避免时序问题。
+    auto_js = ("<script>window.addEventListener('load',function(){"
+               "if(window.__v3Apply)window.__v3Apply();"
+               "setTimeout(function(){window.print()},350);});</script>") if auto else ""
     return """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>%s</title><style>%s</style></head><body>
+<title>%s</title><style>%s</style>
+<script src="/static/v3_i18n.js"></script></head><body>
 %s
 <div class="toolbar"><button onclick="window.print()">🖨 打印 / 保存 PDF</button>
 <button class="ghost" onclick="window.close()">关闭</button></div>
-%s</body></html>""" % (e(title), BASE_CSS, body,
-                       "<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},350)})</script>" if auto else "")
+%s</body></html>""" % (e(title), BASE_CSS, body, auto_js)
 
 
 def _head(cn, en, right_html=""):
