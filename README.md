@@ -1,3 +1,14 @@
+---
+title: 云端仓库出入货管理系统
+emoji: "📦"
+colorFrom: indigo
+colorTo: blue
+sdk: docker
+app_port: 8000
+pinned: false
+short_description: 外贸服装中转仓 WMS 演示
+---
+
 # 云端仓库出入货管理系统 · 基础 Demo
 
 FYP 前期可运行 Demo：**登录 + 商品 + 入库 + 出库 + 库存看板 + 库存流水 + 二维码 / 摄像头扫码 + 中英文切换**
