@@ -19,4 +19,5 @@ ENV WMS_DB=/app/data/warehouse.db
 
 EXPOSE 8000
 
-CMD ["python3", "app.py"]
+# 启动前按需铺演示数据（WMS_AUTOSEED=1 且库为空时），随后正常启动服务
+CMD ["sh", "-c", "python3 bootstrap_demo.py && exec python3 app.py"]
