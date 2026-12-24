@@ -373,3 +373,116 @@ def vas_sheet(v, title="增值作业单"):
                 '<div>日期 Date</div></div>')
     body.append("</div>")
     return page(title, "".join(body))
+
+
+# ---------------------------------------------------------------- 出库单 / 发运单 / 上架单
+def order_sheet(o, items, title="出库单"):
+    """o: 订单行；items: [{sku,name,color,size,qty,shipped,remain,remark}]"""
+    tq = sum(int(i.get("qty") or 0) for i in items)
+    ts = sum(int(i.get("shipped") or 0) for i in items)
+    body = ['<div class="sheet">']
+    body.append(_head(title, "OUTBOUND ORDER / 出库单",
+                      "<b>%s</b><br>A 客户联 Customer copy" % e(o.get("no") or "-")))
+    body.append(_meta([
+        ("客户 / Customer", o.get("customer")), ("客户单号 / Customer ref", o.get("customer_ref")),
+        ("下单日 / Order date", (o.get("created_at") or "")[:10]),
+        ("要求交期 / Due", o.get("due_date")),
+        ("目的地 / Destination", o.get("dest_country")), ("贸易条款 / Incoterm", o.get("incoterm")),
+        ("状态 / Status", o.get("status")), ("发运日 / Shipped", o.get("ship_date")),
+    ]))
+    body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'
+                '<th>SKU</th><th>品名 / Item</th><th style="width:24mm">颜色/尺码</th>'
+                '<th class="num" style="width:16mm">订购</th><th class="num" style="width:16mm">已发</th>'
+                '<th class="num" style="width:16mm">未发</th><th style="width:40mm">备注</th></tr></thead><tbody>')
+    for i, it in enumerate(items, 1):
+        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="num">%s</td>'
+                    '<td class="num">%s</td><td class="num">%s</td><td>%s</td></tr>' % (
+                        i, e(it.get("sku") or "-"), e(it.get("name") or "-"),
+                        e(" / ".join([x for x in [it.get("color"), it.get("size")] if x]) or "-"),
+                        it.get("qty") or 0, it.get("shipped") or 0, it.get("remain") or 0,
+                        e(it.get("remark") or "")))
+    body.append('</tbody><tfoot><tr><td colspan="4">合计 Total</td><td class="num">%d</td>'
+                '<td class="num">%d</td><td class="num">%d</td><td></td></tr></tfoot></table>' % (
+                    tq, ts, tq - ts))
+    if o.get("remark"):
+        body.append('<div class="note">订单备注：%s</div>' % e(o["remark"]))
+    body.append('<div class="note">未发数量是暂时没库存的部分，货到了会按这张单继续发，不会作废。</div>')
+    body.append('<div class="sign"><div>制单 Issued by</div><div>仓库 Warehouse</div>'
+                '<div>签收 Received by</div><div>日期 Date</div></div>')
+    body.append("</div>")
+    return page(title, "".join(body))
+
+
+MODE_CN = {"sea": "海运 Sea", "air": "空运 Air", "rail": "铁路 Rail",
+           "road": "陆运 Road", "courier": "快递 Courier"}
+
+
+def shipment_sheet(s, items, title="发运单"):
+    """s: 发运单行；items: [{order_no,sku,name,color,size,qty}]"""
+    mode = (s.get("mode") or "sea").strip()
+    total = sum(int(i.get("qty") or 0) for i in items)
+    body = ['<div class="sheet">']
+    body.append(_head(title, "SHIPMENT / 装车发运单",
+                      "<b>%s</b><br>发运日 %s" % (e(s.get("no") or "-"), e(s.get("ship_date") or "-"))))
+    body.append(_meta([
+        ("客户 / Customer", s.get("customer")),
+        ("运输方式 / Mode", MODE_CN.get(mode, mode)),
+        ("承运商 / Carrier", s.get("carrier")),
+        ("主运单号 / B/L · AWB", s.get("doc_no")),
+        ("柜号 / Container", s.get("container_no")),
+        ("封条号 / Seal", s.get("seal_no")),
+        ("船名航次 / Vessel", s.get("vessel_voyage")),
+        ("航班 / Flight", s.get("flight_no")),
+        ("车牌 / Plate", s.get("plate_no")),
+        ("司机 / Driver", s.get("driver")),
+        ("目的地 / Dest", s.get("dest")),
+        ("总件数 / Total pcs", total),
+    ]))
+    body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'
+                '<th style="width:26mm">出库单 Order</th><th>SKU</th><th>品名 / Item</th>'
+                '<th style="width:24mm">颜色/尺码</th><th class="num" style="width:18mm">件数</th>'
+                '<th style="width:26mm">核对 ✓</th></tr></thead><tbody>')
+    for i, it in enumerate(items, 1):
+        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>'
+                    '<td class="num"><b>%s</b></td><td></td></tr>' % (
+                        i, e(it.get("order_no") or "-"), e(it.get("sku") or "-"), e(it.get("name") or "-"),
+                        e(" / ".join([x for x in [it.get("color"), it.get("size")] if x]) or "-"),
+                        it.get("qty") or 0))
+    body.append('</tbody><tfoot><tr><td colspan="5">合计 Total</td><td class="num">%d</td>'
+                '<td></td></tr></tfoot></table>' % total)
+    if s.get("remark"):
+        body.append('<div class="note">备注：%s</div>' % e(s["remark"]))
+    body.append('<div class="note">装车时按「出库单 + SKU」逐项点件，点完打勾；'
+                '本单是一次发运，不等于订单全部发完，剩余数量在出库单上继续挂着。</div>')
+    body.append('<div class="sign"><div>仓库经手 Warehouse</div><div>司机 Driver</div>'
+                '<div>客户/收货 Received</div><div>日期 Date</div></div>')
+    body.append("</div>")
+    return page(title, "".join(body))
+
+
+def putaway_sheet(a, items, title="上架单"):
+    """a: 入库单；items: [{sku,name,color,size,qty,location,remark}]"""
+    body = ['<div class="sheet">']
+    body.append(_head(title, "PUTAWAY LIST / 上架单",
+                      "<b>%s</b><br>到货日 %s" % (e(a.get("no") or "-"), e(a.get("arrived_date") or "-"))))
+    body.append(_meta([
+        ("客户 / Customer", a.get("customer")), ("供应商 / Supplier", a.get("supplier")),
+        ("柜号 / Container", a.get("container_no")), ("B/L", a.get("bl_no")),
+        ("贸易方式 / Trade mode", a.get("trade_mode")),
+        ("总件数 / Total pcs", sum(int(i.get("qty") or 0) for i in items)),
+    ]))
+    body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'
+                '<th>SKU</th><th>品名 / Item</th><th style="width:24mm">颜色/尺码</th>'
+                '<th class="num" style="width:16mm">件数</th><th style="width:28mm">库位</th>'
+                '<th style="width:22mm">上架 ✓</th><th style="width:32mm">备注</th></tr></thead><tbody>')
+    for i, it in enumerate(items, 1):
+        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="num"><b>%s</b></td>'
+                    '<td>%s</td><td></td><td>%s</td></tr>' % (
+                        i, e(it.get("sku") or "-"), e(it.get("name") or "-"),
+                        e(" / ".join([x for x in [it.get("color"), it.get("size")] if x]) or "-"),
+                        it.get("qty") or 0, e(it.get("location") or "-"), e(it.get("remark") or "")))
+    body.append('</tbody></table>')
+    body.append('<div class="sign"><div>作业人 Operator</div><div>复核 Checker</div>'
+                '<div>日期 Date</div></div>')
+    body.append("</div>")
+    return page(title, "".join(body))

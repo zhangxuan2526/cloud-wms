@@ -53,7 +53,6 @@ function isAdmin() {
 }
 
 function showApp(user) {
-  if (user && user.role !== 'admin') { location.href = '/w'; return; }
   state.user = user;
   updateWhoami();
   $('#loginScreen').classList.add('hidden');
@@ -66,7 +65,6 @@ $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const r = await api('/api/login', { method: 'POST', body: { username: $('#username').value, password: $('#password').value } });
   if (!r.ok) return toast(r.error || t('toast.loginFail'), 'err');
-  if (r.user.role !== 'admin') { location.href = '/w'; return; }
   showApp(r.user);
 });
 

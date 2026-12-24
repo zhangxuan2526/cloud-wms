@@ -361,3 +361,75 @@ table.wt{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px}
 .wt tbody tr.row-critical td{background:#fef2f2}
 .wt tbody tr.row-urgent td:first-child{box-shadow:inset 3px 0 0 #f59e0b}
 .wt tbody tr.row-critical td:first-child{box-shadow:inset 3px 0 0 #dc2626}
+
+/* ================= V3 办公室版 ================= */
+.f2{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
+.f2 .field{margin:0}
+.sec-t{font-weight:700;font-size:13px;color:#0f172a;margin:18px 0 9px;padding-bottom:6px;border-bottom:1px solid #eef2f7}
+.mx-sub{font-weight:400;font-size:11.5px;color:#94a3b8;margin-left:6px}
+.mx-hint{font-size:12px;color:#94a3b8;padding:10px 12px;background:#f8fafc;border-radius:8px;line-height:1.7}
+.mx-scroll{overflow:auto;max-width:100%;border:1px solid #e6ebf3;border-radius:9px}
+table.mx{border-collapse:separate;border-spacing:0;font-size:12px;min-width:100%}
+table.mx th,table.mx td{border-bottom:1px solid #eef2f7;border-right:1px solid #eef2f7;padding:3px;text-align:center}
+table.mx thead th{background:#f8fafc;font-weight:600;color:#334155;padding:7px 4px;position:sticky;top:0;z-index:2}
+table.mx .mx-corner{text-align:left;padding-left:10px;min-width:104px;position:sticky;left:0;z-index:3;background:#f8fafc}
+table.mx .mx-color{text-align:left;padding:0 10px;font-weight:600;color:#1e293b;background:#fcfdff;
+  position:sticky;left:0;z-index:1;white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+table.mx .mx-in{width:100%;min-width:56px;height:29px;border:1px solid transparent;border-radius:5px;
+  text-align:center;font-size:12.5px;background:transparent}
+table.mx .mx-in:hover{background:#f8fafc}
+table.mx .mx-in:focus{outline:none;background:#fff;border-color:#6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.15)}
+table.mx .mx-oh{font-size:9.5px;color:#b6c0ce;line-height:1;padding-bottom:3px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;max-width:90px;margin:0 auto}
+table.mx .mx-na{color:#dfe5ee}
+table.mx .mx-tot{background:#f8fafc;font-weight:600;color:#334155;padding:0 8px;white-space:nowrap}
+.mx-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px;font-size:11.5px;color:#94a3b8}
+.mx-title{font-size:12.5px;font-weight:600;color:#0f172a;margin:9px 0 8px}
+.pick-row{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.pick-row input,.pick-row select{height:32px;border:1px solid #d9e0ea;border-radius:7px;padding:0 9px;font-size:12.5px;background:#fff}
+table.lines{width:100%;border-collapse:collapse;font-size:12px;margin-top:4px}
+table.lines th{background:#f8fafc;font-weight:600;color:#334155;padding:7px 8px;text-align:left;border-bottom:1px solid #e6ebf3;white-space:nowrap}
+table.lines td{padding:6px 8px;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+table.lines tfoot td{background:#fcfdff;font-weight:600;color:#334155}
+table.lines input,table.lines select{height:27px;border:1px solid #e2e8f0;border-radius:5px;padding:0 6px;font-size:12px;background:#fff}
+table.lines td.warn,td.num.warn{color:#c2410c;font-weight:700}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#334155}
+.xmini{border:none;background:none;color:#cbd5e1;cursor:pointer;font-size:13px;padding:2px 5px;border-radius:5px}
+.xmini:hover{background:#fee2e2;color:#dc2626}
+.kv2{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:#eef2f7;border:1px solid #eef2f7;border-radius:9px;overflow:hidden}
+.kv2>div{background:#fff;padding:9px 11px;font-size:12px;display:flex;flex-direction:column;gap:3px}
+.kv2>div>span{color:#94a3b8;font-size:10.5px}
+.kv2>div>b{color:#0f172a;font-weight:600;font-size:12.5px}
+.tl{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+.tl>span{font-size:11.5px;color:#94a3b8;background:#f8fafc;border:1px solid #eef2f7;border-radius:20px;padding:4px 11px}
+.tl>span.on{background:#ecfdf5;border-color:#a7f3d0;color:#047857;font-weight:600}
+.due-late{color:#dc2626;font-weight:700}
+.ta{width:100%;border:1px solid #d9e0ea;border-radius:8px;padding:10px;font-size:12.5px;font-family:ui-monospace,Menlo,monospace;
+  line-height:1.6;resize:vertical;background:#fcfdff}
+.maprow{display:flex;gap:10px;flex-wrap:wrap}
+.maprow label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:#64748b}
+.maprow select{height:29px;border:1px solid #d9e0ea;border-radius:6px;font-size:12px;padding:0 7px;background:#fff}
+.impstat{display:flex;gap:8px;align-items:center;margin:4px 0 8px}
+table.lines tr.imp-ok td:first-child{border-left:3px solid #34d399}
+table.lines tr.imp-fuzzy td:first-child{border-left:3px solid #fbbf24}
+table.lines tr.imp-none td:first-child{border-left:3px solid #f87171}
+.kpi.amber .v{color:#b45309}
+.kpi.green .v{color:#047857}
+.mini{height:26px;padding:0 10px;font-size:11.5px;border-radius:6px}
+.btn-o.danger{border-color:#fecaca;color:#dc2626}
+.btn-o.danger:hover{background:#fef2f2}
+
+/* V3 抽屉加宽：单据明细列多，520px 挤成一团 */
+.drawer{width:min(940px,94vw)}
+.drawer .body{padding:18px 20px 26px}
+/* 明细表在窄屏可横向滚，不挤死 */
+.drawer .body>table.lines{display:block;overflow-x:auto;white-space:nowrap}
+.drawer .body>table.lines thead,.drawer .body>table.lines tbody{display:table;width:100%}
+.drawer .body>table.lines td.rm{white-space:normal;min-width:130px;max-width:220px}
+/* 矩阵格子看得出可填 */
+table.mx .mx-in{background:#fbfdff;border:1px solid #e8eef6}
+table.mx .mx-in:focus{background:#fff}
+/* KV 两列信息块在窄屏也稳 */
+@media (max-width:720px){.kv2{grid-template-columns:1fr}.f2{grid-template-columns:1fr}}
+/* 首页这类「多段小表」不要再撑满一屏，否则中间一大片空白 */
+.sec-t + .tablewrap{min-height:0;margin-bottom:2px}

@@ -443,6 +443,85 @@ def migrate(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_vas_order ON vas_orders(order_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_products_spu ON products(spu_id)")
+
+    # ================= 办公室版（V3）：发运单 / 批次费用 / 行备注 / 别名 =================
+    # 一张发运单 = 一次装车发运（一个柜 / 一辆车），可装多张出库单，但明细按订单分行，
+    # 不做汇总合并——出了事要能一眼看到是哪张单的哪批货。
+    conn.execute("""CREATE TABLE IF NOT EXISTS shipments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no TEXT UNIQUE,
+        customer_id INTEGER,
+        ship_date TEXT,
+        mode TEXT DEFAULT 'sea',
+        carrier TEXT,
+        doc_no TEXT,
+        container_no TEXT,
+        seal_no TEXT,
+        vessel_voyage TEXT,
+        flight_no TEXT,
+        plate_no TEXT,
+        driver TEXT,
+        dest TEXT,
+        remark TEXT,
+        status TEXT DEFAULT 'draft',
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        confirmed_at TEXT,
+        cancelled_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS shipment_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        shipment_id INTEGER NOT NULL,
+        order_id INTEGER,
+        product_id INTEGER,
+        sku TEXT,
+        qty INTEGER DEFAULT 0)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_shp_status ON shipments(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_shp_items ON shipment_items(shipment_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_shp_order ON shipment_items(order_id)")
+
+    # 入库单：到货日（计费起算）、一次性总价仓储费、清零日、撤销
+    a_c = _cols("asns")
+    for col, decl in [("arrived_date", "TEXT"), ("charge_usd", "REAL"), ("charge_note", "TEXT"),
+                      ("charge_closed_at", "TEXT"), ("voided_at", "TEXT"), ("void_reason", "TEXT")]:
+        if col not in a_c:
+            conn.execute("ALTER TABLE asns ADD COLUMN %s %s" % (col, decl))
+    # 入库行：备注 / 差异类型 / 差异说明 / 行状态（待客户确认、拒收）/ 已从该批出掉的件数
+    ai_c = _cols("asn_items")
+    for col, decl in [("remark", "TEXT"), ("diff_type", "TEXT"), ("diff_note", "TEXT"),
+                      ("line_status", "TEXT DEFAULT 'ok'"), ("shipped_qty", "INTEGER DEFAULT 0"),
+                      ("want_color", "TEXT"), ("want_size", "TEXT"), ("location", "TEXT")]:
+        if col not in ai_c:
+            conn.execute("ALTER TABLE asn_items ADD COLUMN %s %s" % (col, decl))
+    # 出库行：备注 / 客户原文（未匹配时保留）/ 缺口原因
+    oi_c = _cols("order_items")
+    for col, decl in [("remark", "TEXT"), ("raw_text", "TEXT"), ("short_reason", "TEXT"),
+                      ("line_status", "TEXT"), ("want_color", "TEXT"), ("want_size", "TEXT")]:
+        if col not in oi_c:
+            conn.execute("ALTER TABLE order_items ADD COLUMN %s %s" % (col, decl))
+    o_c = _cols("orders")
+    for col, decl in [("due_date", "TEXT"), ("voided_at", "TEXT"), ("void_reason", "TEXT"),
+                      ("ship_date", "TEXT")]:
+        if col not in o_c:
+            conn.execute("ALTER TABLE orders ADD COLUMN %s %s" % (col, decl))
+    # 客户商品别名：客户的写法 -> 系统 SKU。只记「人工确认过」的，系统自己从不推断。
+    conn.execute("""CREATE TABLE IF NOT EXISTS product_aliases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER,
+        alias TEXT NOT NULL,
+        product_id INTEGER NOT NULL,
+        source TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_alias_lookup ON product_aliases(customer_id, alias)")
+    # 导入列映射模板：同一个客户下次粘同样的表，表头自动对位
+    conn.execute("""CREATE TABLE IF NOT EXISTS import_profiles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER,
+        name TEXT,
+        header_map TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT)""")
     # 历史数据：每个没有 SPU 的商品，生成一个同名单规格 SPU
     rows = conn.execute("SELECT * FROM products WHERE spu_id IS NULL").fetchall()
     for r in rows:
@@ -789,6 +868,30 @@ MSG = {
         "saved": "已保存",
         "inbound_ok": "入库成功：{name} {qty}，库存 {before} → {after}",
         "outbound_ok": "出库成功：{name} {qty}，库存 {before} → {after}",
+        # ---- 办公室版 V3 ----
+        "asn_created": "入库单 {no} 已建，{lines} 行 / {qty} 件已入账",
+        "asn_empty": "至少要有一行数量大于 0",
+        "asn_voided": "入库单 {no} 已作废，{qty} 件库存已冲回",
+        "asn_void_has_ship": "这批货已经发出 {qty} 件，不能再作废整单",
+        "asn_arrived_required": "请填到货日",
+        "charge_saved": "仓储费已记录：{usd} USD",
+        "charge_closed": "批次 {no} 已全部出清，{date} 停止计费",
+        "order_created": "出库单 {no} 已建，{lines} 行 / {qty} 件（其中 {short} 件暂无库存，已挂未发）",
+        "order_voided": "出库单 {no} 已作废",
+        "order_void_has_ship": "这张单已经发过货，不能作废",
+        "ship_created": "发运单 {no} 已建（草稿），核对后点确认发运",
+        "ship_confirmed": "发运单 {no} 已确认：{qty} 件出库，{short} 件因库存不足挂未发",
+        "ship_empty": "这张发运单没有可发的数量",
+        "ship_cancelled": "发运单 {no} 已取消",
+        "ship_confirmed_lock": "已确认的发运单不能改",
+        "mode_required": "请选择运输方式",
+        "ship_date_required": "请填发运日",
+        "alias_saved": "已记住「{alias}」= {sku}",
+        "alias_missing": "别名和 SKU 都要填",
+        "import_empty": "没解析出数据行",
+        "import_no_rows": "没有可导入的行",
+        "import_done": "导入完成：{ok} 行入库，{pending} 行挂待处理",
+        "profile_saved": "列映射已存为该客户的模板",
     },
     "en": {
         "type_error": "Invalid movement type",
@@ -874,6 +977,30 @@ MSG = {
         "saved": "Saved",
         "inbound_ok": "Inbound OK: {name} {qty}, stock {before} → {after}",
         "outbound_ok": "Outbound OK: {name} {qty}, stock {before} → {after}",
+        # ---- 办公室版 V3 ----
+        "asn_created": "Inbound {no} booked: {lines} lines / {qty} pcs",
+        "asn_empty": "At least one line needs a quantity above 0",
+        "asn_voided": "Inbound {no} voided, {qty} pcs returned to stock",
+        "asn_void_has_ship": "{qty} pcs already shipped from this batch — cannot void it",
+        "asn_arrived_required": "Arrival date is required",
+        "charge_saved": "Storage charge saved: {usd} USD",
+        "charge_closed": "Batch {no} fully shipped — billing stopped on {date}",
+        "order_created": "Order {no} created: {lines} lines / {qty} pcs ({short} pcs short, left open)",
+        "order_voided": "Order {no} voided",
+        "order_void_has_ship": "This order has shipped goods — cannot void",
+        "ship_created": "Shipment {no} drafted — review and confirm to ship",
+        "ship_confirmed": "Shipment {no} confirmed: {qty} pcs out, {short} pcs short left open",
+        "ship_empty": "Nothing to ship in this shipment",
+        "ship_cancelled": "Shipment {no} cancelled",
+        "ship_confirmed_lock": "A confirmed shipment cannot be edited",
+        "mode_required": "Transport mode is required",
+        "ship_date_required": "Ship date is required",
+        "alias_saved": "Remembered \"{alias}\" = {sku}",
+        "alias_missing": "Both alias and SKU are required",
+        "import_empty": "No data rows parsed",
+        "import_no_rows": "Nothing to import",
+        "import_done": "Imported {ok} lines, {pending} left pending",
+        "profile_saved": "Column mapping saved for this customer",
     },
 }
 
@@ -1165,8 +1292,66 @@ def settlement_data(conn, month):
             "snapshot_days": max([r["snap_days"] for r in rows], default=0)}
 
 
+def billing_data(conn, month=""):
+    """仓储费对账：一次收柜 = 一个计费批次，金额是一次性总价（USD）。
+
+    口径（客户确认过的）：
+      - 起点 = 到货日，不设免租
+      - 金额 = 入库时手填的那个数，整批就这一次，与件数、货值、压多久都无关
+      - 终点 = 这一批全部出清那天（留一件都不算结束）
+      - 出账时点 = 批次清零（服务结束）的当月，列进当月应收
+      - 未清零的批次列在后面做预告，不计入当月应收，避免重复收
+    """
+    month = month or now()[:7]
+    rows = conn.execute("""SELECT a.id, a.no, IFNULL(c.name,'') customer, IFNULL(a.arrived_date,a.created_at) arrived,
+                                  a.charge_usd, a.charge_note, a.charge_closed_at,
+                                  (SELECT IFNULL(SUM(i.received_qty - IFNULL(i.shipped_qty,0)),0) FROM asn_items i
+                                     WHERE i.asn_id=a.id AND IFNULL(i.line_status,'ok')='ok') remaining,
+                                  (SELECT IFNULL(SUM(i.received_qty),0) FROM asn_items i
+                                     WHERE i.asn_id=a.id AND IFNULL(i.line_status,'ok')='ok') received,
+                                  (SELECT IFNULL(SUM(i.received_qty),0) FROM asn_items i
+                                     WHERE i.asn_id=a.id AND IFNULL(i.line_status,'ok')='pending') pending
+                           FROM asns a LEFT JOIN customers c ON c.id=a.customer_id
+                           WHERE IFNULL(a.voided_at,'')=''
+                           ORDER BY IFNULL(a.arrived_date,a.created_at) DESC, a.id DESC""").fetchall()
+    due, open_rows, idle = [], [], 0
+    for r in rows:
+        d = dict(r)
+        d["charge_usd"] = round(float(d.get("charge_usd") or 0), 2)
+        d["days"] = _days_since(d.get("arrived")) or 0
+        d["remaining_pcs"] = int(d.get("remaining") or 0)
+        d["received_pcs"] = int(d.get("received") or 0)
+        d["pending_pcs"] = int(d.get("pending") or 0)
+        end = d.get("charge_closed_at") or ""
+        if end:
+            d["state"] = "closed"
+            if end[:7] == month:
+                d["billable"] = True
+                due.append(d)
+            else:
+                # 早于本月就结清的批次不再重复出现在本月，避免重复收
+                idle += 1
+        else:
+            d["state"] = "earning"
+            d["billable"] = False
+            # 空批次（没实物、没填金额）不进对账表，免得一堆 0 行
+            if d["received_pcs"] <= 0 and d["charge_usd"] <= 0:
+                idle += 1
+                continue
+            if (d.get("arrived") or "")[:7] <= month:
+                open_rows.append(d)
+    total_due = round(sum(x["charge_usd"] for x in due), 2)
+    total_open = round(sum(x["charge_usd"] for x in open_rows), 2)
+    return {"month": month, "currency": "USD", "rows": due + open_rows,
+            "due": due, "open": open_rows,
+            "totals": {"due_usd": total_due, "open_usd": total_open,
+                       "due_batches": len(due), "open_batches": len(open_rows),
+                       "open_pcs": sum(x["remaining_pcs"] for x in open_rows),
+                       "hidden": idle}}
+
+
 def doc_no(conn, table, col, prefix, width=4):
-    """下一个单号：ASN-0001 / SO-0001 / C-001"""
+    """下一个单号：ASN-0001 / SO-0001 / SHP-0001"""
     mx = 0
     for r in conn.execute("SELECT %s FROM %s WHERE %s LIKE ?" % (col, table, col), (prefix + "%",)):
         tail = (_first(r) or "")[len(prefix):]
@@ -1175,15 +1360,304 @@ def doc_no(conn, table, col, prefix, width=4):
     return "%s%0*d" % (prefix, width, mx + 1)
 
 
+def _guess_col(headers):
+    """按表头猜列：客户写 item / Description / 品名 都认。尺码单位可预设，颜色永远手填。"""
+    def find(keys):
+        for i, h in enumerate(headers):
+            hl = (h or "").strip().lower()
+            for k in keys:
+                if k in hl:
+                    return i
+        return -1
+    return {
+        "sku": find(["sku", "货号", "款号", "item code", "style", "编号", "产品编号"]),
+        "name": find(["item", "description", "品名", "商品名称", "名称", "product"]),
+        "color": find(["color", "colour", "颜色", "色"]),
+        "size": find(["size", "尺码", "规格", "码"]),
+        "qty": find(["qty", "quantity", "数量", "件数", "pcs", "箱数"]),
+    }
+
+
+def _split_rows(text):
+    """从 Excel 里复制出来的东西一般是 Tab 分隔；也兼容逗号 / 分号 / 多个空格。"""
+    lines = [ln for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if ln.strip()]
+    if not lines:
+        return [], ""
+    sample = lines[0]
+    if "\t" in sample:
+        delim = "\t"
+    elif sample.count(",") >= sample.count(";") and sample.count(",") > 0:
+        delim = ","
+    elif ";" in sample:
+        delim = ";"
+    else:
+        delim = None
+    out = []
+    for ln in lines:
+        if delim:
+            cells = ln.split(delim)
+        else:
+            cells = re.split(r"\s{2,}|\s*\|\s*", ln)
+        out.append([c.strip().strip('"') for c in cells])
+    return out, (delim or "space")
+
+
+def _norm_size(v):
+    v = (v or "").strip()
+    if not v:
+        return ""
+    m = {"中": "M", "中码": "M", "大": "L", "大码": "L", "小": "S", "小码": "S",
+         "加大": "XL", "特大": "XXL", "均码": "FREE", "均": "FREE"}
+    return m.get(v.lower(), v.upper() if len(v) <= 4 else v)
+
+
+def _sniff_cols(conn, body, use):
+    """看内容而不是只看表头，纠正猜错的列。
+
+    客户最常见的写法：表头写 Item，里面装的其实是款号（SPU-1001-01），
+    也可能装的是品名（Cotton Tee）。所以按「这一列的数据更像什么」来定，
+    表头只当参考。
+    """
+    if not body:
+        return use
+    sample = [r for r in body[:30] if r]
+    if not sample:
+        return use
+
+    def cell(r, k):
+        i = use.get(k, -1)
+        return (r[i] or "").strip() if 0 <= i < len(r) else ""
+
+    def rate(k, sql):
+        vals = [cell(r, k) for r in sample]
+        vals = [v for v in vals if v]
+        if not vals:
+            return 0.0
+        hit = 0
+        for v in vals[:20]:
+            if conn.execute(sql, ((v, v) if sql.count("?") > 1 else (v,))).fetchone():
+                hit += 1
+        return hit / float(min(len(vals), 20))
+
+    sku_hit = rate("sku", "SELECT 1 FROM products WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'")
+    name_hit = rate("name", "SELECT 1 FROM products WHERE UPPER(name)=UPPER(?) AND status='active'")
+    # 品名列里全是款号、且几乎没有真品名 → 这一列其实是款号
+    if use.get("sku", -1) < 0 and name_hit < 0.3:
+        if rate("name", "SELECT 1 FROM products WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'") >= 0.5:
+            use["sku"] = use.get("name", -1)
+            use["name"] = -1
+    elif use.get("sku", -1) >= 0 and sku_hit < 0.3 and name_hit >= 0.5:
+        use["name"], use["sku"] = use.get("sku"), use.get("name")
+    return use
+
+
+def _import_preview(conn, text, cid=None, mapping=None):
+    grid, delim = _split_rows(text)
+    if not grid:
+        return {"rows": [], "delim": delim, "headers": [], "mapping": {}, "stats": {}}
+    headers = grid[0]
+    guess = _guess_col(headers)
+    use = dict(guess)
+    for k, v in (mapping or {}).items():
+        try:
+            iv = int(v)
+        except (TypeError, ValueError):
+            iv = -1
+        if k in use and iv >= 0:
+            use[k] = iv
+    body = grid[1:] if len(grid) > 1 else []
+    use = _sniff_cols(conn, body, use)
+    rows, ok, fuzzy, miss = [], 0, 0, 0
+    for raw in body:
+        def cell(k):
+            i = use.get(k, -1)
+            if i is None or i < 0 or i >= len(raw):
+                return ""
+            return (raw[i] or "").strip()
+        qty_raw = cell("qty").replace(",", "").replace("pcs", "").replace("件", "").strip()
+        try:
+            qty = int(float(qty_raw)) if qty_raw else 0
+        except ValueError:
+            qty = 0
+        sku = cell("sku")
+        name = cell("name")
+        color = cell("color")
+        size = _norm_size(cell("size"))
+        raw_text = " ".join([x for x in [sku, name, color, size] if x]).strip()
+        if not raw_text and qty <= 0:
+            continue
+        p, how = None, ""
+        # 客户某个格子可能写的就是款号，不管它落在哪一列都先当款号试
+        for v in [x for x in (sku, name, raw_text) if x]:
+            p = conn.execute("""SELECT * FROM products WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                             (v, v)).fetchone()
+            if p:
+                how = "sku"
+                sku = p["sku"]
+                break
+        if p is None and cid:
+            for v in [x for x in (raw_text, sku, name) if x]:
+                p = conn.execute("""SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id
+                                    WHERE a.customer_id=? AND UPPER(a.alias)=UPPER(?) AND p.status='active'""",
+                                 (cid, v)).fetchone()
+                if p:
+                    how = "alias"
+                    break
+        # 款号 + 颜色 + 尺码 → 规格
+        if p is None and sku and (color or size):
+            sp = conn.execute("""SELECT * FROM spus WHERE UPPER(code)=UPPER(?) OR UPPER(name)=UPPER(?)""",
+                              (sku, sku)).fetchone()
+            if sp:
+                q = """SELECT p.* FROM products p WHERE p.spu_id=? AND p.status='active'"""
+                args = [sp["id"]]
+                if color:
+                    q += " AND UPPER(IFNULL(p.color,''))=UPPER(?)"
+                    args.append(color)
+                if size:
+                    q += " AND UPPER(IFNULL(p.size,''))=UPPER(?)"
+                    args.append(size)
+                p = conn.execute(q + " LIMIT 1", args).fetchone()
+                if p:
+                    how = "style+color+size"
+        if p is None and name and (color or size):
+            sp = conn.execute("SELECT * FROM spus WHERE UPPER(name)=UPPER(?) LIMIT 1", (name,)).fetchone()
+            if sp:
+                q = "SELECT p.* FROM products p WHERE p.spu_id=? AND p.status='active'"
+                args = [sp["id"]]
+                if color:
+                    q += " AND UPPER(IFNULL(p.color,''))=UPPER(?)"
+                    args.append(color)
+                if size:
+                    q += " AND UPPER(IFNULL(p.size,''))=UPPER(?)"
+                    args.append(size)
+                p = conn.execute(q + " LIMIT 1", args).fetchone()
+                if p:
+                    how = "name+color+size"
+        cands = []
+        if p is None:
+            like = "%" + (name or sku or raw_text)[:40] + "%"
+            cands = [{"sku": r["sku"], "name": r["name"], "color": r["color"], "size": r["size"]}
+                     for r in conn.execute("""SELECT sku, name, IFNULL(color,'') color, IFNULL(size,'') size
+                                              FROM products WHERE status='active'
+                                                AND (name LIKE ? OR sku LIKE ?) LIMIT 5""", (like, like)).fetchall()]
+            if cands:
+                fuzzy += 1
+            else:
+                miss += 1
+        else:
+            ok += 1
+        rows.append({"product_id": p["id"] if p else 0, "sku": p["sku"] if p else "",
+                     "name": (p["name"] if p else (name or sku)), "color": p["color"] if p else color,
+                     "size": p["size"] if p else size, "qty": qty, "raw_text": raw_text,
+                     "how": how, "match": ("ok" if how == "sku" else "alias") if p else
+                     ("fuzzy" if cands else "none"), "candidates": cands})
+    return {"rows": rows, "delim": delim, "headers": headers, "mapping": use,
+            "stats": {"total": len(rows), "ok": ok, "fuzzy": fuzzy, "none": miss,
+                      "qty": sum(r["qty"] for r in rows)}}
+
+
 def audit(conn, user, action, entity, entity_id, detail=""):
     conn.execute("INSERT INTO audits(username,action,entity,entity_id,detail,created_at) VALUES(?,?,?,?,?,?)",
                  ((user or {}).get("username") or "system", action, entity,
                   str(entity_id or ""), detail or "", now()))
 
 
-def _days_since(ts):
+def _resolve_pid(conn, sku, pid=0):
+    """前端可能同时传 sku 和 product_id，两者不一致时以 sku 为准。
+
+    出入库都靠 sku 落 stock；如果拿 product_id 查库存、再用 sku 去扣，
+    就会对着两个不同商品算，缺口和批次余量全是错的。
+    """
+    sku = (sku or "").strip()
+    if sku:
+        r = conn.execute("SELECT id FROM products WHERE UPPER(sku)=UPPER(?) OR barcode=?",
+                         (sku, sku)).fetchone()
+        if r:
+            return int(_first(r))
     try:
-        return (datetime.now() - datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")).days
+        pid = int(pid or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    if pid:
+        r = conn.execute("SELECT id FROM products WHERE id=?", (pid,)).fetchone()
+        if r:
+            return int(_first(r))
+    return 0
+
+
+# ---------------------------------------------------------------- 批次（一次收柜 = 一个计费批次）
+def batch_remaining(conn, asn_id):
+    """这一批还剩多少件：入库收到 - 已从这里出掉。拒收的行不计。"""
+    r = conn.execute("""SELECT IFNULL(SUM(received_qty - IFNULL(shipped_qty,0)),0) q
+                        FROM asn_items WHERE asn_id=? AND IFNULL(line_status,'ok')='ok'""",
+                     (asn_id,)).fetchone()
+    return int(_first(r) or 0)
+
+
+def batch_alloc_out(conn, product_id, qty):
+    """出库时把件数按「先到先出」摊回入库批次，这样每批还剩多少才准。
+
+    扣不满（老数据 / 盘点调整 / 退货）不报错，能扣多少扣多少——
+    库存在这里是权威，批次只是用来分摊与计费。
+    """
+    left = int(qty or 0)
+    if left <= 0:
+        return 0
+    taken = 0
+    rows = conn.execute("""SELECT i.id, i.received_qty, IFNULL(i.shipped_qty,0) shipped
+                           FROM asn_items i JOIN asns a ON a.id=i.asn_id
+                           WHERE i.product_id=? AND IFNULL(i.line_status,'ok')='ok'
+                             AND IFNULL(a.voided_at,'')=''
+                             AND i.received_qty > IFNULL(i.shipped_qty,0)
+                           ORDER BY IFNULL(a.arrived_date, a.created_at) ASC, a.id ASC, i.id ASC""",
+                        (product_id,)).fetchall()
+    for r in rows:
+        if left <= 0:
+            break
+        free = (r["received_qty"] or 0) - (r["shipped"] or 0)
+        if free <= 0:
+            continue
+        take = min(left, free)
+        conn.execute("UPDATE asn_items SET shipped_qty=IFNULL(shipped_qty,0)+? WHERE id=?", (take, r["id"]))
+        left -= take
+        taken += take
+    return taken
+
+
+def batch_close_zero(conn, asn_ids=None):
+    """批次清零就停止计费：写 charge_closed_at。留一件都不算结束。"""
+    today = now()[:10]
+    if asn_ids:
+        ids = [int(x) for x in asn_ids if x]
+    else:
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM asns WHERE status='closed' AND IFNULL(voided_at,'')=''").fetchall()]
+    closed = []
+    for aid in ids:
+        a = conn.execute("""SELECT id, no, status, IFNULL(charge_closed_at,'') closed_at, IFNULL(voided_at,'') voided
+                            FROM asns WHERE id=?""", (aid,)).fetchone()
+        if not a or a["voided"] or a["closed_at"]:
+            continue
+        if a["status"] != "closed":
+            continue
+        if batch_remaining(conn, aid) <= 0:
+            conn.execute("UPDATE asns SET charge_closed_at=? WHERE id=?", (today, aid))
+            closed.append(a["no"])
+    return closed
+
+
+def _days_since(ts):
+    """给一个日期/时间戳字符串，返回距今多少天；解析不了就返回 None。"""
+    if not ts:
+        return None
+    s = str(ts).replace("T", " ").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return (datetime.now() - datetime.strptime(s[:len(datetime.now().strftime(fmt))], fmt)).days
+        except (TypeError, ValueError):
+            continue
+    try:
+        return (datetime.now() - datetime.strptime(s[:10], "%Y-%m-%d")).days
     except (TypeError, ValueError):
         return None
 
@@ -1422,6 +1896,83 @@ class Handler(BaseHTTPRequestHandler):
                 info = {"no": b["no"], "carrier": b["carrier"], "customer": cust["name"] if cust else "",
                         "orders": len(orders), "printed_at": now()}
                 self.send_html(prints.picklist(info, lines))
+                return True
+
+            if path == "/print/order":
+                key = self._qq(qs, "id") or self._qq(qs, "no")
+                o = conn.execute("SELECT * FROM orders WHERE id=? OR no=?",
+                                 (int(key) if key.isdigit() else -1, key)).fetchone()
+                if not o:
+                    self.send_html(prints.page("出库单",
+                                               "<div class='sheet'><div class='empty'>找不到这张出库单</div></div>"))
+                    return True
+                c = conn.execute("SELECT name FROM customers WHERE id=?", (_v(o, "customer_id") or -1,)).fetchone()
+                items = []
+                for r in conn.execute("""SELECT i.qty, IFNULL(i.shipped_qty,0) shipped, IFNULL(i.remark,'') remark,
+                                                IFNULL(i.raw_text,'') raw_text, IFNULL(i.line_status,'') lstat,
+                                                IFNULL(p.sku,'') sku, IFNULL(p.name,'') name,
+                                                IFNULL(p.color,'') color, IFNULL(p.size,'') size
+                                         FROM order_items i LEFT JOIN products p ON p.id=i.product_id
+                                         WHERE i.order_id=? ORDER BY i.id""", (o["id"],)).fetchall():
+                    items.append({"sku": r["sku"] or ("[未匹配] " + (r["raw_text"] or "")),
+                                  "name": r["name"] or "客户原文如上",
+                                  "color": r["color"], "size": r["size"],
+                                  "qty": r["qty"], "shipped": r["shipped"],
+                                  "remain": max(0, (r["qty"] or 0) - (r["shipped"] or 0)),
+                                  "remark": r["remark"]})
+                info = {k: _v(o, k) for k in ("no", "customer_ref", "created_at", "due_date", "dest_country",
+                                              "incoterm", "status", "ship_date", "remark")}
+                info["customer"] = c["name"] if c else ""
+                info["status"] = self._order_status_map(info.get("status") or "")
+                self.send_html(prints.order_sheet(info, items))
+                return True
+
+            if path == "/print/shipment":
+                key = self._qq(qs, "id") or self._qq(qs, "no")
+                s = conn.execute("SELECT * FROM shipments WHERE id=? OR no=?",
+                                 (int(key) if key.isdigit() else -1, key)).fetchone()
+                if not s:
+                    self.send_html(prints.page("发运单",
+                                               "<div class='sheet'><div class='empty'>找不到这张发运单</div></div>"))
+                    return True
+                c = conn.execute("SELECT name FROM customers WHERE id=?", (_v(s, "customer_id") or -1,)).fetchone()
+                items = [{"order_no": r["order_no"], "sku": r["sku"], "name": r["name"],
+                          "color": r["color"], "size": r["size"], "qty": r["qty"]}
+                         for r in conn.execute("""SELECT si.sku, si.qty, IFNULL(o.no,'') order_no,
+                                                         IFNULL(p.name,'') name, IFNULL(p.color,'') color,
+                                                         IFNULL(p.size,'') size
+                                                  FROM shipment_items si
+                                                  LEFT JOIN orders o ON o.id=si.order_id
+                                                  LEFT JOIN products p ON p.id=si.product_id
+                                                  WHERE si.shipment_id=? ORDER BY o.no, si.sku""", (s["id"],)).fetchall()]
+                info = {k: _v(s, k) for k in ("no", "ship_date", "mode", "carrier", "doc_no", "container_no",
+                                              "seal_no", "vessel_voyage", "flight_no", "plate_no", "driver",
+                                              "dest", "remark")}
+                info["customer"] = c["name"] if c else ""
+                self.send_html(prints.shipment_sheet(info, items))
+                return True
+
+            if path == "/print/putaway":
+                key = self._qq(qs, "id") or self._qq(qs, "no")
+                a = conn.execute("SELECT * FROM asns WHERE id=? OR no=?",
+                                 (int(key) if key.isdigit() else -1, key)).fetchone()
+                if not a:
+                    self.send_html(prints.page("上架单",
+                                               "<div class='sheet'><div class='empty'>找不到这张入库单</div></div>"))
+                    return True
+                c = conn.execute("SELECT name FROM customers WHERE id=?", (_v(a, "customer_id") or -1,)).fetchone()
+                items = [{"sku": r["sku"], "name": r["name"], "color": r["color"], "size": r["size"],
+                          "qty": r["received_qty"], "location": r["location"], "remark": r["remark"]}
+                         for r in conn.execute("""SELECT i.received_qty, IFNULL(i.location,'') location,
+                                                         IFNULL(i.remark,'') remark, p.sku, p.name,
+                                                         IFNULL(p.color,'') color, IFNULL(p.size,'') size
+                                                  FROM asn_items i JOIN products p ON p.id=i.product_id
+                                                  WHERE i.asn_id=? AND IFNULL(i.line_status,'ok')='ok'
+                                                  ORDER BY p.sku""", (a["id"],)).fetchall()]
+                info = {k: _v(a, k) for k in ("no", "arrived_date", "supplier", "container_no",
+                                              "bl_no", "trade_mode")}
+                info["customer"] = c["name"] if c else ""
+                self.send_html(prints.putaway_sheet(info, items))
                 return True
 
             if path == "/print/vas":
@@ -2050,7 +2601,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(os.path.join(BASE_DIR, "templates", "index.html"), "text/html; charset=utf-8")
 
         if path in ("/w", "/worker", "/worker.html"):
-            return self.send_file(os.path.join(BASE_DIR, "templates", "worker.html"), "text/html; charset=utf-8")
+            # V3 起仓库现场不再操作任何东西，全部由办公室在电脑上完成。
+            # 手机端入口保留成一个说明页，不再提供扫码/出入库作业。
+            self.send_html("""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>请使用电脑后台</title>
+<style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}
+.card{max-width:420px;text-align:center}h1{font-size:19px;margin:0 0 12px}
+p{font-size:13.5px;line-height:1.8;color:#94a3b8;margin:0 0 20px}
+a{display:inline-block;background:#6366f1;color:#fff;text-decoration:none;padding:11px 22px;
+border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class="card">
+<h1>手机端已停用</h1>
+<p>这套系统现在只给办公室在电脑上使用：收货、上架、出库、发运都在后台一次录完，
+仓库现场不需要再扫码或点单。<br>请在电脑上打开管理后台。</p>
+<a href="/">前往后台</a></div></body></html>""")
+            return True
 
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
@@ -2221,15 +2787,16 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/spus/") and path.count("/") == 3:
             if not self.require_login():
                 return
-            try:
-                spu_id = int(path.split("/")[3])
-            except ValueError:
-                return self.send_error(404, "Not Found")
+            raw = unquote(path.split("/")[3])
             conn = db()
-            spu = conn.execute("SELECT * FROM spus WHERE id=?", (spu_id,)).fetchone()
+            if raw.isdigit():
+                spu = conn.execute("SELECT * FROM spus WHERE id=?", (int(raw),)).fetchone()
+            else:
+                spu = conn.execute("SELECT * FROM spus WHERE UPPER(code)=UPPER(?)", (raw,)).fetchone()
             if not spu:
                 conn.close()
                 return self.send_error(404, "Not Found")
+            spu_id = spu["id"]
             variants = []
             for r in conn.execute("""SELECT p.*, COALESCE(SUM(s.qty),0) AS total_qty
                                      FROM products p LEFT JOIN stock s ON s.product_id = p.id
@@ -2287,6 +2854,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": "need_code"}, 400)
             conn = db()
             try:
+                # ---- 先认单据号：扫订单条码不该被当成商品 ----
+                up = code.upper()
+                if up.startswith("SO-") or up.startswith("T") and up[1:].isdigit():
+                    o = conn.execute("SELECT id, no FROM orders WHERE UPPER(no)=UPPER(?)", (code,)).fetchone()
+                    if o:
+                        return self.send_json({"ok": True, "kind": "order",
+                                               "data": {"id": o["id"], "no": o["no"]}}) or True
+                if up.startswith("ASN-"):
+                    a = conn.execute("SELECT id, no FROM asns WHERE UPPER(no)=UPPER(?)", (code,)).fetchone()
+                    if a:
+                        return self.send_json({"ok": True, "kind": "asn",
+                                               "data": {"id": a["id"], "no": a["no"]}}) or True
+                if up.startswith("SHP-"):
+                    s = conn.execute("SELECT id, no FROM shipments WHERE UPPER(no)=UPPER(?)", (code,)).fetchone()
+                    if s:
+                        return self.send_json({"ok": True, "kind": "shipment",
+                                               "data": {"id": s["id"], "no": s["no"]}}) or True
+                if up.startswith("VAS-"):
+                    v = conn.execute("SELECT id, no FROM vas_orders WHERE UPPER(no)=UPPER(?)", (code,)).fetchone()
+                    if v:
+                        return self.send_json({"ok": True, "kind": "vas",
+                                               "data": {"id": v["id"], "no": v["no"]}}) or True
+                loc = conn.execute("SELECT code FROM locations WHERE UPPER(code)=UPPER(?)", (code,)).fetchone()
+                if loc:
+                    return self.send_json({"ok": True, "kind": "location",
+                                           "data": {"code": loc["code"]}}) or True
                 p = conn.execute("""SELECT p.*, sp.code spu_code, sp.name spu_name, sp.brand, sp.category spu_category,
                                            IFNULL(sp.hs_code,'') hs_code, IFNULL(sp.origin_country,'') origin_country,
                                            IFNULL(sp.declared_name,'') declared_name, IFNULL(sp.net_weight,0) net_weight,
@@ -3085,8 +3678,10 @@ class Handler(BaseHTTPRequestHandler):
         return path.startswith("/api/wms/")
 
     def _order_items(self, conn, oid):
-        return conn.execute("""SELECT i.*, p.sku, p.barcode, p.name, p.color, p.size
-                               FROM order_items i JOIN products p ON p.id=i.product_id
+        return conn.execute("""SELECT i.*, IFNULL(p.sku,'') sku, IFNULL(p.barcode,'') barcode,
+                                  IFNULL(p.name,'') name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                                  IFNULL((SELECT SUM(st.qty) FROM stock st WHERE st.product_id=p.id),0) on_hand
+                               FROM order_items i LEFT JOIN products p ON p.id=i.product_id
                                WHERE i.order_id=? ORDER BY i.id""", (oid,)).fetchall()
 
     def _allocated_qty(self, conn, product_id):
@@ -3096,8 +3691,10 @@ class Handler(BaseHTTPRequestHandler):
                             (product_id,)).fetchone()["q"]
 
     def _order_status_map(self, st):
-        return {"draft": "created", "partial": "allocated", "picked": "picked",
-                "shipped": "loaded", "closed": "loaded"}.get(st, st)
+        """V3 只有四态：created / partial / shipped / cancelled。老状态统一归一。"""
+        return {"draft": "created", "allocated": "created", "batched": "created",
+                "picked": "created", "packed": "created", "loaded": "shipped",
+                "shipped": "shipped", "closed": "shipped", "cancelled": "cancelled"}.get(st, st)
 
     def wms_get(self, path, qs):
         if not self.wms_handles(path):
@@ -3121,32 +3718,49 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/wms/home":
                 g = lambda q, a=(): _first(conn.execute(q, a).fetchone())
+                today = now()[:10]
                 d = {
-                    "in_flight": g("SELECT COUNT(*) FROM orders WHERE status NOT IN ('loaded','shipped','cancelled')"),
-                    "awaiting_batch": g("SELECT COUNT(*) FROM orders WHERE status IN ('created','draft','allocated','partial')"),
-                    "picking": g("SELECT COUNT(*) FROM orders WHERE status='batched'"),
-                    "awaiting_pack": g("SELECT COUNT(*) FROM orders WHERE status='picked'"),
-                    "awaiting_load": g("SELECT COUNT(*) FROM orders WHERE status='packed'"),
-                    "awaiting_pickup": g("SELECT COUNT(*) FROM loads WHERE status='pending'"),
-                    "today_in": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='inbound' AND substr(created_at,1,10)=date('now','localtime')"),
-                    "today_out": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='outbound' AND substr(created_at,1,10)=date('now','localtime')"),
-                    "urgent_orders": g("SELECT COUNT(*) FROM orders WHERE IFNULL(priority,'normal')<>'normal' AND status NOT IN ('loaded','shipped','cancelled')"),
+                    # 办公室视角：进来几批、压着几批、该发几张、有几笔差异要处理
+                    "today_batches": g("SELECT COUNT(*) FROM asns WHERE IFNULL(voided_at,'')='' AND IFNULL(arrived_date,created_at) LIKE ?",
+                                       (today + "%",)),
+                    "earning_batches": g("""SELECT COUNT(*) FROM asns WHERE IFNULL(voided_at,'')=''
+                                             AND IFNULL(charge_closed_at,'')=''"""),
+                    "earning_usd": g("""SELECT IFNULL(SUM(charge_usd),0) FROM asns WHERE IFNULL(voided_at,'')=''
+                                          AND IFNULL(charge_closed_at,'')=''"""),
+                    "to_ship_orders": g("SELECT COUNT(*) FROM orders WHERE status IN ('created','partial')"),
+                    "pending_diff": g("""SELECT COUNT(*) FROM asn_items i JOIN asns a ON a.id=i.asn_id
+                                           WHERE IFNULL(a.voided_at,'')='' AND IFNULL(i.line_status,'ok')='pending'"""),
+                    "diff_lines": g("""SELECT COUNT(*) FROM asn_items i JOIN asns a ON a.id=i.asn_id
+                                         WHERE IFNULL(a.voided_at,'')='' AND IFNULL(i.diff_type,'') NOT IN ('','none')"""),
+                    "open_charge_usd": g("""SELECT IFNULL(SUM(charge_usd),0) FROM asns WHERE IFNULL(voided_at,'')=''
+                                              AND IFNULL(charge_closed_at,'')=''"""),
+                    "today_in": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='inbound' AND substr(created_at,1,10)=?",
+                                  (today,)),
+                    "today_out": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='outbound' AND substr(created_at,1,10)=?",
+                                   (today,)),
+                    "urgent_orders": g("""SELECT COUNT(*) FROM orders WHERE IFNULL(priority,'normal')<>'normal'
+                                            AND status IN ('created','partial')"""),
                     "vas_pending": g("SELECT COUNT(*) FROM vas_orders WHERE status IN ('pending','working')"),
+                    "in_stock_pcs": g("SELECT IFNULL(SUM(qty),0) FROM stock"),
+                    "draft_shipments": g("SELECT COUNT(*) FROM shipments WHERE status='draft'"),
                 }
                 loads = conn.execute("""
-                    SELECT l.*, IFNULL(c.name,'') customer,
-                      (SELECT COUNT(*) FROM orders o WHERE o.load_id=l.id) orders,
-                      (SELECT IFNULL(SUM(i.qty),0) FROM order_items i JOIN orders o2 ON o2.id=i.order_id
-                         WHERE o2.load_id=l.id) qty
-                    FROM loads l LEFT JOIN customers c ON c.id=l.customer_id
-                    WHERE l.status!='departed' ORDER BY l.id DESC LIMIT 100""").fetchall()
+                    SELECT s.id, s.no, s.status, s.ship_date, IFNULL(s.mode,'sea') mode, IFNULL(s.carrier,'') carrier,
+                      IFNULL(c.name,'') customer,
+                      (SELECT COUNT(DISTINCT si.order_id) FROM shipment_items si WHERE si.shipment_id=s.id) orders,
+                      (SELECT IFNULL(SUM(si.qty),0) FROM shipment_items si WHERE si.shipment_id=s.id) qty
+                    FROM shipments s LEFT JOIN customers c ON c.id=s.customer_id
+                    WHERE s.status IN ('draft','confirmed') ORDER BY s.id DESC LIMIT 100""").fetchall()
                 orders = conn.execute("""
-                    SELECT o.no, o.status, IFNULL(o.priority,'normal') priority, IFNULL(c.name,'') customer, o.carrier, o.created_at,
+                    SELECT o.no, o.id, o.status, IFNULL(o.priority,'normal') priority, IFNULL(c.name,'') customer,
+                      o.carrier, o.created_at, IFNULL(o.due_date,'') due_date,
                       (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
+                      (SELECT IFNULL(SUM(shipped_qty),0) FROM order_items i WHERE i.order_id=o.id) shipped,
                       (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines
                     FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
-                    WHERE o.status NOT IN ('loaded','shipped','cancelled')
-                    ORDER BY o.id DESC LIMIT 100""").fetchall()
+                    WHERE o.status IN ('created','partial')
+                    ORDER BY CASE IFNULL(o.priority,'normal') WHEN 'critical' THEN 0
+                             WHEN 'urgent' THEN 1 ELSE 2 END, o.id DESC LIMIT 100""").fetchall()
                 return self.send_json({"ok": True, "data": d,
                                        "loads": [dict(r) for r in loads],
                                        "orders": [dict(r) for r in orders]}) or True
@@ -3181,6 +3795,36 @@ class Handler(BaseHTTPRequestHandler):
                     out.append(d)
                 return self.send_json({"ok": True, "data": out}) or True
 
+            if path == "/api/wms/aliases":
+                cid = int((qs.get("customer_id") or ["0"])[0] or 0)
+                sql = """SELECT a.id, a.customer_id, a.alias, a.source, a.created_at,
+                                p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size
+                         FROM product_aliases a JOIN products p ON p.id=a.product_id"""
+                args = []
+                if cid:
+                    sql += " WHERE IFNULL(a.customer_id,0)=?"
+                    args.append(cid)
+                sql += " ORDER BY a.id DESC LIMIT 500"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            if path == "/api/wms/import/profiles":
+                cid = int((qs.get("customer_id") or ["0"])[0] or 0)
+                sql = "SELECT * FROM import_profiles"
+                args = []
+                if cid:
+                    sql += " WHERE IFNULL(customer_id,0)=?"
+                    args.append(cid)
+                sql += " ORDER BY id DESC"
+                rows = []
+                for r in conn.execute(sql, args):
+                    d = dict(r)
+                    try:
+                        d["header_map"] = json.loads(d.get("header_map") or "{}")
+                    except ValueError:
+                        d["header_map"] = {}
+                    rows.append(d)
+                return self.send_json({"ok": True, "data": rows}) or True
+
             if path == "/api/wms/locations":
                 rows = conn.execute("""
                     SELECT l.code, COALESCE(l.description,'') descr, COALESCE(l.description_en,'') descr_en,
@@ -3194,7 +3838,15 @@ class Handler(BaseHTTPRequestHandler):
                 sql = """SELECT a.*, IFNULL(c.name,'') customer,
                           (SELECT COUNT(*) FROM asn_items i WHERE i.asn_id=a.id) lines,
                           (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id) expected,
-                          (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id) received
+                          (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id) received,
+                          (SELECT IFNULL(SUM(i.received_qty - IFNULL(i.shipped_qty,0)),0) FROM asn_items i
+                             WHERE i.asn_id=a.id AND IFNULL(i.line_status,'ok')='ok') remaining,
+                          (SELECT IFNULL(SUM(i.received_qty),0) FROM asn_items i
+                             WHERE i.asn_id=a.id AND IFNULL(i.line_status,'ok')='ok') posted,
+                          (SELECT COUNT(*) FROM asn_items i WHERE i.asn_id=a.id
+                             AND IFNULL(i.diff_type,'') NOT IN ('','none')) diff_lines,
+                          (SELECT COUNT(*) FROM asn_items i WHERE i.asn_id=a.id
+                             AND IFNULL(i.line_status,'ok')='pending') pending_lines
                          FROM asns a LEFT JOIN customers c ON c.id=a.customer_id WHERE 1=1"""
                 args = []
                 if st:
@@ -3203,6 +3855,65 @@ class Handler(BaseHTTPRequestHandler):
                 sql += " ORDER BY a.id DESC"
                 return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
 
+            m = re.match(r"^/api/wms/asns/(\d+)$", path)
+            if m:
+                aid = int(m.group(1))
+                a = conn.execute("""SELECT a.*, IFNULL(c.name,'') customer FROM asns a
+                                    LEFT JOIN customers c ON c.id=a.customer_id WHERE a.id=?""", (aid,)).fetchone()
+                if not a:
+                    raise BizError("asn_missing")
+                d = dict(a)
+                d["remaining"] = batch_remaining(conn, aid)
+                d["posted"] = int(_first(conn.execute(
+                    "SELECT IFNULL(SUM(received_qty),0) FROM asn_items WHERE asn_id=? AND IFNULL(line_status,'ok')='ok'",
+                    (aid,)).fetchone()) or 0)
+                d["diff_lines"] = _first(conn.execute(
+                    "SELECT COUNT(*) FROM asn_items WHERE asn_id=? AND IFNULL(diff_type,'') NOT IN ('','none')",
+                    (aid,)).fetchone()) or 0
+                d["pending_lines"] = _first(conn.execute(
+                    "SELECT COUNT(*) FROM asn_items WHERE asn_id=? AND IFNULL(line_status,'ok')='pending'",
+                    (aid,)).fetchone()) or 0
+                d["received_pcs"] = _first(conn.execute(
+                    "SELECT IFNULL(SUM(received_qty),0) FROM asn_items WHERE asn_id=?", (aid,)).fetchone()) or 0
+                items = [dict(r) for r in conn.execute("""
+                    SELECT i.*, p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                           IFNULL(s.code,'') spu, IFNULL(s.name,'') spu_name,
+                           (i.received_qty - IFNULL(i.shipped_qty,0)) remain
+                    FROM asn_items i JOIN products p ON p.id=i.product_id
+                    LEFT JOIN spus s ON s.id=p.spu_id
+                    WHERE i.asn_id=? ORDER BY p.sku""", (aid,)).fetchall()]
+                ships = []
+                return self.send_json({"ok": True, "data": d, "items": items, "shipments": ships}) or True
+
+            if path == "/api/wms/shipments":
+                st = (qs.get("status") or [""])[0]
+                sql = """SELECT s.*, IFNULL(c.name,'') customer,
+                          (SELECT COUNT(DISTINCT si.order_id) FROM shipment_items si WHERE si.shipment_id=s.id) orders,
+                          (SELECT IFNULL(SUM(si.qty),0) FROM shipment_items si WHERE si.shipment_id=s.id) qty,
+                          (SELECT COUNT(*) FROM shipment_items si WHERE si.shipment_id=s.id) lines
+                         FROM shipments s LEFT JOIN customers c ON c.id=s.customer_id WHERE 1=1"""
+                args = []
+                if st:
+                    sql += " AND s.status=?"
+                    args.append(st)
+                sql += " ORDER BY IFNULL(s.ship_date, s.created_at) DESC, s.id DESC"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            m = re.match(r"^/api/wms/shipments/(\d+)$", path)
+            if m:
+                sid = int(m.group(1))
+                s = conn.execute("""SELECT s.*, IFNULL(c.name,'') customer FROM shipments s
+                                    LEFT JOIN customers c ON c.id=s.customer_id WHERE s.id=?""", (sid,)).fetchone()
+                if not s:
+                    raise BizError("shipment_missing")
+                items = [dict(r) for r in conn.execute("""
+                    SELECT si.*, IFNULL(p.name,'') name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                           o.no order_no
+                    FROM shipment_items si LEFT JOIN products p ON p.id=si.product_id
+                    LEFT JOIN orders o ON o.id=si.order_id
+                    WHERE si.shipment_id=? ORDER BY o.no, si.sku""", (sid,)).fetchall()]
+                return self.send_json({"ok": True, "data": dict(s), "items": items}) or True
+
             if path == "/api/wms/orders":
                 st = (qs.get("status") or [""])[0]
                 sql = """SELECT o.*, IFNULL(c.name,'') customer,
@@ -3210,6 +3921,10 @@ class Handler(BaseHTTPRequestHandler):
                           (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
                           (SELECT IFNULL(SUM(picked_qty),0) FROM order_items i WHERE i.order_id=o.id) picked,
                           (SELECT IFNULL(SUM(shipped_qty),0) FROM order_items i WHERE i.order_id=o.id) shipped,
+                          (SELECT IFNULL(SUM(CASE WHEN qty > shipped_qty THEN qty - shipped_qty ELSE 0 END),0)
+                             FROM order_items i WHERE i.order_id=o.id) remaining,
+                          (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id
+                             AND IFNULL(i.line_status,'')='unmatched') unmatched,
                           (SELECT no FROM batches b WHERE b.id=o.batch_id) batch_no
                          FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE 1=1"""
                 args = []
@@ -3233,7 +3948,25 @@ class Handler(BaseHTTPRequestHandler):
                 d = dict(o)
                 d["status"] = self._order_status_map(d["status"])
                 items = [dict(x) for x in self._order_items(conn, oid)]
-                return self.send_json({"ok": True, "data": d, "items": items}) or True
+                for it in items:
+                    it["remain"] = max(0, (it.get("qty") or 0) - (it.get("shipped_qty") or 0))
+                    if it.get("line_status") == "unmatched":
+                        it["line_state"] = "unmatched"
+                    elif it["remain"] <= 0:
+                        it["line_state"] = "done"
+                    elif (it.get("on_hand") or 0) <= 0:
+                        it["line_state"] = "empty"
+                    elif (it.get("on_hand") or 0) < it["remain"]:
+                        it["line_state"] = "short"
+                    else:
+                        it["line_state"] = "ok"
+                ships = [dict(r) for r in conn.execute("""
+                    SELECT sh.id, sh.no, sh.ship_date, sh.mode, sh.status, sh.container_no, sh.doc_no,
+                           IFNULL(SUM(si.qty),0) qty
+                    FROM shipment_items si JOIN shipments sh ON sh.id=si.shipment_id
+                    WHERE si.order_id=? GROUP BY sh.id, sh.no, sh.ship_date, sh.mode, sh.status,
+                             sh.container_no, sh.doc_no ORDER BY sh.id""", (oid,)).fetchall()]
+                return self.send_json({"ok": True, "data": d, "items": items, "shipments": ships}) or True
 
             if path == "/api/wms/pool":
                 rows = conn.execute("""
@@ -3336,7 +4069,8 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/wms/settlement":
                 month = (qs.get("month") or [""])[0].strip()
-                return self.send_json({"ok": True, "data": settlement_data(conn, month)}) or True
+                return self.send_json({"ok": True, "data": settlement_data(conn, month),
+                                       "billing": billing_data(conn, month)}) or True
 
             if path == "/api/wms/exports":
                 rows = conn.execute("SELECT * FROM exports ORDER BY id DESC LIMIT 200").fetchall()
@@ -3502,36 +4236,484 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
 
+        # ------------------------------------------------ 客户别名 / 列映射模板
+        if path == "/api/wms/aliases":
+            cid = int(body.get("customer_id") or 0) or None
+            alias = (body.get("alias") or "").strip()
+            sku = (body.get("sku") or "").strip()
+            if not sku and body.get("product_id"):
+                r0 = conn_peek = None
+                _c = db()
+                try:
+                    r0 = _c.execute("SELECT sku FROM products WHERE id=?", (int(body["product_id"]),)).fetchone()
+                finally:
+                    _c.close()
+                sku = (r0["sku"] if r0 else "") or ""
+            if not alias or not sku:
+                raise BizError("alias_missing")
+            conn = db()
+            try:
+                p = conn.execute("""SELECT * FROM products
+                                    WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                                 (sku, sku)).fetchone()
+                if not p:
+                    raise BizError("product_not_found", sku=sku)
+                conn.execute("DELETE FROM product_aliases WHERE IFNULL(customer_id,0)=IFNULL(?,0) AND UPPER(alias)=UPPER(?)",
+                             (cid, alias))
+                conn.execute("""INSERT INTO product_aliases(customer_id,alias,product_id,source,created_by,created_at)
+                                VALUES(?,?,?,?,?,?)""",
+                             (cid, alias, p["id"], (body.get("source") or "manual"), user["username"], now()))
+                conn.commit()
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "alias_saved", alias=alias, sku=p["sku"]),
+                                       "data": {"sku": p["sku"], "product_id": p["id"]}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/import/profiles":
+            cid = body.get("customer_id") or None
+            name = (body.get("name") or "default").strip()
+            hm = json.dumps(body.get("header_map") or {}, ensure_ascii=False)
+            conn = db()
+            try:
+                old = conn.execute("""SELECT id FROM import_profiles
+                                      WHERE IFNULL(customer_id,0)=IFNULL(?,0) AND name=?""", (cid, name)).fetchone()
+                if old:
+                    conn.execute("UPDATE import_profiles SET header_map=?, updated_at=? WHERE id=?",
+                                 (hm, now(), old["id"]))
+                    pid = old["id"]
+                else:
+                    cur = conn.execute("""INSERT INTO import_profiles(customer_id,name,header_map,created_by,created_at,updated_at)
+                                          VALUES(?,?,?,?,?,?)""", (cid, name, hm, user["username"], now(), now()))
+                    pid = cur.lastrowid
+                conn.commit()
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "profile_saved"),
+                                       "data": {"id": pid}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/wms/import/preview":
+            text = (body.get("text") or "").strip()
+            if not text:
+                raise BizError("import_empty")
+            cid = body.get("customer_id") or None
+            mapping = body.get("header_map") or {}
+            conn = db()
+            try:
+                return self.send_json({"ok": True, "data": _import_preview(conn, text, cid, mapping)}) or True
+            finally:
+                conn.close()
+
+        # ------------------------------------------------ 入库单：建单即入库
+        if path == "/api/wms/asns":
+            items = [x for x in (body.get("items") or []) if int(x.get("qty") or 0) > 0]
+            if not items:
+                raise BizError("asn_empty")
+            arrived = (body.get("arrived_date") or "").strip() or now()[:10]
+            conn = db()
+            try:
+                dflt = (body.get("location") or "").strip() or \
+                       (_first(conn.execute("SELECT code FROM locations ORDER BY code LIMIT 1").fetchone()) or "")
+                if not dflt:
+                    raise BizError("need_location")
+                conn.execute("BEGIN")
+                no = doc_no(conn, "asns", "no", "ASN-", 4)
+                charge = body.get("charge_usd")
+                try:
+                    charge = float(charge) if charge not in (None, "") else 0.0
+                except (TypeError, ValueError):
+                    charge = 0.0
+                cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at,
+                                        container_no,bl_no,trade_mode,origin_country,port_of_loading,
+                                        arrived_date,charge_usd,charge_note)
+                                      VALUES(?,?,?,?,'closed',?,?,?,?,?,?,?,?,?,?,?)""",
+                                   (no, body.get("customer_id") or None, (body.get("supplier") or "").strip(),
+                                    (body.get("eta") or "").strip(), (body.get("remark") or "").strip(),
+                                    user["username"], now(), (body.get("container_no") or "").strip(),
+                                    (body.get("bl_no") or "").strip(), (body.get("trade_mode") or "general").strip(),
+                                    (body.get("origin_country") or "").strip(),
+                                    (body.get("port_of_loading") or "").strip(), arrived, charge,
+                                    (body.get("charge_note") or "").strip()))
+                aid = cur.lastrowid
+                total, lines = 0, 0
+                for it in items:
+                    sku = (it.get("sku") or "").strip()
+                    p = conn.execute("""SELECT * FROM products
+                                        WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                                     (sku, sku)).fetchone()
+                    if not p:
+                        raise BizError("product_not_found", sku=sku)
+                    qty = int(it.get("qty") or 0)
+                    lstat = (it.get("line_status") or "ok").strip()
+                    if lstat not in ("ok", "pending", "rejected"):
+                        lstat = "ok"
+                    loc = (it.get("location") or "").strip() or dflt
+                    # 只有「确认收货」的货才真正进库存；待客户确认 / 拒收只登记，不占可用库存
+                    if lstat == "ok":
+                        move_stock(user, "inbound", p["sku"], loc, qty, "", "ASN " + no,
+                                   reference_no=no, channel="asn", _conn=conn)
+                        total += qty
+                    conn.execute("""INSERT INTO asn_items(asn_id,product_id,expected_qty,received_qty,
+                                      remark,diff_type,diff_note,line_status,shipped_qty,want_color,want_size,location)
+                                    VALUES(?,?,?,?,?,?,?,?,0,?,?,?)""",
+                                 (aid, p["id"], int(it.get("expected_qty") or qty), qty,
+                                  (it.get("remark") or "").strip(), (it.get("diff_type") or "none").strip(),
+                                  (it.get("diff_note") or "").strip(), lstat,
+                                  (it.get("want_color") or "").strip(), (it.get("want_size") or "").strip(),
+                                  loc if lstat == "ok" else ""))
+                    lines += 1
+                audit(conn, user, "create", "asn", aid, "%s +%d pcs" % (no, total))
+                conn.execute("COMMIT")
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "asn_created", no=no, lines=lines, qty=total),
+                                       "data": {"id": aid, "no": no, "qty": total, "lines": lines}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/asns/(\d+)/void$", path)
+        if m:
+            if user["role"] != "admin":
+                raise BizError("admin_only")
+            aid = int(m.group(1))
+            conn = db()
+            try:
+                a = conn.execute("SELECT * FROM asns WHERE id=?", (aid,)).fetchone()
+                if not a:
+                    raise BizError("asn_missing")
+                if (a["voided_at"] or ""):
+                    raise BizError("asn_voided", no=a["no"], qty=0)
+                shipped = _first(conn.execute(
+                    "SELECT IFNULL(SUM(IFNULL(shipped_qty,0)),0) FROM asn_items WHERE asn_id=?", (aid,)).fetchone()) or 0
+                if shipped > 0:
+                    raise BizError("asn_void_has_ship", qty=shipped)
+                conn.execute("BEGIN")
+                back = 0
+                for it in conn.execute("""SELECT i.*, p.sku FROM asn_items i JOIN products p ON p.id=i.product_id
+                                          WHERE i.asn_id=? AND IFNULL(i.line_status,'ok')='ok'""", (aid,)).fetchall():
+                    left = int(it["received_qty"] or 0)
+                    if left <= 0:
+                        continue
+                    locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 " + FIFO_SQL,
+                                        (it["product_id"],)).fetchall()
+                    for L in locs:
+                        if left <= 0:
+                            break
+                        take = min(left, L["qty"])
+                        move_stock(user, "outbound", it["sku"], L["location"], take, "", "VOID " + a["no"],
+                                   reference_no=a["no"], channel="asn", _conn=conn)
+                        left -= take
+                    if left > 0:
+                        raise BizError("insufficient", name=it["sku"], loc="-",
+                                       have=int(it["received_qty"] or 0) - left, want=int(it["received_qty"] or 0))
+                    back += int(it["received_qty"] or 0)
+                conn.execute("UPDATE asns SET voided_at=?, void_reason=? WHERE id=?",
+                             (now(), (body.get("reason") or "").strip(), aid))
+                audit(conn, user, "void", "asn", aid, "%s -%d" % (a["no"], back))
+                conn.execute("COMMIT")
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "asn_voided", no=a["no"], qty=back)}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/asns/(\d+)/item/(\d+)/(release|reject)$", path)
+        if m:
+            aid, iid, act = int(m.group(1)), int(m.group(2)), m.group(3)
+            conn = db()
+            try:
+                it = conn.execute("""SELECT i.*, p.sku FROM asn_items i JOIN products p ON p.id=i.product_id
+                                     WHERE i.id=? AND i.asn_id=?""", (iid, aid)).fetchone()
+                if not it:
+                    raise BizError("asn_line_missing", sku="?")
+                if (it["line_status"] or "ok") != "pending":
+                    raise BizError("saved")
+                if act == "release":
+                    loc = (body.get("location") or "").strip() or \
+                          (_first(conn.execute("SELECT code FROM locations ORDER BY code LIMIT 1").fetchone()) or "")
+                    conn.execute("BEGIN")
+                    move_stock(user, "inbound", it["sku"], loc, int(it["received_qty"] or 0), "", "ASN release",
+                               reference_no="ASN", channel="asn", _conn=conn)
+                    conn.execute("UPDATE asn_items SET line_status='ok', location=? WHERE id=?", (loc, iid))
+                    audit(conn, user, "release", "asn", aid, "line %s +%d" % (it["sku"], it["received_qty"] or 0))
+                    conn.execute("COMMIT")
+                else:
+                    conn.execute("UPDATE asn_items SET line_status='rejected' WHERE id=?", (iid,))
+                    audit(conn, user, "reject", "asn", aid, "line %s" % it["sku"])
+                    conn.commit()
+                return self.send_json({"ok": True}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/asns/(\d+)/charge$", path)
+        if m:
+            if user["role"] != "admin":
+                raise BizError("admin_only")
+            aid = int(m.group(1))
+            try:
+                usd = float(body.get("charge_usd") or 0)
+            except (TypeError, ValueError):
+                usd = 0.0
+            conn = db()
+            try:
+                a = conn.execute("SELECT * FROM asns WHERE id=?", (aid,)).fetchone()
+                if not a:
+                    raise BizError("asn_missing")
+                conn.execute("UPDATE asns SET charge_usd=?, charge_note=? WHERE id=?",
+                             (usd, (body.get("charge_note") or "").strip(), aid))
+                conn.commit()
+                audit(conn, user, "charge", "asn", aid, "%s %.2f USD" % (a["no"], usd))
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "charge_saved", usd="%.2f" % usd)}) or True
+            finally:
+                conn.close()
+
+        # ------------------------------------------------ 发运单：一次装车发运，可分批
+        if path == "/api/wms/shipments":
+            orders = body.get("orders") or []
+            if not orders:
+                raise BizError("ship_empty")
+            ship_date = (body.get("ship_date") or "").strip() or now()[:10]
+            mode = (body.get("mode") or "sea").strip()
+            if not mode:
+                raise BizError("mode_required")
+            conn = db()
+            try:
+                rows = []
+                for o in orders:
+                    oid = int(o.get("order_id") or 0)
+                    for ln in (o.get("items") or []):
+                        q = int(ln.get("qty") or 0)
+                        if q <= 0:
+                            continue
+                        rows.append((oid, int(ln.get("product_id") or 0),
+                                     (ln.get("sku") or "").strip(), q, int(ln.get("item_id") or 0)))
+                if not rows:
+                    raise BizError("ship_empty")
+                cust = body.get("customer_id") or \
+                       _first(conn.execute("SELECT customer_id FROM orders WHERE id=?", (rows[0][0],)).fetchone())
+                conn.execute("BEGIN")
+                no = doc_no(conn, "shipments", "no", "SHP-", 4)
+                cur = conn.execute("""INSERT INTO shipments(no,customer_id,ship_date,mode,carrier,doc_no,
+                                        container_no,seal_no,vessel_voyage,flight_no,plate_no,driver,dest,
+                                        remark,status,created_by,created_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?)""",
+                                   (no, cust, ship_date, mode, (body.get("carrier") or "").strip(),
+                                    (body.get("doc_no") or "").strip(), (body.get("container_no") or "").strip(),
+                                    (body.get("seal_no") or "").strip(), (body.get("vessel_voyage") or "").strip(),
+                                    (body.get("flight_no") or "").strip(), (body.get("plate_no") or "").strip(),
+                                    (body.get("driver") or "").strip(), (body.get("dest") or "").strip(),
+                                    (body.get("remark") or "").strip(), user["username"], now()))
+                sid = cur.lastrowid
+                for oid, pid, sku, q, item_id in rows:
+                    conn.execute("""INSERT INTO shipment_items(shipment_id,order_id,product_id,sku,qty)
+                                    VALUES(?,?,?,?,?)""", (sid, oid, pid, sku, q))
+                audit(conn, user, "create", "shipment", sid, no)
+                conn.execute("COMMIT")
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "ship_created", no=no),
+                                       "data": {"id": sid, "no": no}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/shipments/(\d+)/confirm$", path)
+        if m:
+            sid = int(m.group(1))
+            conn = db()
+            try:
+                s = conn.execute("SELECT * FROM shipments WHERE id=?", (sid,)).fetchone()
+                if not s:
+                    raise BizError("shipment_missing")
+                if s["status"] != "draft":
+                    raise BizError("ship_confirmed_lock")
+                conn.execute("BEGIN")
+                moved, short = 0, 0
+                touched_orders = {}
+                for si in conn.execute("SELECT * FROM shipment_items WHERE shipment_id=?", (sid,)).fetchall():
+                    left = int(si["qty"] or 0)
+                    if left <= 0:
+                        continue
+                    got = 0
+                    pid = _resolve_pid(conn, si["sku"], si["product_id"])
+                    if not pid:
+                        short += left          # 商品都认不出来，整行记缺口，不阻断
+                        continue
+                    locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 " + FIFO_SQL,
+                                        (pid,)).fetchall()
+                    for L in locs:
+                        if left <= 0:
+                            break
+                        take = min(left, L["qty"])
+                        move_stock(user, "outbound", si["sku"], L["location"], take, "",
+                                   "Ship " + s["no"], reference_no=s["no"], channel="order",
+                                   courier=s["carrier"] or "", tracking_no=s["doc_no"] or "", _conn=conn)
+                        left -= take
+                        got += take
+                    if left > 0:            # 库存不足只记缺口，绝不整单回滚
+                        short += left
+                    if got > 0:
+                        # 批次分摊：把出掉的件数摊回入库批次，批次清零就停止计费
+                        batch_alloc_out(conn, pid, got)
+                        if si["order_id"]:
+                            row = conn.execute("""SELECT * FROM order_items
+                                                  WHERE order_id=? AND product_id=?
+                                                  ORDER BY id LIMIT 1""",
+                                               (si["order_id"], pid)).fetchone()
+                            if row:
+                                conn.execute("UPDATE order_items SET shipped_qty=IFNULL(shipped_qty,0)+? WHERE id=?",
+                                             (got, row["id"]))
+                        touched_orders[si["order_id"]] = True
+                        moved += got
+                if moved <= 0:          # 一件都没出成，这张单没有意义，整单回滚让人去补货
+                    raise BizError("ship_empty")
+                # 订单状态：全发完 shipped，否则 partial
+                for oid in [k for k in touched_orders if k]:
+                    o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                    if not o:
+                        continue
+                    tot = conn.execute("""SELECT IFNULL(SUM(qty),0) q, IFNULL(SUM(shipped_qty),0) s
+                                          FROM order_items WHERE order_id=?""", (oid,)).fetchone()
+                    st = "shipped" if (tot["q"] > 0 and tot["s"] >= tot["q"]) else "partial"
+                    conn.execute("UPDATE orders SET status=?, ship_date=?, shipped_at=? WHERE id=?",
+                                 (st, s["ship_date"], now(), oid))
+                conn.execute("UPDATE shipments SET status='confirmed', confirmed_at=? WHERE id=?",
+                             (now(), sid))
+                closed = batch_close_zero(conn)
+                audit(conn, user, "confirm", "shipment", sid, "%s out=%d short=%d" % (s["no"], moved, short))
+                conn.execute("COMMIT")
+                return self.send_json({"ok": True,
+                                       "msg": tr(self.lang(), "ship_confirmed", no=s["no"], qty=moved, short=short),
+                                       "data": {"qty": moved, "short": short, "closed_batches": closed}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/shipments/(\d+)/cancel$", path)
+        if m:
+            sid = int(m.group(1))
+            conn = db()
+            try:
+                s = conn.execute("SELECT * FROM shipments WHERE id=?", (sid,)).fetchone()
+                if not s:
+                    raise BizError("shipment_missing")
+                if s["status"] == "confirmed":
+                    raise BizError("ship_confirmed_lock")
+                conn.execute("UPDATE shipments SET status='cancelled', cancelled_at=? WHERE id=?", (now(), sid))
+                conn.commit()
+                audit(conn, user, "cancel", "shipment", sid, s["no"])
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "ship_cancelled", no=s["no"])}) or True
+            finally:
+                conn.close()
+
         if path == "/api/wms/orders":
+            # 零校验建单：库存不够、系统里没这个款、客户写法对不上——统统可以进单，
+            # 能发的先发，发不了的挂着。这是办公室的真实工作方式。
             items = [x for x in (body.get("items") or []) if int(x.get("qty") or 0) > 0]
             if not items:
                 raise BizError("order_need_lines")
             conn = db()
             try:
-                rows = []
+                cid = body.get("customer_id") or None
+                rows, short_total = [], 0
                 for it in items:
-                    p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'",
-                                     ((it.get("sku") or "").strip(),)).fetchone()
-                    if not p:
-                        raise BizError("product_not_found", sku=it.get("sku"))
-                    rows.append((p["id"], int(it["qty"])))
-                no = doc_no(conn, "orders", "no", "T", 6)
-                no = no.replace("T", "T", 1)
+                    qty = int(it.get("qty") or 0)
+                    sku = (it.get("sku") or "").strip()
+                    raw = (it.get("raw_text") or "").strip()
+                    p = None
+                    if sku:
+                        p = conn.execute("""SELECT * FROM products
+                                            WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                                         (sku, sku)).fetchone()
+                    # 客户以前确认过的写法优先认，系统自己从不猜
+                    if p is None and cid and (raw or sku):
+                        p = conn.execute("""SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id
+                                            WHERE a.customer_id=? AND UPPER(a.alias)=UPPER(?) AND p.status='active'""",
+                                         (cid, raw or sku)).fetchone()
+                    if p is not None:
+                        onhand = _first(conn.execute("SELECT IFNULL(SUM(qty),0) FROM stock WHERE product_id=?",
+                                                     (p["id"],)).fetchone()) or 0
+                        if qty > onhand:
+                            short_total += qty - onhand
+                        rows.append((p["id"], qty, raw, "", it))
+                    else:
+                        # 系统里没有这个款色码：照样建单，整行算缺口，把客户原文留着
+                        short_total += qty
+                        rows.append((0, qty, raw or sku, "unmatched", it))
+                no = doc_no(conn, "orders", "no", "SO-", 4)
+                conn.execute("BEGIN")
                 cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,carrier,remark,created_by,created_at,
-                                        dest_country,incoterm,customs_status)
-                                      VALUES(?,?,?,'created',?,?,?,?,?,?,'pending')""",
-                                   (no, body.get("customer_id") or None, (body.get("customer_ref") or "").strip(),
-                                    (body.get("carrier") or "Default").strip(),
+                                        dest_country,incoterm,customs_status,due_date)
+                                      VALUES(?,?,?,'created',?,?,?,?,?,?,'pending',?)""",
+                                   (no, cid, (body.get("customer_ref") or "").strip(),
+                                    (body.get("carrier") or "").strip(),
                                     (body.get("remark") or "").strip(), user["username"], now(),
                                     (body.get("dest_country") or "").strip(),
-                                    (body.get("incoterm") or "").strip()))
+                                    (body.get("incoterm") or "FOB").strip(),
+                                    (body.get("due_date") or "").strip()))
                 oid = cur.lastrowid
-                for pid, q in rows:
-                    conn.execute("INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty) VALUES(?,?,?,0,0,0)",
-                                 (oid, pid, q))
-                audit(conn, user, "create", "order", oid, no)
+                for pid, q, raw, lstat, it in rows:
+                    conn.execute("""INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty,
+                                      remark,raw_text,short_reason,line_status,want_color,want_size)
+                                    VALUES(?,?,?,0,0,0,?,?,?,?,?,?)""",
+                                 (oid, pid, q,
+                                  (it.get("remark") or "").strip(), raw,
+                                  (it.get("short_reason") or "").strip(), lstat,
+                                  (it.get("want_color") or "").strip(),
+                                  (it.get("want_size") or "").strip()))
+                audit(conn, user, "create", "order", oid, "%s %d lines short=%d" % (no, len(rows), short_total))
+                conn.execute("COMMIT")
+                return self.send_json({"ok": True,
+                                       "msg": tr(self.lang(), "order_created", no=no, lines=len(rows),
+                                                 qty=sum(r[1] for r in rows), short=short_total),
+                                       "data": {"id": oid, "no": no, "short": short_total}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/orders/(\d+)/void$", path)
+        if m:
+            oid = int(m.group(1))
+            conn = db()
+            try:
+                o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                if not o:
+                    raise BizError("order_missing")
+                shipped = _first(conn.execute(
+                    "SELECT IFNULL(SUM(shipped_qty),0) FROM order_items WHERE order_id=?", (oid,)).fetchone()) or 0
+                if shipped > 0:
+                    raise BizError("order_void_has_ship")
+                conn.execute("UPDATE orders SET status='cancelled', voided_at=?, void_reason=? WHERE id=?",
+                             (now(), (body.get("reason") or "").strip(), oid))
                 conn.commit()
-                return self.send_json({"ok": True, "data": {"id": oid, "no": no}}) or True
+                audit(conn, user, "void", "order", oid, o["no"])
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "order_voided", no=o["no"])}) or True
             finally:
                 conn.close()
 
@@ -3774,6 +4956,16 @@ class Handler(BaseHTTPRequestHandler):
                                            WHERE i.take_id=? AND i.counted_qty IS NOT NULL
                                            ORDER BY ABS(IFNULL(i.diff,0)) DESC""", (tid,)).fetchall()
                     head = ["Stocktake", "SKU", "Item", "Location", "System", "Counted", "Variance", "Reason", "Counted at"]
+                elif kind == "billing":
+                    d = billing_data(conn, (body.get("month") or "").strip())
+                    rows = [[r["no"], r["customer"], r["arrived"] or "", r["charge_closed_at"] or "",
+                             r["days"] if r["days"] is not None else "", r["received"], r["remaining"],
+                             "%.2f" % r["charge_usd"],
+                             "Billed" if r["billable"] else ("In storage" if r["state"] == "earning" else "Other month"),
+                             r.get("charge_note") or ""]
+                            for r in d["rows"]]
+                    head = ["Batch", "Customer", "Arrived", "Cleared", "Days held", "Received pcs",
+                            "Remaining pcs", "Charge USD", "State", "Note"]
                 elif kind == "settlement":
                     d = settlement_data(conn, (body.get("month") or "").strip())
                     rows = [[r["customer"], r["skus"], r["closing_qty"], "%.3f" % r["closing_cbm"],
@@ -3793,9 +4985,9 @@ class Handler(BaseHTTPRequestHandler):
                                              ORDER BY m.id DESC""").fetchall()
                     head = ["Time", "Type", "SKU", "Qty", "Location", "Reference"]
                 content = _csv_bytes([list(r) for r in rows], head).decode("utf-8-sig")
-                if kind == "settlement":
-                    fn = "settlement_%s_%s.csv" % ((body.get("month") or now()[:7]),
-                                                   datetime.now().strftime("%Y%m%d_%H%M%S"))
+                if kind in ("settlement", "billing"):
+                    fn = "%s_%s_%s.csv" % (kind, (body.get("month") or now()[:7]),
+                                           datetime.now().strftime("%Y%m%d_%H%M%S"))
                 else:
                     fn = "%s_%s.csv" % (kind, datetime.now().strftime("%Y%m%d_%H%M%S"))
                 cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at)
