@@ -3317,7 +3317,14 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             # 仓务员也能建，但只能是「最小档案」，落库后标记待完善，由管理员补商务信息
             review = 0 if user["role"] == "admin" else 1
             conn = db()
-            code = next_spu_code(conn)
+            want = (b.get("code") or "").strip().upper()
+            if want:
+                if conn.execute("SELECT id FROM spus WHERE UPPER(code)=UPPER(?)", (want,)).fetchone():
+                    conn.close()
+                    raise BizError("sku_exists", sku=want)
+                code = want
+            else:
+                code = next_spu_code(conn)
             cur = conn.execute("""INSERT INTO spus(code,name,category,brand,unit,created_at,needs_review,customer_id,supplier_name,supplier_contact)
                                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
                                (code, name, b.get("category") or "", b.get("brand") or "",
@@ -3624,8 +3631,13 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             if not name:
                 conn.close()
                 raise BizError("sku_name_required")
+            def _keep(k):
+                return b.get(k) if k in b else spu[k]
+
             conn.execute("""UPDATE spus SET name=?, category=?, brand=?, supplier_name=?,
-                                   supplier_contact=?, unit=?, needs_review=0, customer_id=? WHERE id=?""",
+                                   supplier_contact=?, unit=?, needs_review=0, customer_id=?,
+                                   hs_code=?, origin_country=?, declared_name=?, net_weight=?, cbm=?
+                            WHERE id=?""",
                          (name,
                           (b.get("category") if "category" in b else spu["category"]) or "",
                           (b.get("brand") if "brand" in b else spu["brand"]) or "",
@@ -3633,6 +3645,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                           (b.get("supplier_contact") if "supplier_contact" in b else spu["supplier_contact"]) or "",
                           (b.get("unit") if "unit" in b else spu["unit"]) or "件",
                           (b.get("customer_id") if "customer_id" in b else spu["customer_id"]) or None,
+                          _keep("hs_code"), _keep("origin_country"), _keep("declared_name"),
+                          _keep("net_weight"), _keep("cbm"),
                           spu_id))
             # 规格上的名称跟随款式名（规格名 = 款式名）
             conn.execute("UPDATE products SET name=? WHERE spu_id=?", (name, spu_id))
@@ -3668,10 +3682,11 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             color = b["color"].strip() if "color" in b else p["color"]
             size = b["size"].strip() if "size" in b else p["size"]
             conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=?, barcode=?,
-                                   color=?, size=?, needs_review=0 WHERE id=?""",
+                                   color=?, size=?, status=?, needs_review=0 WHERE id=?""",
                          (b.get("name") or p["name"], b.get("category") or p["category"],
                           b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]),
-                          barcode, color or None, size or None, pid))
+                          barcode, color or None, size or None,
+                          (b.get("status") or p["status"] or "active"), pid))
             conn.close()
             return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
         return self.send_error(404, "Not Found")
@@ -5096,6 +5111,35 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "filename": fn, "rows": len(rows)}}) or True
             finally:
                 conn.close()
+
+        if path == "/api/wms/stock/move":
+            if user["role"] != "admin":
+                raise BizError("admin_edit")
+            sku = (body.get("sku") or "").strip()
+            frm = (body.get("from") or "").strip()
+            to = (body.get("to") or "").strip()
+            try:
+                qty = int(body.get("qty") or 0)
+            except (TypeError, ValueError):
+                raise BizError("qty_int")
+            if not sku or not frm or not to or qty <= 0:
+                raise BizError("field_required")
+            if frm == to:
+                raise BizError("exists")
+            conn = db()
+            try:
+                move_stock(user, "outbound", sku, frm, qty, remark="移库", _conn=conn)
+                move_stock(user, "inbound", sku, to, qty, remark="移库", _conn=conn)
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+            return self.send_json({"ok": True, "message": tr(self.lang(), "saved")}) or True
 
         return True
 

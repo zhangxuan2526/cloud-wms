@@ -97,16 +97,18 @@
         const v = find(c, s);
         if (!v) { h += `<td class="mx-na">·</td>`; return; }
         const oh = Number(v.total_qty || 0);
-        h += `<td class="mx-cell" data-color="${esc(c)}" data-size="${esc(s)}" data-sku="${esc(v.sku)}" data-oh="${oh}">
+        const locTxt = (v.locs && v.locs.length)
+          ? v.locs.map(l => l.location + (mode === 'out' ? ' (' + num(l.qty) + ')' : '')).join(' / ') : '';
+        h += `<td class="mx-cell" data-color="${esc(c)}" data-size="${esc(s)}" data-sku="${esc(v.sku)}" data-oh="${oh}" data-loc="${esc(locTxt)}">
             <input type="number" min="0" step="1" class="mx-in" data-sku="${esc(v.sku)}" data-color="${esc(c)}" data-size="${esc(s)}">
-            <div class="mx-oh">${mode === 'out' ? '在库 ' + num(oh) : esc(v.sku)}</div></td>`;
+            <div class="mx-oh">${mode === 'out' ? '在库 ' + num(oh) + (locTxt ? ' · ' + esc(locTxt) : '') : esc(v.sku)}</div></td>`;
       });
       h += `<td class="mx-tot" data-rowtot="${esc(c)}">0</td></tr>`;
     });
     h += `</tbody></table></div>`;
     h += `<div class="mx-foot"><span>键盘也能用：Tab 换格、↑↓ 改数量</span>
-        <button class="btn-dash mini" data-v3="mxclear">清空</button>
-        <button class="btn-green mini" data-v3="mxadd">＋ 加入明细</button></div>`;
+        <span id="mxsum" class="mx-sub" style="margin-left:auto"></span>
+        <button class="btn-dash mini" data-v3="mxclear">清空</button></div>`;
     box.innerHTML = h;
     $$v('#v3mx .mx-in').forEach(inp => {
       inp.addEventListener('input', () => {
@@ -116,6 +118,7 @@
         $$v(`#v3mx .mx-in[data-color="${c}"]`).forEach(x => { t += Number(x.value) || 0; });
         const td = $v(`#v3mx td[data-rowtot="${c}"]`);
         if (td) td.textContent = t ? num(t) : 0;
+        mxSum();
       });
       inp.addEventListener('keydown', e => {
         if (e.key !== 'Enter') return;
@@ -125,6 +128,33 @@
         if (i >= 0 && all[i + 1]) all[i + 1].focus();
       });
     });
+  }
+
+  /* 矩阵里的数量就是这个单子的明细，不再单独「加入明细」 */
+  function mxPicks() {
+    const st = V3.b;
+    if (!st || !st.spu) return [];
+    const vars = st.spu.variants || [];
+    const locEl = D.getElementById('v3_loc');
+    const defLoc = locEl ? locEl.value : '';
+    const out = [];
+    $$v('#v3mx .mx-in').forEach(inp => {
+      const q = Number(inp.value) || 0;
+      if (q <= 0) return;
+      const v = vars.find(x => x.sku === inp.dataset.sku);
+      if (!v) return;
+      const loc = (st.mode === 'in' && defLoc) ? defLoc : ((v.locs && v.locs.length) ? v.locs[0].location : defLoc);
+      out.push({ sku: v.sku, name: st.spu.name, color: v.color, size: v.size,
+                 qty: q, on_hand: v.total_qty || 0, location: loc,
+                 diff_type: 'none', line_status: 'ok', remark: '' });
+    });
+    return out;
+  }
+
+  function mxSum() {
+    const ps = mxPicks();
+    const el = D.getElementById('mxsum');
+    if (el) el.textContent = ps.length ? '已填 ' + ps.length + ' 行 · 共 ' + num(ps.reduce((a, x) => a + x.qty, 0)) + ' 件' : '';
   }
 
   function paintLines() {
@@ -211,20 +241,18 @@
   }
 
   async function drawBuilder() {
-    const [cs, locs] = await Promise.all([customers(), locations()]);
+    const [cs, locs, its] = await Promise.all([customers(), locations(), items()]);
     const mode = V3.b.mode;
     const V = V3.b.hdr || {};
     const sel = (k, dflt) => (V[k] == null ? dflt : V[k]);
-    const optKeep = (list, cur) => list.replace(/selected/g, '').replace('value="' + esc(cur) + '"', 'value="' + esc(cur) + '" selected');
-    const head = mode === 'in'
-      ? `<div class="f2">
+    const spuCodes = Array.from(new Set((its || []).map(i => i.spu).filter(Boolean)));
+    const headIn = `<div class="f2">
            <div class="field"><span>客户 *</span>
              <div class="pick-inline">
                <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
                <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
              </div></div>
            <div class="field"><span>到货日 *</span><input id="v3_arrived" type="date" value="${esc(sel('v3_arrived', today()))}"></div>
-           <div class="field"><span>默认库位</span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>
            <div class="field"><span>柜号</span><input id="v3_ctr" placeholder="MSKU 4712 883" value="${esc(sel('v3_ctr', ''))}"></div>
            <div class="field"><span>B/L 提单号</span><input id="v3_bl" placeholder="BL-SHA-2026-0118" value="${esc(sel('v3_bl', ''))}"></div>
            <div class="field"><span>贸易方式</span><select id="v3_tm">
@@ -232,37 +260,72 @@
              <option value="reexport">复出口</option><option value="transit">中转</option></select></div>
            <div class="field"><span>这批货仓储费 (USD)</span><input id="v3_charge" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(sel('v3_charge', ''))}"></div>
            <div class="field"><span>费用备注</span><input id="v3_chargenote" placeholder="例如：本批共 20 箱" value="${esc(sel('v3_chargenote', ''))}"></div>
-         </div>`
-      : `<div class="f2">
-           <div class="field"><span>客户 *</span><select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select></div>
+         </div>`;
+    const headOut = `<div class="f2">
+           <div class="field"><span>客户 *</span>
+             <div class="pick-inline">
+               <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
+               <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
+             </div></div>
            <div class="field"><span>客户单号</span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
            <div class="field"><span>要求交期</span><input id="v3_due" type="date" value="${esc(sel('v3_due', ''))}"></div>
            <div class="field"><span>目的地</span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
-           <div class="field"><span>贸易条款</span><select id="v3_inc">
-             <option>FOB</option><option>CIF</option><option>EXW</option><option>DDP</option><option>DAP</option></select></div>
          </div>`;
+    const locField = mode === 'in'
+      ? `<div class="field"><span>入库库位</span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
+    const nsLocField = `<div class="field"><span>入库库位</span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
     openDrawer(mode === 'in' ? '新建入库单' : '新建出库单', `
-      ${head}
-      <div class="sec-t">① 选款号</div>
+      ${mode === 'in' ? headIn : headOut}
+      <div class="sec-t">① 选款号 <span class="mx-sub">可以手输款号或品名搜索${mode === 'out' ? '库存' : ''}，也可以直接新建一个款</span></div>
       <div class="pick-row">
-        <input id="v3_spu" placeholder="款号，例如 SPU-1001" list="v3_spu_list" style="flex:1">
-        <datalist id="v3_spu_list">${(await items()).map(i => i.spu).filter((v, i2, a) => v && a.indexOf(v) === i2)
-        .map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+        <input id="v3_spu" placeholder="款号 / 品名 / SKU，例如 SPU-1001 或 卫衣" autocomplete="off" style="flex:1">
         <button class="btn-solid mini" data-v3="loadspu">载入款式</button>
-        <button class="btn-dash mini" data-v3="newspu">＋ 新建款号</button>
-        <button class="btn-dash mini" data-v3="addcolor">＋ 加颜色</button>
+        <button class="btn-dash mini" data-v3="toggleNewSpu">＋ 新建款号</button>
         <button class="btn-dash mini" data-v3="paste">📋 粘贴导入</button>
       </div>
-      <div class="sec-t">② 按颜色 × 尺码填数量</div>
+      <div id="v3_hits" class="hits"></div>
+      <div id="v3_newspu" class="newspu hidden">
+        <div class="f2">
+          <div class="field"><span>款号</span><input id="ns_code" placeholder="留空自动生成，例如 SPU-2001"></div>
+          <div class="field"><span>款名 *</span><input id="ns_name" placeholder="例如：加绒连帽卫衣"></div>
+          <div class="field"><span>颜色（逗号分隔）</span><input id="ns_colors" placeholder="黑 Black,灰 Grey"></div>
+          <div class="field"><span>尺码（逗号分隔）</span><input id="ns_sizes" placeholder="S,M,L,XL"></div>
+          ${mode === 'in' ? nsLocField : ''}
+        </div>
+        <div class="ns-foot"><button class="btn-green mini" data-v3="savespu">保存并载入</button>
+          <span class="mx-sub">保存后矩阵里就有颜色×尺码，直接填数量</span></div>
+      </div>
+      ${mode === 'in' ? `<div class="note-line">${locField}</div>` : ''}
+      <div class="sec-t">② 按颜色 × 尺码填数量 <span class="mx-sub">填了数量的格子就算这一单的明细，不用再单独加行</span></div>
       <div id="v3mx"></div>
       <div class="note-row"><span>整单备注</span>
-        <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>
-      <div class="sec-t">③ 本单明细 <span class="mx-sub">（已加入的行，提交前可改差异类型、库位和单行备注）</span></div>
-      <div id="v3lines"></div>`,
+        <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
     paintMatrix(mode);
-    paintLines();
+    const inp = D.getElementById('v3_spu');
+    if (inp) {
+      const hits = D.getElementById('v3_hits');
+      const renderHits = () => {
+        const kw = inp.value.trim().toLowerCase();
+        if (!kw) { hits.innerHTML = ''; return; }
+        const seen = new Set(); const out = [];
+        (its || []).forEach(i => {
+          if (i.status === 'inactive') return;
+          const hay = [i.spu, i.sku, i.name].join(' ').toLowerCase();
+          if (!hay.includes(kw)) return;
+          const k = i.spu || i.sku;
+          if (seen.has(k)) return; seen.add(k);
+          out.push({ spu: i.spu || i.sku, name: i.name, on_hand: i.on_hand, loc: i.locations || '' });
+        });
+        hits.innerHTML = out.slice(0, 6).map(h => `<div class="hit" data-v3="pickhit" data-code="${esc(h.spu)}">
+            <b class="mono">${esc(h.spu)}</b> <span>${esc(h.name || '')}</span>
+            <span class="sub">${mode === 'out' ? '在库 ' + num(h.on_hand || 0) + (h.loc ? ' · ' + esc(h.loc) : '') : ''}</span></div>`).join('')
+          || `<div class="hit muted">没有匹配的款，可点「＋ 新建款号」直接建一个</div>`;
+      };
+      inp.addEventListener('input', renderHits);
+      inp.addEventListener('focus', renderHits);
+    }
   }
 
   /* ================================================================
@@ -605,7 +668,7 @@
   window.V3UI = {
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
-    drop, V3, spuOf, customers, locations, items, money, TRADE_CN, DIFFS, DIFF_CN, MODES, MODE_CN,
+    drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
   };
 })();
@@ -625,6 +688,7 @@
   const money = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const v3Status = U.v3Status;
   const v3Prio = U.v3Prio;
+  const locOpts = U.locOpts;
 
   /* ---------------- 结算：批次一次性总价 ---------------- */
   async function pageSettle() {
@@ -766,6 +830,117 @@ Cotton Tee	Navy	L	5"></textarea>
   }
 
   /* ================================================================
+     页面：商品（SKU）——可改、可增、可停用、可移库
+     ================================================================ */
+  async function pageItem() {
+    const its = await U.items();
+    const q = S.q.item || {};
+    const kw = (q.kw || '').toLowerCase();
+    const rows = (its || []).filter(r => {
+      if (r.status === 'inactive' && !q.all) return false;
+      if (kw) {
+        const hay = [r.sku, r.name, r.barcode, r.hs_code, r.spu, r.color, r.size].join(' ').toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      if (q.customer && (r.customer || '') !== q.customer) return false;
+      return true;
+    });
+    const cs = Array.from(new Set((its || []).map(r => r.customer).filter(Boolean))).sort();
+    let h = head('📦 商品 <span class="mx-sub">SKU 在这里改：品名、颜色、尺码、条码、报关信息、安全库存、库位都能改</span>',
+      `${isRO() ? '' : `<button class="btn-solid" data-v3="itemnew">＋ 新增 SKU</button>`}`);
+    h += filterBar([
+      fText('SKU / 品名 / 条码 / HS', 'kw', '模糊搜索', 240),
+      fSel('客户', 'customer', ['- 全部 -', ...cs]),
+      fSel('包含停用', 'all', ['- 只看在售 -', '1|含停用']),
+    ], 'item');
+    h += table({
+      id: 'item', rows, key: 'sku',
+      cols: [
+        { t: 'SKU', k: 'sku', render: r => `<span class="mono">${esc(r.sku)}</span>` },
+        { t: '品名', k: 'name', render: r => `${esc(r.name || '')}${r.status === 'inactive' ? ' <span class="pill grey">已停用</span>' : ''}` },
+        { t: '颜色 / 尺码', k: 'color', render: r => esc([r.color, r.size].filter(Boolean).join(' / ') || '-') },
+        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '库位', k: 'locations', render: r => `<span class="sub">${esc(r.locations || '-')}</span>` },
+        { t: '在库', k: 'on_hand', cls: 'num', render: r => num(r.on_hand) },
+        { t: '可用', k: 'available', cls: 'num', render: r => `<b>${num(r.available)}</b>` },
+        { t: '安全库存', k: 'safety_stock', cls: 'num', render: r => num(r.safety_stock) },
+      ],
+      actions: r => `${isRO() ? '' : `<button class="btn-dash mini" data-v3="itemedit" data-sku="${esc(r.sku)}">编辑</button>
+        <button class="btn-dash mini" data-v3="itemtoggle" data-sku="${esc(r.sku)}" data-status="${r.status || 'active'}">${r.status === 'inactive' ? '启用' : '停用'}</button>`}
+        <button class="chev" data-v3="itemopen" data-sku="${esc(r.sku)}">›</button>`,
+    });
+    return h;
+  }
+
+  async function itemOf(sku) {
+    const its = await U.items();
+    return (its || []).find(x => x.sku === sku) || null;
+  }
+
+  async function openItemEdit(sku) {
+    const it = await itemOf(sku);
+    if (!it) return toast('找不到这个 SKU', 'err');
+    const spu = it.spu ? await U.spuOf(it.spu) : null;
+    const v = spu ? (spu.variants || []).find(x => x.sku === sku) : null;
+    const locs = v && v.locs && v.locs.length ? v.locs : [];
+    const locOne = locs[0] || {};
+    const cs = await U.customers();
+    const allLocs = await U.locations();
+    openDrawer('编辑商品 · ' + sku, `
+      <div class="sec-t">款式级（同一款号下所有 SKU 一起改）</div>
+      <div class="f2">
+        <div class="field"><span>款名</span><input id="ie_spu_name" value="${esc(spu ? spu.name : it.name || '')}"></div>
+        <div class="field"><span>所属客户</span><select id="ie_cust">${U.custOpts(cs, spu ? spu.customer_id : '')}</select></div>
+      </div>
+      <div class="sec-t">这个 SKU</div>
+      <div class="f2">
+        <div class="field"><span>品名</span><input id="ie_name" value="${esc(it.name || '')}"></div>
+        <div class="field"><span>颜色</span><input id="ie_color" value="${esc(it.color || '')}"></div>
+        <div class="field"><span>尺码</span><input id="ie_size" value="${esc(it.size || '')}"></div>
+        <div class="field"><span>条码</span><input id="ie_barcode" value="${esc(it.barcode || '')}"></div>
+        <div class="field"><span>HS 编码</span><input id="ie_hs" value="${esc(it.hs_code || '')}"></div>
+        <div class="field"><span>原产地</span><input id="ie_origin" value="${esc(it.origin_country || '')}" placeholder="CN"></div>
+        <div class="field"><span>申报名称</span><input id="ie_decl" value="${esc(it.declared_name || '')}"></div>
+        <div class="field"><span>净重 kg</span><input id="ie_nw" type="number" step="0.001" value="${it.net_weight == null ? '' : it.net_weight}"></div>
+        <div class="field"><span>体积 CBM</span><input id="ie_cbm" type="number" step="0.0001" value="${it.cbm == null ? '' : it.cbm}"></div>
+        <div class="field"><span>安全库存</span><input id="ie_safety" type="number" min="0" value="${it.safety_stock || 0}"></div>
+      </div>
+      <div class="sec-t">库位（在库 ${num(it.on_hand)} 件 · 当前 ${esc(it.locations || '-')}）</div>
+      <div class="f2">
+        <div class="field"><span>从库位</span><select id="ie_from">${locOpts(allLocs, locOne.location || '')}</select></div>
+        <div class="field"><span>移到库位</span><select id="ie_to">${locOpts(allLocs, locOne.location || '')}</select></div>
+        <div class="field"><span>移库数量</span><input id="ie_moveqty" type="number" min="0" value="${locOne.qty || 0}"></div>
+        <div class="field"><span>不改库位就留 0</span><input id="ie_movenone" value="移库只在「从」「到」不同且数量>0 时执行" disabled></div>
+      </div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-v3="itemsave" data-sku="${esc(sku)}" data-pid="${v ? v.id : ''}" data-spu="${spu ? spu.id : ''}">保存</button>`);
+  }
+
+  async function openItemNew() {
+    const its = await U.items();
+    const spus = [];
+    (its || []).forEach(i => { if (i.spu && !spus.some(x => x.code === i.spu)) spus.push({ code: i.spu, name: i.name }); });
+    const cs = await U.customers();
+    const locs = await U.locations();
+    openDrawer('新增 SKU', `
+      <div class="f2">
+        <div class="field"><span>款号</span>
+          <select id="in_spu">${spus.map(s => `<option value="${esc(s.code)}">${esc(s.code)} · ${esc(s.name)}</option>`).join('')}
+            <option value="__new">＋ 新建一个款</option></select></div>
+        <div class="field"><span>新款名（选新建时填）</span><input id="in_spuname" placeholder="例如：加绒连帽卫衣"></div>
+        <div class="field"><span>客户</span><select id="in_cust">${U.custOpts(cs, '')}</select></div>
+        <div class="field"><span>颜色</span><input id="in_color" placeholder="黑 Black"></div>
+        <div class="field"><span>尺码</span><input id="in_size" placeholder="M"></div>
+        <div class="field"><span>初始数量</span><input id="in_qty" type="number" min="0" value="0"></div>
+        <div class="field"><span>入库库位</span><select id="in_loc">${locOpts(locs, '')}</select></div>
+        <div class="field"><span>安全库存</span><input id="in_safety" type="number" min="0" value="0"></div>
+      </div>
+      <div class="mx-hint">初始数量大于 0 时，会把货直接放进选的库位（相当于一次入库），并记录库存流水。</div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-v3="itemcreate">保存</button>`);
+  }
+
+  /* ================================================================
      页面：客户（主数据）
      ================================================================ */
   async function pageCust() {
@@ -853,6 +1028,7 @@ Cotton Tee	Navy	L	5"></textarea>
   PAGES.asn = () => U.pageAsn();
   PAGES.order = () => U.pageOrder();
   PAGES.cust = () => pageCust();
+  PAGES.item = () => pageItem();
   PAGES.ship = () => pageShipList();
   PAGES.settle = () => pageSettle();
 
@@ -971,6 +1147,73 @@ Cotton Tee	Navy	L	5"></textarea>
 
     shiplog: () => window.V3SHIP.shipLog(),
 
+    /* ---- 商品编辑 / 新增 / 停用 ---- */
+    itemedit: (el) => openItemEdit(el.dataset.sku),
+    itemnew: () => openItemNew(),
+    itemsave: async (el) => {
+      const g = id => { const x = document.getElementById(id); return x ? String(x.value == null ? '' : x.value).trim() : ''; };
+      const sku = el.dataset.sku, pid = el.dataset.pid, spuId = el.dataset.spu;
+      try {
+        if (spuId) {
+          await api('/api/spus/' + spuId, { method: 'PUT', body: {
+            name: g('ie_spu_name') || undefined, customer_id: Number(g('ie_cust')) || null,
+            hs_code: g('ie_hs'), origin_country: g('ie_origin'), declared_name: g('ie_decl'),
+            net_weight: g('ie_nw') === '' ? null : Number(g('ie_nw')),
+            cbm: g('ie_cbm') === '' ? null : Number(g('ie_cbm')) } });
+        }
+        await api('/api/products/' + pid, { method: 'PUT', body: {
+          name: g('ie_name'), color: g('ie_color'), size: g('ie_size'),
+          barcode: g('ie_barcode'), safety_stock: Number(g('ie_safety')) || 0 } });
+        const from = g('ie_from'), to = g('ie_to'), mq = Number(g('ie_moveqty')) || 0;
+        if (from && to && from !== to && mq > 0) {
+          await api('/api/wms/stock/move', { method: 'POST', body: { sku: sku, from: from, to: to, qty: mq } });
+        }
+        U.drop('items'); U.drop('spu:' + String(sku.split('-').slice(0, 2).join('-')).toUpperCase());
+        closeDrawer();
+        toast('已保存：' + sku);
+        if (S.cur === 'item') openPage('item', true);
+      } catch (e) { toast(e.message || '保存失败', 'err'); }
+    },
+    itemcreate: async () => {
+      const g = id => { const x = document.getElementById(id); return x ? String(x.value == null ? '' : x.value).trim() : ''; };
+      const color = g('in_color') || '-';
+      const size = g('in_size') || '-';
+      const qty = Number(g('in_qty')) || 0;
+      const safety = Number(g('in_safety')) || 0;
+      const loc = g('in_loc');
+      if (qty > 0 && !loc) return toast('要放货就得选库位', 'err');
+      try {
+        let code = g('in_spu');
+        if (code === '__new') {
+          const nm = g('in_spuname');
+          if (!nm) return toast('新建款要填款名', 'err');
+          const r = await api('/api/spus', { method: 'POST', body: { name: nm, customer_id: Number(g('in_cust')) || null } });
+          code = r.data.code;
+        }
+        const sp = await api('/api/spus/' + encodeURIComponent(code));
+        const spuId = sp.data.id;
+        await api('/api/spus/' + spuId + '/variants', { method: 'POST', body: { pairs: [
+          { color: color, size: size, qty: qty, safety_stock: safety, location: loc || undefined }] } });
+        U.drop('items'); U.drop('spu:' + String(code).toUpperCase());
+        closeDrawer();
+        toast('已新增 SKU：' + code + ' · ' + color + ' / ' + size);
+        if (S.cur === 'item') openPage('item', true);
+      } catch (e) { toast(e.message || '新增失败', 'err'); }
+    },
+    itemtoggle: async (el) => {
+      const sku = el.dataset.sku, st = el.dataset.status === 'inactive' ? 'active' : 'inactive';
+      const it = await itemOf(sku);
+      const spu = it && it.spu ? await U.spuOf(it.spu) : null;
+      const v = spu ? (spu.variants || []).find(x => x.sku === sku) : null;
+      if (!v) return toast('找不到这个 SKU', 'err');
+      try {
+        await api('/api/products/' + v.id, { method: 'PUT', body: { status: st } });
+        U.drop('items');
+        openPage('item', true);
+        toast(st === 'inactive' ? '已停用：' + sku : '已启用：' + sku);
+      } catch (e) { toast(e.message || '操作失败', 'err'); }
+    },
+
     /* ---- 客户主数据 ---- */
     custnew: () => openCust(null),
     custopen: (el) => custDetail(el.dataset.id),
@@ -999,10 +1242,69 @@ Cotton Tee	Navy	L	5"></textarea>
     loadspu: async () => {
       const code = gv('v3_spu');
       if (!code) return toast('请填写款号', 'err');
-      const spu = await U.spuOf(code);
-      if (!spu) return toast('未找到该款式：' + code, 'err');
+      let spu = await U.spuOf(code);
+      if (!spu) {
+        // 手输的款号系统里还没有：按名称搜一次，还没有就引导就地新建
+        const its = await U.items();
+        const kw = code.toLowerCase();
+        const hit = (its || []).find(i => [i.spu, i.sku, i.name].join(' ').toLowerCase().includes(kw));
+        if (hit && hit.spu) { spu = await U.spuOf(hit.spu); }
+        if (!spu) {
+          const box = document.getElementById('v3_newspu');
+          const nm = document.getElementById('ns_name');
+          if (box) { box.classList.remove('hidden'); if (nm && !nm.value) nm.value = code; }
+          return toast('系统里没有「' + code + '」，已打开新建款号，填好点保存即可', 'err');
+        }
+      }
       V3.b.spu = spu;
       U.paintMatrix(V3.b.mode);
+      const h = document.getElementById('v3_hits'); if (h) h.innerHTML = '';
+    },
+
+    toggleNewSpu: () => {
+      const box = document.getElementById('v3_newspu');
+      if (!box) return;
+      box.classList.toggle('hidden');
+      if (!box.classList.contains('hidden')) {
+        const c = document.getElementById('ns_code');
+        if (c && !c.value) c.value = gv('v3_spu');
+      }
+    },
+
+    /* 内联新建款号：款号可自填，颜色尺码自由填，保存后直接载入矩阵 */
+    savespu: async () => {
+      const code = gv('ns_code');
+      const name = gv('ns_name');
+      if (!name) return toast('款名必填', 'err');
+      const colors = gv('ns_colors').split(/[,，]/).map(x => x.trim()).filter(Boolean);
+      const sizes = gv('ns_sizes').split(/[,，]/).map(x => x.trim()).filter(Boolean);
+      const custEl = document.getElementById('v3_cust');
+      try {
+        const r = await api('/api/spus', { method: 'POST', body: {
+          name: name, code: code || undefined,
+          customer_id: custEl && custEl.value ? Number(custEl.value) : null } });
+        const sp = r.data || {};
+        const pairs = [];
+        (colors.length ? colors : ['-']).forEach(c => {
+          (sizes.length ? sizes : ['-']).forEach(sz => pairs.push({ color: c, size: sz }));
+        });
+        await api('/api/spus/' + sp.id + '/variants', { method: 'POST', body: { pairs: pairs } });
+        U.drop('items'); U.drop('spu:' + String(sp.code || '').toUpperCase());
+        const spu = await U.spuOf(sp.code);
+        V3.b.spu = spu;
+        const inp = document.getElementById('v3_spu'); if (inp) inp.value = sp.code;
+        const box = document.getElementById('v3_newspu'); if (box) box.classList.add('hidden');
+        U.paintMatrix(V3.b.mode);
+        toast('已新建款号 ' + sp.code + '，在矩阵里填数量即可');
+      } catch (e) { toast(e.message || '新建失败', 'err'); }
+    },
+
+    pickhit: async (el) => {
+      const code = el.dataset.code;
+      const inp = document.getElementById('v3_spu');
+      if (inp) inp.value = code;
+      const h = document.getElementById('v3_hits'); if (h) h.innerHTML = '';
+      A.loadspu();
     },
 
     /* 客户不在列表里：就地新建，建完自动选中 */
@@ -1089,57 +1391,62 @@ Cotton Tee	Navy	L	5"></textarea>
 
     submit: () => {
       const st = V3.b;
-      if (!st.rows.length) return toast('请先添加明细', 'err');
-      const items = st.rows.filter(r => Number(r.qty) > 0);
-      if (!items.length) return toast('明细数量均为 0，请填写有效数量', 'err');
+      const items = U.mxPicks();
+      if (!items.length) return toast('请先在矩阵里填数量', 'err');
+      const custEl = $v('#v3_cust');
+      if (custEl && !custEl.value) return toast('请选择客户', 'err');
       let body;
       if (st.mode === 'in') {
         body = {
           customer_id: Number(gv('v3_cust')) || null, arrived_date: gv('v3_arrived') || U.today(),
           location: gv('v3_loc'), container_no: gv('v3_ctr'), bl_no: gv('v3_bl'),
           trade_mode: gv('v3_tm'), charge_usd: gv('v3_charge'), charge_note: gv('v3_chargenote'),
-          items: items.map(r => ({ sku: r.sku, qty: Number(r.qty), expected_qty: Number(r.expected_qty || r.qty),
-            diff_type: r.diff_type || 'none', remark: r.remark || '', line_status: r.line_status || 'ok',
-            location: r.location || '', want_color: r.want_color || '', want_size: r.want_size || '' })),
+          remark: gv('v3_rm'),
+          items: items.map(r => ({ sku: r.sku, qty: Number(r.qty), expected_qty: Number(r.qty),
+            diff_type: r.diff_type || 'none', remark: r.remark || '', line_status: 'ok',
+            location: r.location || gv('v3_loc') || '' })),
         };
       } else {
         body = {
           customer_id: Number(gv('v3_cust')) || null, customer_ref: gv('v3_ref'),
-          due_date: gv('v3_due'), dest_country: gv('v3_dest'), incoterm: gv('v3_inc'), remark: gv('v3_rm'),
-          items: items.map(r => ({ sku: r.sku || '', raw_text: r.raw_text || '', qty: Number(r.qty),
-            remark: r.remark || '', want_color: r.want_color || '', want_size: r.want_size || '',
-            line_status: r.line_status || 'ok' })),
+          due_date: gv('v3_due'), dest_country: gv('v3_dest'), remark: gv('v3_rm'),
+          items: items.map(r => ({ sku: r.sku, raw_text: r.sku, qty: Number(r.qty),
+            remark: r.remark || '', line_status: 'ok', location: r.location || '' })),
         };
       }
-      V3.pending = { mode: st.mode, body: body, hdr: U.snapHdr(), rows: st.rows.slice(), spu: st.spu };
+      V3.pending = { mode: st.mode, body: body, hdr: U.snapHdr(), spu: st.spu, mx: readMx() };
       const total = items.reduce((a, r) => a + Number(r.qty || 0), 0);
-      const diffs = items.filter(r => (r.diff_type && r.diff_type !== 'none') || Number(r.expected_qty || 0) > 0 && Number(r.expected_qty) !== Number(r.qty)).length;
-      const custName = ($v('#v3_cust') && $v('#v3_cust').selectedOptions[0]) ? $v('#v3_cust').selectedOptions[0].textContent : '-';
+      const custName = (custEl && custEl.selectedOptions[0]) ? custEl.selectedOptions[0].textContent : '-';
       const head2 = st.mode === 'in'
-        ? [['客户', custName], ['到货日', body.arrived_date], ['默认库位', body.location || '-'],
-           ['柜号', body.container_no || '-'], ['B/L', body.bl_no || '-'], ['贸易方式', (U.TRADE_CN && U.TRADE_CN[body.trade_mode]) || body.trade_mode || '-'],
+        ? [['客户', custName], ['到货日', body.arrived_date], ['柜号', body.container_no || '-'],
+           ['B/L', body.bl_no || '-'], ['贸易方式', (U.TRADE_CN && U.TRADE_CN[body.trade_mode]) || body.trade_mode || '-'],
            ['仓储费 USD', body.charge_usd || '0']]
-        : [['客户', custName], ['客户参考号', body.customer_ref || '-'], ['要求发运日', body.due_date || '-'],
-           ['目的地', body.dest_country || '-'], ['贸易条款', body.incoterm || '-']];
+        : [['客户', custName], ['客户参考号', body.customer_ref || '-'], ['要求交期', body.due_date || '-'],
+           ['目的地', body.dest_country || '-']];
       const h = `<div class="kv-row">${head2.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(String(v))}</b>`).join('')}</div>
-        <div class="sec-t">本单明细（${items.length} 行 · 共 ${num(total)} 件${diffs ? ' · ' + diffs + ' 行有差异' : ''}）</div>
-        <table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色</th><th>尺码</th><th class="r">数量</th><th>差异</th></tr></thead><tbody>
-        ${items.map(r => `<tr><td class="mono">${esc(r.sku || r.raw_text || '')}</td><td>${esc(r.name || '')}</td>
-          <td>${esc(r.color || '')}</td><td>${esc(r.size || '')}</td><td class="r">${num(r.qty)}</td>
-          <td>${esc((U.DIFF_CN && U.DIFF_CN[r.diff_type]) || '')}</td></tr>`).join('')}
+        <div class="sec-t">本单明细（${items.length} 行 · 共 ${num(total)} 件）</div>
+        <table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th>
+          <th class="r">数量</th><th>库位</th></tr></thead><tbody>
+        ${items.map(r => `<tr><td class="mono">${esc(r.sku || '')}</td><td>${esc(r.name || '')}</td>
+          <td>${esc([r.color, r.size].filter(Boolean).join(' / '))}</td>
+          <td class="r">${num(r.qty)}</td><td>${esc(r.location || '-')}</td></tr>`).join('')}
         </tbody></table>
-        <div class="mx-hint">确认后立即入账，行明细不能再改；要改请点「返回修改」。</div>`;
-      openDrawer(st.mode === 'in' ? '本单确认（确认后入库）' : '本单确认（确认后建出库单）', h, `
-        <button class="btn-ghost" data-v3="backedit">返回修改</button>
-        <button class="btn-green" data-v3="submitnow">${st.mode === 'in' ? '确认入库' : '确认建单'}</button>`);
+        <div class="mx-hint">${st.mode === 'in'
+          ? '确认后这批货直接入账到上面的库位。'
+          : '确认后按上面的库位扣减库存、生成出库单。'}</div>`;
+      openDrawer(st.mode === 'in' ? '本单明细 · 确认入库' : '本单明细 · 确认出库', h, `
+        <button class="btn-ghost" data-v3="backedit">取消</button>
+        <button class="btn-green" data-v3="submitnow">${st.mode === 'in' ? '确认入库' : '确认出库'}</button>`);
     },
     backedit: async () => {
       const p = V3.pending;
       if (!p) return closeDrawer();
-      await U.openBuilder(p.mode, Object.assign({}, p.hdr, { __rows: p.rows }));
+      await U.openBuilder(p.mode, p.hdr);
       V3.b.spu = p.spu;
       U.paintMatrix(p.mode);
-      U.paintLines();
+      const sp = document.getElementById('v3_spu');
+      if (sp && p.spu) sp.value = p.spu.code || sp.value;
+      if (p.mx) restoreMx(p.mx);
     },
     submitnow: async () => {
       const p = V3.pending;
@@ -1272,6 +1579,21 @@ Cotton Tee	Navy	L	5"></textarea>
       toast('已加入 ' + rows.length + ' 行明细');
     },
   };
+  /* 矩阵数量的存取：让「取消」回到表单时填过的数量都在 */
+  function readMx() {
+    const o = {};
+    D.querySelectorAll('#v3mx .mx-in').forEach(i => { if (Number(i.value) > 0) o[i.dataset.sku] = i.value; });
+    return o;
+  }
+  function restoreMx(mx) {
+    D.querySelectorAll('#v3mx .mx-in').forEach(i => {
+      if (mx && mx[i.dataset.sku]) {
+        i.value = mx[i.dataset.sku];
+        i.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  }
+
   Object.assign(ACT, A);
 
   /* data-v3 统一分发（wms.js 只认 data-act，V3 的按钮统一走这里） */
@@ -1302,6 +1624,7 @@ Cotton Tee	Navy	L	5"></textarea>
     { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
   );
   TITLES.cust = '客户'; TITLES.cust_en = 'Customers';
+  TITLES.item = '商品'; TITLES.item_en = 'Items';
   RO_PAGES.add('cust');
   TITLES.ship = '发运单';
   TITLES.asn = '入库单';
