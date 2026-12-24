@@ -1563,14 +1563,23 @@ def _import_preview(conn, text, cid=None, mapping=None):
                 p = conn.execute(q + " LIMIT 1", args).fetchone()
                 if p:
                     how = "style+color+size"
-        if p is None and name and (color or size):
+        if p is None and name:
+            # 按品名找款式：先精确，再前缀/包含，兼容「直筒牛仔长裤」对上「直筒牛仔长裤 Straight Denim」
             sp = conn.execute("SELECT * FROM spus WHERE UPPER(name)=UPPER(?) LIMIT 1", (name,)).fetchone()
+            if not sp:
+                sp = conn.execute("""SELECT * FROM spus WHERE UPPER(name) LIKE UPPER(?)
+                                     OR UPPER(?) LIKE UPPER(name) || '%' ORDER BY LENGTH(name) LIMIT 1""",
+                                  (name + "%", name)).fetchone()
+            if not sp:
+                sp = conn.execute("""SELECT * FROM spus WHERE UPPER(name) LIKE UPPER(?)
+                                     ORDER BY LENGTH(name) LIMIT 1""", ("%" + name + "%",)).fetchone()
             if sp:
                 q = "SELECT p.* FROM products p WHERE p.spu_id=? AND p.status='active'"
                 args = [sp["id"]]
                 if color:
-                    q += " AND UPPER(IFNULL(p.color,''))=UPPER(?)"
-                    args.append(color)
+                    q += " AND (UPPER(IFNULL(p.color,''))=UPPER(?) OR UPPER(IFNULL(p.color,'')) LIKE UPPER(?)" \
+                         " OR UPPER(?) LIKE '%' || UPPER(IFNULL(p.color,'')) || '%')"
+                    args += [color, color + "%", color]
                 if size:
                     q += " AND UPPER(IFNULL(p.size,''))=UPPER(?)"
                     args.append(size)
