@@ -22,6 +22,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 import qr
 import prints
+import trade
 import db as pgdb
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -529,6 +530,7 @@ def migrate(conn):
         cur = conn.execute("INSERT INTO spus(code,name,category,brand,unit,created_at) VALUES(?,?,?,?,?,?)",
                            (code, r["name"], r["category"], None, r["unit"] or "件", r["created_at"] or now()))
         conn.execute("UPDATE products SET spu_id=? WHERE id=?", (cur.lastrowid, r["id"]))
+    trade.migrate(conn)
 
 
 def next_spu_code(conn):
@@ -3636,7 +3638,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
 
             conn.execute("""UPDATE spus SET name=?, category=?, brand=?, supplier_name=?,
                                    supplier_contact=?, unit=?, needs_review=0, customer_id=?,
-                                   hs_code=?, origin_country=?, declared_name=?, net_weight=?, cbm=?
+                                   hs_code=?, origin_country=?, declared_name=?, net_weight=?, cbm=?,
+                                   customer_po=?, customer_style=?, cut_po=?, unit_price=?, currency=?
                             WHERE id=?""",
                          (name,
                           (b.get("category") if "category" in b else spu["category"]) or "",
@@ -3647,6 +3650,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                           (b.get("customer_id") if "customer_id" in b else spu["customer_id"]) or None,
                           _keep("hs_code"), _keep("origin_country"), _keep("declared_name"),
                           _keep("net_weight"), _keep("cbm"),
+                          _keep("customer_po"), _keep("customer_style"), _keep("cut_po"),
+                          _keep("unit_price"), _keep("currency") or "USD",
                           spu_id))
             # 规格上的名称跟随款式名（规格名 = 款式名）
             conn.execute("UPDATE products SET name=? WHERE spu_id=?", (name, spu_id))
@@ -3681,12 +3686,32 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                         raise BizError("barcode_exists", code=barcode)
             color = b["color"].strip() if "color" in b else p["color"]
             size = b["size"].strip() if "size" in b else p["size"]
+            def _pk(k, cur, cast=None):
+                if k not in b:
+                    return cur
+                v = b.get(k)
+                if v in (None, ""):
+                    return None
+                return cast(v) if cast else v
+
             conn.execute("""UPDATE products SET name=?, category=?, unit=?, safety_stock=?, barcode=?,
-                                   color=?, size=?, status=?, needs_review=0 WHERE id=?""",
+                                   color=?, size=?, status=?,
+                                   pcs_per_ctn=?, ctn_count=?, ctn_no_from=?, ctn_no_to=?,
+                                   ctn_l=?, ctn_w=?, ctn_h=?, dim_unit=?, ctn_nw=?, ctn_gw=?,
+                                   needs_review=0 WHERE id=?""",
                          (b.get("name") or p["name"], b.get("category") or p["category"],
                           b.get("unit") or p["unit"], int(b.get("safety_stock") or p["safety_stock"]),
                           barcode, color or None, size or None,
-                          (b.get("status") or p["status"] or "active"), pid))
+                          (b.get("status") or p["status"] or "active"),
+                          _pk("pcs_per_ctn", p["pcs_per_ctn"], int),
+                          _pk("ctn_count", p["ctn_count"], int),
+                          _pk("ctn_no_from", p["ctn_no_from"], int),
+                          _pk("ctn_no_to", p["ctn_no_to"], int),
+                          _pk("ctn_l", p["ctn_l"], float), _pk("ctn_w", p["ctn_w"], float),
+                          _pk("ctn_h", p["ctn_h"], float),
+                          _pk("dim_unit", p["dim_unit"]) or "cm",
+                          _pk("ctn_nw", p["ctn_nw"], float), _pk("ctn_gw", p["ctn_gw"], float),
+                          pid))
             conn.close()
             return self.send_json({"ok": True, "message": tr(self.lang(), "saved")})
         return self.send_error(404, "Not Found")
@@ -3823,6 +3848,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             return False
         conn = db()
         try:
+            if trade.get(self, path, qs, user, conn):
+                return True
             if path == "/api/wms/barcodes":
                 pid = int((qs.get("product_id", ["0"])[0] or 0))
                 rows = conn.execute("""SELECT id, product_id, barcode, source, note, created_at
@@ -3885,6 +3912,13 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     IFNULL(s.hs_code,'') hs_code, IFNULL(s.origin_country,'') origin_country,
                     IFNULL(s.declared_name,'') declared_name, IFNULL(s.net_weight,0) net_weight,
                     IFNULL(s.cbm,0) cbm, IFNULL(s.code,'') spu,
+                    IFNULL(s.customer_po,'') customer_po, IFNULL(s.customer_style,'') customer_style,
+                    IFNULL(s.unit_price,0) unit_price, IFNULL(s.currency,'USD') currency,
+                    IFNULL(s.desc_en,'') desc_en,
+                    IFNULL(p.pcs_per_ctn,0) pcs_per_ctn, IFNULL(p.ctn_count,0) ctn_count,
+                    IFNULL(p.ctn_no_from,0) ctn_no_from, IFNULL(p.ctn_no_to,0) ctn_no_to,
+                    IFNULL(p.ctn_l,0) ctn_l, IFNULL(p.ctn_w,0) ctn_w, IFNULL(p.ctn_h,0) ctn_h,
+                    IFNULL(p.ctn_nw,0) ctn_nw, IFNULL(p.ctn_gw,0) ctn_gw,
                     IFNULL(c.name,'') customer, IFNULL(SUM(st.qty),0) on_hand,
                     GROUP_CONCAT(st.location || ':' || st.qty, ', ') locations
                   FROM products p
@@ -3897,7 +3931,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     sql += " AND (p.sku LIKE ? OR p.name LIKE ? OR p.barcode LIKE ?)"
                     args = ["%%%s%%" % q] * 3
                 sql += (" GROUP BY p.id, s.hs_code, s.origin_country, s.declared_name,"
-                        " s.net_weight, s.cbm, s.code, c.name ORDER BY p.sku")
+                        " s.net_weight, s.cbm, s.code, s.customer_po, s.customer_style,"
+                        " s.unit_price, s.currency, s.desc_en, c.name ORDER BY p.sku")
                 rows = conn.execute(sql, args).fetchall()
                 out = []
                 for r in rows:
@@ -4213,6 +4248,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
         if not user:
             return True
         body = self.body_json()
+        if trade.post(self, path, body, user):
+            return True
         if self.wms_vas_post(path, body, user):
             return True
         if self.wms_qc_post(path, body, user):

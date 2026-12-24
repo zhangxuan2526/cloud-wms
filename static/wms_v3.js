@@ -151,10 +151,66 @@
     return out;
   }
 
+  /* ---- 托盘板数：40×48 英寸，按箱规排布 ---- */
+  const PLATE = [121.92, 101.6];
+  function perLayer(cw, ch) {
+    let best = 0;
+    [[cw, ch], [ch, cw]].forEach(([w, h]) => {
+      if (!(w > 0) || !(h > 0)) return;
+      const a = Math.floor(PLATE[0] / w), b = Math.floor(PLATE[1] / h);
+      best = Math.max(best, a * b);
+    });
+    return best;
+  }
+  function skuOf(it, sku) { return (it || []).find(x => x.sku === sku) || {}; }
+
+  function palletMix(picks, heightIn, group) {
+    const its = (V3.b && V3.b.items) || [];
+    const H = Number(heightIn || 80) * 2.54;
+    const buckets = {};
+    let cartons = 0, nw = 0, gw = 0, m3 = 0;
+    picks.forEach(p => {
+      const it = skuOf(its, p.sku);
+      const pcs = Number(it.pcs_per_ctn || 0);
+      const n = pcs ? Math.ceil(p.qty / pcs) : Number(it.ctn_count || 0);
+      if (!n) return;
+      cartons += n;
+      nw += n * Number(it.ctn_nw || 0);
+      gw += n * Number(it.ctn_gw || 0);
+      if (it.ctn_l && it.ctn_w && it.ctn_h) m3 += n * it.ctn_l * it.ctn_w * it.ctn_h / 1e6;
+      const key = group === 'color' ? (it.spu || '') + '|' + (it.color || '') : (it.spu || 'x');
+      if (!buckets[key]) buckets[key] = [];
+      buckets[key].push({ n: n, l: Number(it.ctn_l || 0), w: Number(it.ctn_w || 0), h: Number(it.ctn_h || 0) });
+    });
+    let pallets = 0;
+    Object.keys(buckets).forEach(k => {
+      const dims = {};
+      buckets[k].forEach(c => {
+        if (!(c.l > 0 && c.w > 0 && c.h > 0)) return;
+        const dk = [c.l, c.w, c.h].join('x');
+        dims[dk] = dims[dk] || { l: c.l, w: c.w, h: c.h, n: 0 };
+        dims[dk].n += c.n;
+      });
+      Object.keys(dims).forEach(dk => {
+        const d = dims[dk];
+        const pl = perLayer(d.l, d.w), layers = Math.floor(H / d.h), per = pl * layers;
+        pallets += per ? Math.ceil(d.n / per) : 0;
+      });
+    });
+    return { pallets: pallets, cartons: cartons, nw: nw, gw: gw, m3: m3 };
+  }
+
   function mxSum() {
     const ps = mxPicks();
     const el = D.getElementById('mxsum');
     if (el) el.textContent = ps.length ? '已填 ' + ps.length + ' 行 · 共 ' + num(ps.reduce((a, x) => a + x.qty, 0)) + ' 件' : '';
+    const hEl = D.getElementById('v3_palh'), gEl = D.getElementById('v3_palg');
+    if (!hEl) return;
+    const st = palletMix(ps, hEl.value, gEl.value);
+    const a = D.getElementById('v3_pala');
+    if (a) a.value = st.pallets ? st.pallets + ' 板（' + st.cartons + ' 箱）' : '';
+    const c = D.getElementById('v3_calcout');
+    if (c) c.value = st.cartons ? (st.cartons + ' 箱 · 毛重 ' + num(Math.round(st.gw * 10) / 10) + ' kg · ' + (Math.round(st.m3 * 1000) / 1000) + ' m³') : '';
   }
 
   function paintLines() {
@@ -246,6 +302,7 @@
     const V = V3.b.hdr || {};
     const sel = (k, dflt) => (V[k] == null ? dflt : V[k]);
     const spuCodes = Array.from(new Set((its || []).map(i => i.spu).filter(Boolean)));
+    V3.b.items = its || [];
     const headIn = `<div class="f2">
            <div class="field"><span>客户 *</span>
              <div class="pick-inline">
@@ -260,6 +317,10 @@
              <option value="reexport">复出口</option><option value="transit">中转</option></select></div>
            <div class="field"><span>这批货仓储费 (USD)</span><input id="v3_charge" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(sel('v3_charge', ''))}"></div>
            <div class="field"><span>费用备注</span><input id="v3_chargenote" placeholder="例如：本批共 20 箱" value="${esc(sel('v3_chargenote', ''))}"></div>
+           <div class="field"><span>发票号</span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
+           <div class="field"><span>船名</span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
+           <div class="field"><span>航次</span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
+           <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
          </div>`;
     const headOut = `<div class="f2">
            <div class="field"><span>客户 *</span>
@@ -270,6 +331,15 @@
            <div class="field"><span>客户单号</span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
            <div class="field"><span>要求交期</span><input id="v3_due" type="date" value="${esc(sel('v3_due', ''))}"></div>
            <div class="field"><span>目的地</span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
+           <div class="field"><span>SF PO#</span><input id="v3_sfpo" placeholder="01261236" value="${esc(sel('v3_sfpo', ''))}"></div>
+           <div class="field"><span>发票号</span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
+           <div class="field"><span>船名</span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
+           <div class="field"><span>航次</span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
+           <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
+           <div class="field"><span>柜号</span><input id="v3_ctr" placeholder="MATU4608437" value="${esc(sel('v3_ctr', ''))}"></div>
+           <div class="field"><span>AWB 空运单号</span><input id="v3_awb" placeholder="JXU62671458" value="${esc(sel('v3_awb', ''))}"></div>
+           <div class="field"><span>PRO #</span><input id="v3_pro" placeholder="4890" value="${esc(sel('v3_pro', ''))}"></div>
+           <div class="field"><span>Via</span><input id="v3_via" placeholder="CUSTOM LOCAL PICKUP" value="${esc(sel('v3_via', ''))}"></div>
          </div>`;
     const locField = mode === 'in'
       ? `<div class="field"><span>入库库位</span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
@@ -298,11 +368,25 @@
       ${mode === 'in' ? `<div class="note-line">${locField}</div>` : ''}
       <div class="sec-t">② 按颜色 × 尺码填数量 <span class="mx-sub">填了数量的格子就算这一单的明细，不用再单独加行</span></div>
       <div id="v3mx"></div>
+      <div class="sec-t">③ 托盘与板数 <span class="mx-sub">按箱规自动算，可手改；板规 48 × 40 英寸</span></div>
+      <div class="f2">
+        <div class="field"><span>装载高度</span><select id="v3_palh">
+          <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
+        <div class="field"><span>合并口径</span><select id="v3_palg">
+          <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
+        <div class="field"><span>系统建议板数</span><input id="v3_pala" disabled placeholder="填数量后自动算"></div>
+        <div class="field"><span>实际板数（可改）</span><input id="v3_pal" type="number" min="0" placeholder="留空=用建议值"></div>
+        <div class="field"><span>箱数 · 毛重 · 体积</span><input id="v3_calcout" disabled placeholder="自动汇总"></div>
+      </div>
       <div class="note-row"><span>整单备注</span>
         <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
     paintMatrix(mode);
+    ['v3_palh', 'v3_palg'].forEach(id => {
+      const el = D.getElementById(id);
+      if (el) el.addEventListener('change', mxSum);
+    });
     const inp = D.getElementById('v3_spu');
     if (inp) {
       const hits = D.getElementById('v3_hits');
@@ -405,7 +489,8 @@
       ['status', (r, v) => ((r.voided_at ? 'void' : r.status) || '') === v],
     ]);
     let h = head('📥 入库单 <span class="mx-sub">按到货批次建立入库单，确认后自动入账</span>',
-      `${isRO() ? '' : `<button class="btn-solid" data-v3="newin">＋ 新建入库单</button>`}`);
+      `${isRO() ? '' : `<button class="btn-dash" data-v3="impxls">⇪ Excel 导单</button>
+        <button class="btn-solid" data-v3="newin">＋ 新建入库单</button>`}`);
     h += filterBar([
       fText('单号 / 柜号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
@@ -546,14 +631,36 @@
       <div><span>下单日</span><b>${esc((o.created_at || '').slice(0, 10))}</b></div>
       <div><span>要求交期</span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
       <div><span>目的地</span><b>${esc(o.dest_country || '-')}</b></div>
-      <div><span>贸易条款</span><b>${esc(o.incoterm || '-')}</b></div>
       <div><span>状态</span><b>${v3Status(o.status)}</b></div>
-      <div><span>首次发运日</span><b>${esc(o.ship_date || '-')}</b></div>
+      <div><span>首次发运日</span><b>${esc((o.ship_date && o.ship_date !== '.') ? o.ship_date : '-')}</b></div>
     </div>`;
+    let trRows = [];
+    if (o.sf_po || o.invoice_no) trRows.push(['SF PO# / 发票号', (o.sf_po || '-') + ' / ' + (o.invoice_no || '-')]);
+    if (o.vessel || o.voyage) trRows.push(['船名 / 航次', (o.vessel || '-') + ' / ' + (o.voyage || '-')]);
+    if (o.etd) trRows.push(['ETD', o.etd]);
+    if (o.container_no) trRows.push(['柜号', o.container_no]);
+    if (o.awb) trRows.push(['AWB', o.awb]);
+    if (o.pro_no) trRows.push(['PRO #', o.pro_no]);
+    try {
+      const t = (await api('/api/wms/orders/' + id + '/totals')).data || {};
+      const p = (await api('/api/wms/orders/' + id + '/pallet?height=' + (o.pallet_height || 80)
+        + '&group=' + (o.pallet_group || 'style'))).data || {};
+      if (t.cartons) {
+        trRows.push(['箱数 / 板数', t.cartons + ' 箱 / ' + (o.pallet_count || p.pallets || 0) + ' 板（建议 ' + (p.pallets || 0) + '，' + (o.pallet_height || 80) + '″）']);
+        trRows.push(['净重 / 毛重 / 体积', (t.nw || 0) + ' / ' + (t.gw || 0) + ' kg · ' + (t.m3 || 0) + ' m³']);
+      } else {
+        trRows.push(['箱数 / 板数', '箱规待补（这张单只有件数，没有箱数重量）']);
+      }
+      if (t.amount) trRows.push(['金额', (o.currency || 'USD') + ' ' + num(t.amount)]);
+    } catch (e) {}
+    if (trRows.length) {
+      h += '<div class="kv2 trade">' + trRows.map(([k, v]) =>
+        `<div><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('') + '</div>';
+    }
     if (its.length) {
       h += `<table class="lines"><thead><tr><th>SKU / 客户原文</th><th>品名</th><th>颜色 / 尺码</th>
         <th class="num">订购</th><th class="num">已发</th><th class="num">未发</th><th class="num">在库</th>
-        <th>状态</th><th>备注</th></tr></thead><tbody>`;
+        <th>状态</th><th class="num">已收</th><th>备注</th><th></th></tr></thead><tbody>`;
       its.forEach(i => {
         const label = i.sku || ('<span class="pill violet">未匹配</span> ' + esc(i.raw_text || ''));
         h += `<tr><td class="mono">${label}</td><td>${esc(i.name || '-')}</td>
@@ -562,8 +669,10 @@
           <td class="num ${i.remain ? 'warn' : ''}"><b>${num(i.remain)}</b></td>
           <td class="num">${num(i.on_hand)}</td>
           <td>${stPill(i.line_state)}</td>
+          <td class="num">${num(i.rec_qty || 0)}</td>
           <td class="rm">${esc(i.remark || '')}${i.short_reason ? '<div class="sub">缺口原因：' + esc(i.short_reason) + '</div>' : ''}
-            ${i.want_color || i.want_size ? `<div class="sub">客户要求：${esc(i.want_color || '')} ${esc(i.want_size || '')}</div>` : ''}</td></tr>`;
+            ${i.want_color || i.want_size ? `<div class="sub">客户要求：${esc(i.want_color || '')} ${esc(i.want_size || '')}</div>` : ''}</td>
+          <td>${isRO() ? '' : `<button class="btn-dash mini" data-v3="receive" data-id="${o.id}" data-item="${i.id}" data-max="${i.qty || 0}">收货</button>`}</td></tr>`;
       });
       h += '</tbody></table>';
     }
@@ -582,6 +691,9 @@
     openDrawer(`出库单 ${esc(o.no)}`, h, `
       <button class="btn-ghost" data-act="closeDrawer">关闭</button>
       <button class="btn-dash" data-v3="printorder" data-id="${o.id}">🖨 出库单</button>
+      <button class="btn-dash" data-v3="printdoc" data-id="${o.id}" data-doc="invoice">Invoice</button>
+      <button class="btn-dash" data-v3="printdoc" data-id="${o.id}" data-doc="packing">Packing List</button>
+      <button class="btn-dash" data-v3="printdoc" data-id="${o.id}" data-doc="pick">Pick Ticket</button>
       ${o.status === 'created' || o.status === 'partial'
         && !isRO() ? `<button class="btn-green" data-v3="shipfrom" data-id="${o.id}">🚚 去发运</button>` : ''}
       ${(o.status === 'created' || o.status === 'partial')
@@ -668,7 +780,7 @@
   window.V3UI = {
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
-    drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, DIFFS, DIFF_CN, MODES, MODE_CN,
+    drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
   };
 })();
@@ -891,6 +1003,10 @@ Cotton Tee	Navy	L	5"></textarea>
       <div class="f2">
         <div class="field"><span>款名</span><input id="ie_spu_name" value="${esc(spu ? spu.name : it.name || '')}"></div>
         <div class="field"><span>所属客户</span><select id="ie_cust">${U.custOpts(cs, spu ? spu.customer_id : '')}</select></div>
+        <div class="field"><span>客户 PO#</span><input id="ie_cpo" value="${esc((spu && spu.customer_po) || '')}"></div>
+        <div class="field"><span>客户款号 / SKU#</span><input id="ie_cstyle" value="${esc((spu && spu.customer_style) || '')}"></div>
+        <div class="field"><span>单价</span><input id="ie_price" type="number" step="0.01" value="${(spu && spu.unit_price) || ''}"></div>
+        <div class="field"><span>币种</span><input id="ie_cur" value="${esc((spu && spu.currency) || 'USD')}"></div>
       </div>
       <div class="sec-t">这个 SKU</div>
       <div class="f2">
@@ -904,6 +1020,18 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>净重 kg</span><input id="ie_nw" type="number" step="0.001" value="${it.net_weight == null ? '' : it.net_weight}"></div>
         <div class="field"><span>体积 CBM</span><input id="ie_cbm" type="number" step="0.0001" value="${it.cbm == null ? '' : it.cbm}"></div>
         <div class="field"><span>安全库存</span><input id="ie_safety" type="number" min="0" value="${it.safety_stock || 0}"></div>
+      </div>
+      <div class="sec-t">装箱（用来算板数和打装箱单）</div>
+      <div class="f2">
+        <div class="field"><span>每箱件数 PCS/CTN</span><input id="ie_pcs" type="number" min="0" value="${it.pcs_per_ctn || ''}"></div>
+        <div class="field"><span>箱数</span><input id="ie_ctn" type="number" min="0" value="${it.ctn_count || ''}"></div>
+        <div class="field"><span>箱号从</span><input id="ie_no1" type="number" min="0" value="${it.ctn_no_from || ''}"></div>
+        <div class="field"><span>箱号到</span><input id="ie_no2" type="number" min="0" value="${it.ctn_no_to || ''}"></div>
+        <div class="field"><span>箱规 L (cm)</span><input id="ie_cl" type="number" step="0.1" value="${it.ctn_l || ''}"></div>
+        <div class="field"><span>箱规 W (cm)</span><input id="ie_cw" type="number" step="0.1" value="${it.ctn_w || ''}"></div>
+        <div class="field"><span>箱规 H (cm)</span><input id="ie_ch" type="number" step="0.1" value="${it.ctn_h || ''}"></div>
+        <div class="field"><span>单箱净重 (kg)</span><input id="ie_cnw" type="number" step="0.01" value="${it.ctn_nw || ''}"></div>
+        <div class="field"><span>单箱毛重 (kg)</span><input id="ie_cgw" type="number" step="0.01" value="${it.ctn_gw || ''}"></div>
       </div>
       <div class="sec-t">库位（在库 ${num(it.on_hand)} 件 · 当前 ${esc(it.locations || '-')}）</div>
       <div class="f2">
@@ -1147,6 +1275,103 @@ Cotton Tee	Navy	L	5"></textarea>
 
     shiplog: () => window.V3SHIP.shipLog(),
 
+    /* ---- 供应商 Excel（Invoice + Packing List）一键导单 ---- */
+    impxls: () => {
+      openDrawer('从供应商 Excel 导单', `
+        <div class="f2">
+          <div class="field" style="grid-column:1/-1"><span>选择 Invoice + Packing List 的 xlsx</span>
+            <input id="ix_file" type="file" accept=".xlsx"></div>
+          <div class="field"><span>入账库位</span><input id="ix_loc" value="TBD-01"></div>
+        </div>
+        <div class="mx-hint">读完先给你看解析结果（发票号/船名航次/柜号/每款箱数重量尺码），确认后再建入库单并直接入账。</div>
+        <div id="ix_prev"></div>`,
+        `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+         <button class="btn-dash" data-v3="impParse">解析预览</button>
+         <button class="btn-green" data-v3="impCommit" disabled id="ix_go">建单入账</button>`);
+      V3.imp = null;
+    },
+    impParse: async () => {
+      const f = document.getElementById('ix_file');
+      const box = document.getElementById('ix_prev');
+      if (!f || !f.files || !f.files[0]) { toast('请先选择 xlsx 文件'); return; }
+      const b64 = await new Promise((ok, bad) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).split(',')[1] || '');
+        r.onerror = bad;
+        r.readAsDataURL(f.files[0]);
+      });
+      try {
+        const r = await api('/api/wms/import/invoice/preview', { method: 'POST', body: { b64: b64 } });
+        const d = r.data || {};
+        V3.imp = d;
+        const hd = d.header || {};
+        let h = `<div class="kv2" style="margin-top:12px">
+          <div><span>发票号</span><b>${esc(hd.invoice_no || '-')}</b></div>
+          <div><span>ETD</span><b>${esc(hd.etd || '-')}</b></div>
+          <div><span>船名 / 航次</span><b>${esc((hd.vessel || '-') + ' / ' + (hd.voyage || '-'))}</b></div>
+          <div><span>柜号</span><b>${esc(hd.container || '-')}</b></div>
+        </div><table class="lines"><thead><tr><th>SF PO#</th><th>款号</th><th>颜色</th><th class="num">件数</th>
+          <th class="num">箱数</th><th class="num">PCS/CTN</th><th class="num">单箱毛重</th><th>箱规</th></tr></thead><tbody>`;
+        (d.lines || []).forEach(l => {
+          h += `<tr><td class="mono">${esc(l.sf_po)}</td><td class="mono">${esc(l.style)}</td>
+            <td>${esc(l.color)}</td><td class="num">${num(l.qty)}</td><td class="num">${num(l.ctn)}</td>
+            <td class="num">${num(l.pcs_ctn)}</td><td class="num">${l.gw_ctn || '-'}</td>
+            <td>${esc([l.l, l.w, l.h].join(' × '))}</td></tr>`;
+        });
+        h += `</tbody></table>`;
+        box.innerHTML = h;
+        const go = document.getElementById('ix_go');
+        if (go) go.disabled = false;
+      } catch (e) { toast(e.message || '解析失败', 'err'); }
+    },
+    impCommit: async () => {
+      if (!V3.imp) { toast('请先解析'); return; }
+      const loc = (document.getElementById('ix_loc') || {}).value || 'TBD-01';
+      const hd = Object.assign({}, V3.imp.header, { currency: 'USD' });
+      delete hd.customer;
+      hd.customer = 'STITCH FUSION APPAREL GROUP';
+      hd.supplier = "IT'S FASHION";
+      try {
+        const r = await api('/api/wms/import/invoice/commit', { method: 'POST',
+          body: { header: hd, lines: V3.imp.lines, location: loc } });
+        closeDrawer();
+        toast('已建入库单 ' + ((r.data || {}).no || '') + '，共 ' + ((r.data || {}).qty || 0) + ' 件');
+        S.reload = {}; openPage('asn');
+      } catch (e) { toast(e.message || '建单失败', 'err'); }
+    },
+
+    /* ---- 外部单据打印 & 收货登记 ---- */
+    printdoc: (el) => {
+      const id = el.dataset.id, doc = el.dataset.doc;
+      window.open('/api/wms/orders/' + id + '/print/' + doc, '_blank');
+    },
+    receive: (el) => {
+      const oid = el.dataset.id, item = el.dataset.item, max = Number(el.dataset.max || 0);
+      openDrawer('收货登记', `
+        <div class="f2">
+          <div class="field"><span>本次收货数量</span><input id="rc_qty" type="number" min="0" value="${max}"></div>
+          <div class="field"><span>收货日</span><input id="rc_date" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
+          <div class="field"><span>Index</span><input id="rc_index" placeholder="525"></div>
+          <div class="field"><span>Log No.</span><input id="rc_log" placeholder="477"></div>
+          <div class="field"><span>AWB</span><input id="rc_awb" placeholder="JXU62671458"></div>
+          <div class="field"><span>备注</span><input id="rc_rm" placeholder="部分收货 / 短少待补"></div>
+        </div>
+        <div class="mx-hint">逐行登记客户实际收到的数量，余量自动算“待收”。</div>`,
+        `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+         <button class="btn-green" data-v3="receiveSave" data-id="${oid}" data-item="${item}">保存</button>`);
+    },
+    receiveSave: async (el) => {
+      const oid = el.dataset.id, item = el.dataset.item;
+      const g = id => { const x = document.getElementById(id); return x ? String(x.value || '').trim() : ''; };
+      try {
+        await api('/api/wms/orders/' + oid + '/receipt', { method: 'POST', body: {
+          item_id: Number(item), qty: Number(g('rc_qty') || 0), rec_date: g('rc_date'),
+          index_no: g('rc_index'), log_no: g('rc_log'), awb: g('rc_awb'), remark: g('rc_rm') } });
+        closeDrawer(); toast('收货已登记');
+        orderDetail(Number(oid));
+      } catch (e) { toast(e.message || '登记失败', 'err'); }
+    },
+
     /* ---- 商品编辑 / 新增 / 停用 ---- */
     itemedit: (el) => openItemEdit(el.dataset.sku),
     itemnew: () => openItemNew(),
@@ -1159,11 +1384,23 @@ Cotton Tee	Navy	L	5"></textarea>
             name: g('ie_spu_name') || undefined, customer_id: Number(g('ie_cust')) || null,
             hs_code: g('ie_hs'), origin_country: g('ie_origin'), declared_name: g('ie_decl'),
             net_weight: g('ie_nw') === '' ? null : Number(g('ie_nw')),
-            cbm: g('ie_cbm') === '' ? null : Number(g('ie_cbm')) } });
+            cbm: g('ie_cbm') === '' ? null : Number(g('ie_cbm')),
+            customer_po: g('ie_cpo'), customer_style: g('ie_cstyle'),
+            unit_price: g('ie_price') === '' ? null : Number(g('ie_price')),
+            currency: g('ie_cur') || 'USD' } });
         }
         await api('/api/products/' + pid, { method: 'PUT', body: {
           name: g('ie_name'), color: g('ie_color'), size: g('ie_size'),
-          barcode: g('ie_barcode'), safety_stock: Number(g('ie_safety')) || 0 } });
+          barcode: g('ie_barcode'), safety_stock: Number(g('ie_safety')) || 0,
+          pcs_per_ctn: g('ie_pcs') === '' ? null : Number(g('ie_pcs')),
+          ctn_count: g('ie_ctn') === '' ? null : Number(g('ie_ctn')),
+          ctn_no_from: g('ie_no1') === '' ? null : Number(g('ie_no1')),
+          ctn_no_to: g('ie_no2') === '' ? null : Number(g('ie_no2')),
+          ctn_l: g('ie_cl') === '' ? null : Number(g('ie_cl')),
+          ctn_w: g('ie_cw') === '' ? null : Number(g('ie_cw')),
+          ctn_h: g('ie_ch') === '' ? null : Number(g('ie_ch')),
+          ctn_nw: g('ie_cnw') === '' ? null : Number(g('ie_cnw')),
+          ctn_gw: g('ie_cgw') === '' ? null : Number(g('ie_cgw')) } });
         const from = g('ie_from'), to = g('ie_to'), mq = Number(g('ie_moveqty')) || 0;
         if (from && to && from !== to && mq > 0) {
           await api('/api/wms/stock/move', { method: 'POST', body: { sku: sku, from: from, to: to, qty: mq } });
@@ -1414,15 +1651,34 @@ Cotton Tee	Navy	L	5"></textarea>
             remark: r.remark || '', line_status: 'ok', location: r.location || '' })),
         };
       }
-      V3.pending = { mode: st.mode, body: body, hdr: U.snapHdr(), spu: st.spu, mx: readMx() };
+      const trade = {
+        sf_po: gv('v3_sfpo'), invoice_no: gv('v3_inv'), vessel: gv('v3_vessel'),
+        voyage: gv('v3_voyage'), etd: gv('v3_etd'), awb: gv('v3_awb'), pro_no: gv('v3_pro'),
+        via: gv('v3_via'), container_no: gv('v3_ctr'), price_term: 'DDP', payment_term: 'T/T',
+      };
+      const mix = U.palletMix(items, gv('v3_palh') || 80, gv('v3_palg') || 'style');
+      const pal = Number(gv('v3_pal') || 0) || mix.pallets;
+      trade.pallet_height = Number(gv('v3_palh') || 80);
+      trade.pallet_group = gv('v3_palg') || 'style';
+      trade.pallet_count = pal;
+      V3.pending = { mode: st.mode, body: body, hdr: U.snapHdr(), spu: st.spu, mx: readMx(),
+                     trade: trade };
       const total = items.reduce((a, r) => a + Number(r.qty || 0), 0);
       const custName = (custEl && custEl.selectedOptions[0]) ? custEl.selectedOptions[0].textContent : '-';
-      const head2 = st.mode === 'in'
+      const sumRow = ['箱数 / 毛重 / 体积', mix.cartons + ' 箱 · ' + (Math.round(mix.gw * 10) / 10) + ' kg · ' + (Math.round(mix.m3 * 1000) / 1000) + ' m³',
+                      '板数', pal + ' 板（' + (gv('v3_pal') ? '手填' : '系统建议 ' + mix.pallets) + '，' + trade.pallet_height + '″）'];
+      const head2 = (st.mode === 'in'
         ? [['客户', custName], ['到货日', body.arrived_date], ['柜号', body.container_no || '-'],
            ['B/L', body.bl_no || '-'], ['贸易方式', (U.TRADE_CN && U.TRADE_CN[body.trade_mode]) || body.trade_mode || '-'],
-           ['仓储费 USD', body.charge_usd || '0']]
-        : [['客户', custName], ['客户参考号', body.customer_ref || '-'], ['要求交期', body.due_date || '-'],
-           ['目的地', body.dest_country || '-']];
+           ['仓储费 USD', body.charge_usd || '0'],
+           ['发票号', trade.invoice_no || '-'], ['船名 / 航次', (trade.vessel || '-') + ' / ' + (trade.voyage || '-')],
+           ['ETD', trade.etd || '-']]
+        : [['客户', custName], ['SF PO#', trade.sf_po || '-'], ['客户参考号', body.customer_ref || '-'],
+           ['要求交期', body.due_date || '-'], ['目的地', body.dest_country || '-'],
+           ['发票号', trade.invoice_no || '-'], ['柜号', trade.container_no || '-'],
+           ['AWB', trade.awb || '-'], ['PRO #', trade.pro_no || '-'],
+           ['船名 / 航次', (trade.vessel || '-') + ' / ' + (trade.voyage || '-')], ['ETD', trade.etd || '-']])
+        .concat([sumRow]);
       const h = `<div class="kv-row">${head2.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(String(v))}</b>`).join('')}</div>
         <div class="sec-t">本单明细（${items.length} 行 · 共 ${num(total)} 件）</div>
         <table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th>
@@ -1453,6 +1709,11 @@ Cotton Tee	Navy	L	5"></textarea>
       if (!p) return;
       try {
         const r = await api(p.mode === 'in' ? '/api/wms/asns' : '/api/wms/orders', { method: 'POST', body: p.body });
+        const nid = (r && r.data && r.data.id) || 0;
+        if (nid && p.trade) {
+          const base = p.mode === 'in' ? '/api/wms/asns/' : '/api/wms/orders/';
+          try { await api(base + nid + '/fields', { method: 'POST', body: p.trade }); } catch (e) {}
+        }
         V3.pending = null;
         toast(r.msg || (p.mode === 'in' ? '入库单已建' : '出库单已建'));
         closeDrawer();
