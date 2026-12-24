@@ -435,3 +435,9 @@ table.mx .mx-in:focus{background:#fff}
 @media (max-width:720px){.kv2{grid-template-columns:1fr}.f2{grid-template-columns:1fr}}
 /* 首页这类「多段小表」不要再撑满一屏，否则中间一大片空白 */
 .sec-t + .tablewrap{min-height:0;margin-bottom:2px}
+
+/* 入库/出库表单：矩阵下方的整单备注行 */
+.note-row{display:flex;align-items:center;gap:10px;margin:12px 0 2px}
+.note-row>span{min-width:66px;font-size:12.5px;color:#64748b}
+.note-row>input{flex:1;height:34px;border:1px solid #d7dbe7;border-radius:8px;padding:0 10px;font-size:13px;background:#fff}
+.note-row>input:focus{outline:none;border-color:#6d5bd0;box-shadow:0 0 0 3px rgba(109,91,208,.12)}

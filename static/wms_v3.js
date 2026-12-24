@@ -235,7 +235,6 @@
            <div class="field"><span>目的地</span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
            <div class="field"><span>贸易条款</span><select id="v3_inc">
              <option>FOB</option><option>CIF</option><option>EXW</option><option>DDP</option><option>DAP</option></select></div>
-           <div class="field"><span>整单备注</span><input id="v3_rm" placeholder="缺货部分待后续到货补发" value="${esc(sel('v3_rm', ''))}"></div>
          </div>`;
     openDrawer(mode === 'in' ? '新建入库单' : '新建出库单', `
       ${head}
@@ -249,7 +248,9 @@
       </div>
       <div class="sec-t">② 按颜色 × 尺码填数量</div>
       <div id="v3mx"></div>
-      <div class="sec-t">③ 明细确认 <span class="mx-sub">（可维护差异类型、库位及备注）</span></div>
+      <div class="note-row"><span>整单备注</span>
+        <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>
+      <div class="sec-t">③ 本单明细 <span class="mx-sub">（已加入的行，提交前可改差异类型、库位和单行备注）</span></div>
       <div id="v3lines"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
@@ -334,12 +335,11 @@
       ['status', (r, v) => ((r.voided_at ? 'void' : r.status) || '') === v],
     ]);
     let h = head('📥 入库单 <span class="mx-sub">按到货批次建立入库单，确认后自动入账</span>',
-      `<button class="btn-o" data-act="export" data-kind="asn">⬇ 导出</button>
-       ${isRO() ? '' : `<button class="btn-solid" data-v3="newin">＋ 新建入库单</button>`}`);
+      `${isRO() ? '' : `<button class="btn-solid" data-v3="newin">＋ 新建入库单</button>`}`);
     h += filterBar([
       fText('单号 / 柜号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
-      fSel('状态', 'status', ['- 全部 -', 'closed', 'open', 'void']),
+      fSel('状态', 'status', ['- 全部 -', 'open|待入库', 'closed|已完成', 'void|已作废']),
     ], 'asn');
     h += table({
       id: 'asn', rows, key: 'id',
@@ -434,13 +434,12 @@
       ['customer', (r, v) => (r.customer || '') === v],
       ['status', (r, v) => (r.status || '') === v],
     ]);
-    let h = head('📤 出库单 <span class="mx-sub">支持库存不足时建单，缺口数量计入未发</span>',
-      `<button class="btn-o" data-act="export" data-kind="orders">⬇ 导出</button>
-       ${isRO() ? '' : `<button class="btn-solid" data-v3="newout">＋ 新建出库单</button>`}`);
+    let h = head('📤 出库单 <span class="mx-sub">按订单建单，库存不足的行自动记为缺口，待补货后发运</span>',
+      `${isRO() ? '' : `<button class="btn-solid" data-v3="newout">＋ 新建出库单</button>`}`);
     h += filterBar([
       fText('单号 / 客户单号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
-      fSel('状态', 'status', ['- 全部 -', 'created', 'partial', 'shipped', 'cancelled']),
+      fSel('状态', 'status', ['- 全部 -', 'created|待发运', 'partial|部分发出', 'shipped|已发完', 'cancelled|已作废']),
     ], 'order');
     h += table({
       id: 'order', rows, key: 'id',

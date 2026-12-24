@@ -413,7 +413,13 @@
     '作废': 'Void', '全部匹配': 'All matched', '在库': 'On Hand',
     '差异': 'Diff', '处理': 'Action', '已加入': 'Added', '行明细': 'Line Items',
     '系统中暂无该颜色/尺码': 'This color/size is not in the system',
-    '未找到该款式：': 'Style not found: '
+    '未找到该款式：': 'Style not found: ',
+    '待入库': 'Pending', '已完成': 'Completed', '已作废': 'Void',
+    '部分发出': 'Partially Shipped', '已发完': 'Shipped',
+    '本单明细': 'Order Lines',
+    '（已加入的行，提交前可改差异类型、库位和单行备注）': '(lines already added; diff type, location and per-line remark can still be edited before submitting)',
+    '按订单建单，库存不足的行自动记为缺口，待补货后发运': 'Create per order; lines with insufficient stock are recorded as shortage and shipped after replenishment',
+    '例如：缺箱 2 件待下次补发；外箱受潮已拍照': 'e.g. 2 cartons short, to be shipped next time; carton damp, photos taken'
   };
 
   /* ---------------- 参数化句子规则（整节点匹配） ---------------- */

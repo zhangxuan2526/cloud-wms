@@ -66,10 +66,13 @@ async function boot() {
   $('#uName').textContent = (S.user.username || 'SAAS').toUpperCase();
   const _ur=$('#uRole'); if(_ur) _ur.textContent = (S.user.role || 'user');
   $('#uAv').textContent = (S.user.name || S.user.username || 'S').slice(0, 1).toUpperCase();
-  $('#desk').classList.remove('hidden');
+  /* 登录后直接进工作台首页，中间那层「供应链工作台」选择页已取消 */
+  $('#desk').classList.add('hidden');
+  $('#app').classList.remove('hidden');
   document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
   renderMenu();
   applyLang(document.body);
+  if (typeof go === 'function') go('home');
 }
 document.querySelectorAll('.desk-tile,.desk-dual').forEach(el => el.addEventListener('click', () => {
   $('#desk').classList.add('hidden');
@@ -405,7 +408,11 @@ function fText(label, name, ph, w) {
 }
 function fSel(label, name, opts) {
   return `<div class="f-item"><label>${label}</label>
-    <select data-f="${name}">${opts.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></div>`;
+    <select data-f="${name}">${opts.map(o => {
+      const p = String(o).split('|');
+      const v = p[0], t = p.length > 1 ? p[1] : p[0];
+      return `<option value="${esc(v)}">${esc(t)}</option>`;
+    }).join('')}</select></div>`;
 }
 function selBar(text, tools) {
   const n = (text.match(/\d+/) || [0])[0];
@@ -638,15 +645,14 @@ const PAGES = {
       ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase()) || (r.barcode || '').includes(v) || (r.name || '').toLowerCase().includes(v.toLowerCase()) || (r.hs_code || '').includes(v) || (r.declared_name || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
     ]);
-    let h = head('Items', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>`);
+    let h = head('Items', '');
     h += filterBar([
       fText('SKU / Barcode / HS', 'sku', 'Fuzzy search', 200),
       fSel('Customer', 'customer', ['- All -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
     ], 'item');
     h += table({
       id: 'item', rows, key: 'sku', select: true, selLabel: 'items selected',
-      selTools: n => `<button class="btn-ghost" data-act="printLabels">🖨 打印标签 (${n})</button>
-        <button class="btn-ghost" data-act="export" data-kind="inventory">⬇ Export selected (${n})</button>`,
+      selTools: n => `<button class="btn-ghost" data-act="printLabels">🖨 打印标签 (${n})</button>`,
       cols: [
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
         { t: 'Item', k: 'name', render: r => `${esc(r.name || '-')}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
@@ -660,7 +666,7 @@ const PAGES = {
         { t: 'Available', k: 'available', cls: 'num', render: r => `<b>${num(r.available)}</b>` },
         { t: 'Safety', k: 'safety_stock', cls: 'num', render: r => num(r.safety_stock) },
       ],
-      actions: r => `<button class="kebab" data-act="kebab" data-t="item">⋮</button><span class="chev" data-act="itemDetail" data-sku="${esc(r.sku)}">›</span>`,
+      actions: r => `<span class="chev" data-act="itemDetail" data-sku="${esc(r.sku)}">›</span>`,
     });
     return h;
   },

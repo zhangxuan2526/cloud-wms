@@ -43,13 +43,13 @@ async def main():
         await page.wait_for_timeout(1200)
         # login
         try:
-            await page.fill("#loginUser, input[name=username], input[type=text]", "admin")
-            await page.fill("#loginPass, input[type=password]", "admin123")
-            await page.click("button[type=submit], #loginBtn, .btn-solid")
+            await page.fill("#username", "admin")
+            await page.fill("#password", "admin123")
+            await page.click("#loginForm button[type=submit], #loginForm .btn-solid")
         except Exception as e:
             print("login UI fallback", e)
         await page.wait_for_timeout(2500)
-        if "login" in page.url or await page.locator("#loginUser").count():
+        if await page.locator("#login:not(.hidden)").count():
             # 用接口登录兜底
             await page.evaluate("""async () => {
                 await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'},
