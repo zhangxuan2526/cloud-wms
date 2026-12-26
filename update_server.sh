@@ -35,14 +35,17 @@ echo "目标版本： $(git log --oneline -1)"
 
 echo "== 4/6 覆盖代码（保留 .venv / 本地库 / .seeded）=="
 if command -v rsync >/dev/null; then
-  rsync -a --delete \
+  # 不加 --delete：只覆盖，不删服务器上的本地文件（证书、临时脚本等一律不动）
+  rsync -a \
     --exclude='.venv' --exclude='warehouse.db*' --exclude='.seeded' \
     --exclude='__pycache__' --exclude='.git' \
+    --exclude='certs' --exclude='*.pem' --exclude='.env' \
     "$TMP/repo/" "$APP_DIR/"
 else
-  find "$APP_DIR" -maxdepth 1 -type f \( -name '*.py' -o -name '*.sh' -o -name '*.md' -o -name '*.txt' \) -delete
+  find "$APP_DIR" -maxdepth 1 -type f \( -name '*.py' -o -name '*.sh' \) -delete
   rm -rf "$APP_DIR/static" "$APP_DIR/templates"
-  tar cf - --exclude=.git --exclude=.venv --exclude='warehouse.db*' . | (cd "$APP_DIR" && tar xf -)
+  tar cf - --exclude=.git --exclude=.venv --exclude='warehouse.db*' \
+      --exclude='certs' --exclude='*.pem' --exclude='.env' . | (cd "$APP_DIR" && tar xf -)
 fi
 rm -rf "$TMP"
 
