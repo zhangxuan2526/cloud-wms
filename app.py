@@ -5820,7 +5820,11 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                                   (it.get("short_reason") or "").strip(), lstat,
                                   (it.get("want_color") or "").strip(),
                                   (it.get("want_size") or "").strip()))
-                audit(conn, user, "create", "order", oid, "%s %d lines short=%d" % (no, len(rows), short_total))
+                # 建单就能标优先级：加急 / 特急直接影响列表排序与首页待办
+                pri = (body.get("priority") or "normal").strip()
+                if pri in ("urgent", "critical"):
+                    conn.execute("UPDATE orders SET priority=? WHERE id=?", (pri, oid))
+                audit(conn, user, "create", "order", oid, "%s %d lines short=%d prio=%s" % (no, len(rows), short_total, pri))
                 conn.execute("COMMIT")
                 return self.send_json({"ok": True,
                                        "msg": tr(self.lang(), "order_created", no=no, lines=len(rows),

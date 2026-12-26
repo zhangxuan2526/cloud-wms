@@ -1886,7 +1886,6 @@ const ACT = {
     const cur = (localStorage.getItem('wms_lang') || 'zh');
     m.innerHTML = `
       <div class="umi" data-act="umUsers"><span>👤</span>用户中心<span class="um-en no-i18n">User center</span></div>
-      <div class="umi" data-act="umAnn"><span>📢</span>我的公告<span class="um-en no-i18n">My requests</span></div>
       <div class="umi" data-act="umExport"><span>⭳</span>导出中心<span class="um-en no-i18n">Export center</span></div>
       <div class="umi has-sub" data-act="umLang"><span>🌐</span>语言<span class="um-en no-i18n">Language</span><span class="ar">›</span></div>
       <div class="usub hidden">
@@ -1904,7 +1903,6 @@ const ACT = {
   },
   umUsers: () => { document.querySelector('.usermenu')?.remove(); go('users'); },
   umExport: () => { document.querySelector('.usermenu')?.remove(); go('export'); },
-  umAnn: () => { document.querySelector('.usermenu')?.remove(); showAnn(); },
   umLang: (el) => { el.parentElement.querySelector('.usub').classList.toggle('hidden'); },
   setLang: (el) => {
     const v = el.dataset.v === 'zh' ? 'zh' : 'en';
@@ -1914,20 +1912,7 @@ const ACT = {
     location.reload();
   },
   umOut: () => { document.querySelector('.usermenu')?.remove(); logout(); },
-  bell: () => showAnn(),
 };
-
-function showAnn() {
-  document.querySelectorAll('.annpop').forEach(x => x.remove());
-  const d = document.createElement('div');
-  d.className = 'annpop';
-  d.innerHTML = `<div class="anh">我的需求</div><div class="anb"><div style="font-size:34px;opacity:.35">📮</div>
-    <div style="color:#94a3b8;font-size:13px;margin-top:8px">暂无需求</div></div>`;
-  document.body.appendChild(d);
-  setTimeout(() => document.addEventListener('click', function h(ev) {
-    if (!d.contains(ev.target)) { d.remove(); document.removeEventListener('click', h); }
-  }), 0);
-}
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');

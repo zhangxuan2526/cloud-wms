@@ -89,7 +89,7 @@
     const box = D.getElementById('v3mx');
     if (!box) return;
     const st = V3.b;
-    if (!st.spu) { box.innerHTML = '<div class="mx-hint">请先填写款号，再点击「载入款式」</div>'; return; }
+    if (!st.spu) { box.innerHTML = '<div class="mx-hint">请先输入款号，再载入款式</div>'; return; }
     const vars = st.spu.variants || [];
     const colors = [];
     vars.forEach(v => { const c = v.color || '-'; if (!colors.includes(c)) colors.push(c); });
@@ -247,7 +247,7 @@
     const st = V3.b;
     const rows = st.rows;
     if (!rows.length) {
-      box.innerHTML = '<div class="mx-hint">尚未添加明细。请在矩阵中填写数量并点击「加入明细」，也可使用「粘贴导入」。</div>';
+      box.innerHTML = '<div class="mx-hint">尚未添加明细：在矩阵中填写数量后加入明细，或使用粘贴导入。</div>';
       return;
     }
     const mode = st.mode;
@@ -333,56 +333,59 @@
     const spuCodes = Array.from(new Set((its || []).map(i => i.spu).filter(Boolean)));
     V3.b.items = its || [];
     const headIn = `<div class="f2">
-           <div class="field"><span>客户 <i class="u">Bill To</i> *</span>
+           <div class="field"><span>客户 <i class="u no-i18n">Bill To</i> *</span>
              <div class="pick-inline">
                <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
                <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
              </div></div>
-           <div class="field"><span>到货日 <i class="u">Arrived</i> *</span><input id="v3_arrived" type="date" value="${esc(sel('v3_arrived', today()))}"></div>
-           <div class="field"><span>柜号 <i class="u">Container</i></span><input id="v3_ctr" placeholder="MSKU 4712 883" value="${esc(sel('v3_ctr', ''))}"></div>
-           <div class="field"><span>提单号 <i class="u">B/L</i></span><input id="v3_bl" placeholder="BL-SHA-2026-0118" value="${esc(sel('v3_bl', ''))}"></div>
-           <div class="field"><span>贸易方式 <i class="u">Trade mode</i></span><select id="v3_tm">
+           <div class="field"><span>到货日 <i class="u no-i18n">Arrived</i> *</span><input id="v3_arrived" type="date" value="${esc(sel('v3_arrived', today()))}"></div>
+           <div class="field"><span>柜号 <i class="u no-i18n">Container</i></span><input id="v3_ctr" placeholder="MSKU 4712 883" value="${esc(sel('v3_ctr', ''))}"></div>
+           <div class="field"><span>提单号 <i class="u no-i18n">B/L</i></span><input id="v3_bl" placeholder="BL-SHA-2026-0118" value="${esc(sel('v3_bl', ''))}"></div>
+           <div class="field"><span>贸易方式 <i class="u no-i18n">Trade mode</i></span><select id="v3_tm">
              <option value="general">一般贸易</option><option value="bonded">保税</option>
              <option value="reexport">复出口</option><option value="transit">中转</option></select></div>
-           <div class="field"><span>仓储费 <i class="u">Storage fee · USD</i></span><input id="v3_charge" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(sel('v3_charge', ''))}"></div>
-           <div class="field"><span>费用备注 <i class="u">Fee note</i></span><input id="v3_chargenote" placeholder="这笔仓储费的说明，例如 1 个 40HQ 一次性预收" value="${esc(sel('v3_chargenote', ''))}"></div>
-           <div class="field"><span>发票号 <i class="u">Invoice</i></span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
-           <div class="field"><span>船名 <i class="u">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
-           <div class="field"><span>航次 <i class="u">Voyage</i></span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
+           <div class="field"><span>仓储费 <i class="u no-i18n">Storage fee · USD</i></span><input id="v3_charge" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(sel('v3_charge', ''))}"></div>
+           <div class="field"><span>费用备注 <i class="u no-i18n">Fee note</i></span><input id="v3_chargenote" placeholder="这笔仓储费的说明，例如 1 个 40HQ 一次性预收" value="${esc(sel('v3_chargenote', ''))}"></div>
+           <div class="field"><span>发票号 <i class="u no-i18n">Invoice</i></span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
+           <div class="field"><span>船名 <i class="u no-i18n">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
+           <div class="field"><span>航次 <i class="u no-i18n">Voyage</i></span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
            <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
-           <div class="field"><span>供应商 <i class="u">Vendor</i> *</span>
+           <div class="field"><span>供应商 <i class="u no-i18n">Vendor</i> *</span>
              <div class="pick-inline">
                <select id="v3_sup">${supOpts(sups, sel('v3_sup', ''))}</select>
                <button class="btn-dash mini" data-v3="newsup">＋ 新建</button>
              </div></div>
-           <div class="field"><span>来货批次号 <i class="u">Lot</i> *</span>
+           <div class="field"><span>来货批次号 <i class="u no-i18n">Lot</i> *</span>
              <input id="v3_lotno" placeholder="默认取发票号，可按客户习惯改" value="${esc(sel('v3_lotno', ''))}"></div>
          </div>`;
     const headOut = `<div class="f2">
-           <div class="field"><span>客户 <i class="u">Bill To</i> *</span>
+           <div class="field"><span>客户 <i class="u no-i18n">Bill To</i> *</span>
              <div class="pick-inline">
                <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
                <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
              </div></div>
-           <div class="field"><span>客户单号 <i class="u">Customer ref</i></span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
-           <div class="field"><span>要求交期 <i class="u">Due date</i></span><input id="v3_due" type="date" value="${esc(sel('v3_due', ''))}"></div>
-           <div class="field"><span>目的地 <i class="u">Destination</i></span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
+           <div class="field"><span>客户单号 <i class="u no-i18n">Customer ref</i></span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
+           <div class="field"><span>要求交期 <i class="u no-i18n">Due date</i></span><input id="v3_due" type="date" value="${esc(sel('v3_due', ''))}"></div>
+           <div class="field"><span>优先级 <i class="u no-i18n">Priority</i></span><select id="v3_prio">
+             <option value="normal">普通</option><option value="urgent">加急</option>
+             <option value="critical">特急</option></select></div>
+           <div class="field"><span>目的地 <i class="u no-i18n">Destination</i></span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
            <div class="field"><span>SF PO#</span><input id="v3_sfpo" placeholder="01261236" value="${esc(sel('v3_sfpo', ''))}"></div>
-           <div class="field"><span>发票号 <i class="u">Invoice</i></span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
-           <div class="field"><span>船名 <i class="u">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
-           <div class="field"><span>航次 <i class="u">Voyage</i></span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
+           <div class="field"><span>发票号 <i class="u no-i18n">Invoice</i></span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
+           <div class="field"><span>船名 <i class="u no-i18n">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
+           <div class="field"><span>航次 <i class="u no-i18n">Voyage</i></span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
            <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
-           <div class="field"><span>柜号 <i class="u">Container</i></span><input id="v3_ctr" placeholder="MATU4608437" value="${esc(sel('v3_ctr', ''))}"></div>
+           <div class="field"><span>柜号 <i class="u no-i18n">Container</i></span><input id="v3_ctr" placeholder="MATU4608437" value="${esc(sel('v3_ctr', ''))}"></div>
            <div class="field"><span>AWB 空运单号</span><input id="v3_awb" placeholder="JXU62671458" value="${esc(sel('v3_awb', ''))}"></div>
            <div class="field"><span>PRO #</span><input id="v3_pro" placeholder="4890" value="${esc(sel('v3_pro', ''))}"></div>
            <div class="field"><span>Via</span><input id="v3_via" placeholder="CUSTOM LOCAL PICKUP" value="${esc(sel('v3_via', ''))}"></div>
          </div>`;
     const locField = mode === 'in'
-      ? `<div class="field"><span>入库库位 <i class="u">Location</i></span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
-    const nsLocField = `<div class="field"><span>入库库位 <i class="u">Location</i></span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
+      ? `<div class="field"><span>入库库位 <i class="u no-i18n">Location</i></span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
+    const nsLocField = `<div class="field"><span>入库库位 <i class="u no-i18n">Location</i></span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
     openDrawer(mode === 'in' ? '新建入库单' : '新建出库单', `
       ${mode === 'in' ? headIn : headOut}
-      <div class="sec-t">① 选款 <i class="u">Select style</i> <span class="mx-sub">可以手输款号或品名搜索${mode === 'out' ? '库存' : ''}，也可以直接新建一个款</span></div>
+      <div class="sec-t">① 选款 <i class="u no-i18n">Select style</i> <span class="mx-sub">输入款号或品名检索${mode === 'out' ? '库存' : ''}，也可就地新建款号</span></div>
       <div class="pick-row">
         <input id="v3_spu" placeholder="款号 / 品名 / SKU，例如 SPU-1001 或 卫衣" autocomplete="off" style="flex:1">
         <button class="btn-solid mini" data-v3="loadspu">载入款式</button>
@@ -399,53 +402,53 @@
           ${mode === 'in' ? nsLocField : ''}
         </div>
         <div class="ns-foot"><button class="btn-green mini" data-v3="savespu">保存并载入</button>
-          <span class="mx-sub">保存后矩阵里就有颜色×尺码，直接填数量</span></div>
+          <span class="mx-sub">保存后即生成颜色 × 尺码矩阵</span></div>
       </div>
       ${mode === 'in' ? `<div class="note-line">${locField}</div>` : ''}
-      <div class="sec-t">② 数量明细 <i class="u">Qty by color × size</i> <span class="mx-sub">填了数量的格子即计入本单，不用另加行</span></div>
+      <div class="sec-t">② 数量明细 <i class="u no-i18n">Qty by color × size</i> <span class="mx-sub">填写数量的格子计入本单明细</span></div>
       <div id="v3mx"></div>
       ${mode === 'in' ? `
       <div class="sec-t">③ 实收到货 <span class="mx-sub">按现场实测填写：箱数、外箱尺寸（英寸）、毛重（磅）</span></div>
       <div class="f2">
-        <div class="field"><span>实收箱数 <i class="u">Cartons</i></span>
+        <div class="field"><span>实收箱数 <i class="u no-i18n">Cartons</i></span>
           <input id="v3_rc_ctn" type="number" min="0" placeholder="例如 116"></div>
-        <div class="field"><span>毛重 <i class="u">Gross wt · lbs</i></span>
+        <div class="field"><span>毛重 <i class="u no-i18n">Gross wt · lbs</i></span>
           <input id="v3_rc_gw" type="number" min="0" step="0.1" placeholder="整票实称，例如 2860"></div>
-        <div class="field"><span>外箱长 <i class="u">L · in</i></span>
+        <div class="field"><span>外箱长 <i class="u no-i18n">L · in</i></span>
           <input id="v3_rc_l" type="number" min="0" step="0.1" placeholder="例如 23.6"></div>
-        <div class="field"><span>外箱宽 <i class="u">W · in</i></span>
+        <div class="field"><span>外箱宽 <i class="u no-i18n">W · in</i></span>
           <input id="v3_rc_w" type="number" min="0" step="0.1" placeholder="例如 15.7"></div>
-        <div class="field"><span>外箱高 <i class="u">H · in</i></span>
+        <div class="field"><span>外箱高 <i class="u no-i18n">H · in</i></span>
           <input id="v3_rc_h" type="number" min="0" step="0.1" placeholder="例如 11.8"></div>
-        <div class="field"><span>体积 <i class="u">Volume · CBM</i></span>
+        <div class="field"><span>体积 <i class="u no-i18n">Volume · CBM</i></span>
           <input id="v3_rc_cbm" type="number" min="0" step="0.001" placeholder="按箱数 × 长 × 宽 × 高自动算">
-          <div class="mx-sub">自动算出后仍可手改</div></div>
-        <div class="field" style="grid-column:1/-1"><span>系统估算 <i class="u">Estimate</i></span>
+          <div class="mx-sub">自动计算，可手改</div></div>
+        <div class="field" style="grid-column:1/-1"><span>系统估算 <i class="u no-i18n">Estimate</i></span>
           <input id="v3_calcout" disabled placeholder="按商品主数据推算 · 仅供参考"></div>
       </div>
       <div class="sec-t">④ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
       <div class="f2">
-        <div class="field"><span>装载高度 <i class="u">Height</i></span><select id="v3_palh">
+        <div class="field"><span>装载高度 <i class="u no-i18n">Height</i></span><select id="v3_palh">
           <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
-        <div class="field"><span>合并口径 <i class="u">Grouping</i></span><select id="v3_palg">
+        <div class="field"><span>合并口径 <i class="u no-i18n">Grouping</i></span><select id="v3_palg">
           <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
-        <div class="field"><span>实际板数 <i class="u">Pallets</i></span>
+        <div class="field"><span>实际板数 <i class="u no-i18n">Pallets</i></span>
           <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填，可不用系统建议"></div>
       </div>
       <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>` : `
       <div class="sec-t">③ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
       <div class="f2">
-        <div class="field"><span>装载高度 <i class="u">Height</i></span><select id="v3_palh">
+        <div class="field"><span>装载高度 <i class="u no-i18n">Height</i></span><select id="v3_palh">
           <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
-        <div class="field"><span>合并口径 <i class="u">Grouping</i></span><select id="v3_palg">
+        <div class="field"><span>合并口径 <i class="u no-i18n">Grouping</i></span><select id="v3_palg">
           <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
-        <div class="field"><span>实际板数 <i class="u">Pallets</i></span>
+        <div class="field"><span>实际板数 <i class="u no-i18n">Pallets</i></span>
           <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填，可不用系统建议"></div>
-        <div class="field"><span>箱数 · 毛重 · 体积 <i class="u">Cartons / GW / Volume</i></span>
+        <div class="field"><span>箱数 · 毛重 · 体积 <i class="u no-i18n">Cartons / GW / Volume</i></span>
           <input id="v3_calcout" disabled placeholder="按商品主数据汇总"></div>
       </div>
       <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>`}
-      <div class="note-row"><span>整单备注 <i class="u">Remarks</i></span>
+      <div class="note-row"><span>整单备注 <i class="u no-i18n">Remarks</i></span>
         <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
@@ -519,21 +522,22 @@
     const card = (label, val, meta, cls) => `<div class="kpi ${cls || ''}"><div class="k">${label}</div>
         <div class="v">${typeof val === 'number' ? num(val) : esc(String(val))}</div><div class="meta">${meta || ''}</div></div>`;
     const ro = isRO();
-    let h = head('📊 工作台', `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
+    let h = head('📊 工作台 <span class="mx-sub">今日作业总览：加急单 → 待发运 → 待确认差异</span>', `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
       ${ro ? '' : `<button class="btn-solid" data-v3="newin">＋ 入库</button>
       <button class="btn-o" data-v3="newout">＋ 出库</button>`}`);
     h += `<div class="kpi-grid">
       ${card('今日到货批次', k.today_batches, '按到货日期统计')}
       ${card('在库计费批次', k.earning_batches, '尚未出清批次')}
       ${card('计费中金额 USD', money(k.earning_usd), '全部出清后停止计费')}
+      ${card('加急未完结', k.urgent_orders, '加急 + 特急订单', k.urgent_orders ? 'red' : '')}
       ${card('待发运出库单', k.to_ship_orders, '含部分发运订单', 'amber')}
-      ${card('待客户确认行', k.pending_diff, k.diff_lines ? `另有 ${k.diff_lines} 行有差异` : '无差异行', k.pending_diff ? 'amber' : '')}
+      ${card('待确认差异行', k.pending_diff, k.diff_lines ? `另有 ${k.diff_lines} 行有差异` : '无差异行', k.pending_diff ? 'amber' : '')}
       ${card('今日入库件数', k.today_in, '按流水统计')}
       ${card('今日出库件数', k.today_out, '按流水统计')}
       ${card('在库总件数', k.in_stock_pcs, '全仓合计')}
     </div>`;
     const orders = d.orders || [];
-    h += `<div class="sec-t" style="margin-top:26px">待发运的出库单 <span class="mx-sub">按优先级排序，逾期交期标红</span></div>`;
+    h += `<div class="sec-t" style="margin-top:26px">待发运出库单 <span class="mx-sub">按优先级排序，逾期交期标红</span></div>`;
     if (!orders.length) h += '<div class="mx-hint">暂无待发运出库单。</div>';
     else {
       h += `<div class="tablewrap"><table class="wt"><thead><tr><th>单号</th><th>客户</th><th>下单日</th>
@@ -597,7 +601,7 @@
       ['df', (r, v) => String(r.arrived_date || r.created_at || '').slice(0, 10) >= v],
       ['dt', (r, v) => String(r.arrived_date || r.created_at || '').slice(0, 10) <= v],
     ]);
-    let h = head('📥 入库单 <span class="mx-sub">按到货批次建立入库单，确认后自动入账</span>',
+    let h = head('📥 入库单 <span class="mx-sub">一张 Invoice 对应一个批次；确认入库即计入库存并生成来货批次</span>',
       `${isRO() ? '' : `<button class="btn-dash" data-v3="impxls">⇪ Excel 导单</button>
         <button class="btn-solid" data-v3="newin">＋ 新建入库单</button>`}`);
     h += filterBar([
@@ -656,11 +660,11 @@
       <div><span>已停留</span><b>${a.charge_closed_at ? '已出清' : days + ' 天'}</b></div>
       <div><span>清零日</span><b>${esc(String(a.charge_closed_at || '').slice(0, 10) || '未出清')}</b></div>
       <div><span>柜号 / B/L</span><b>${esc(a.container_no || '-')} ${a.bl_no ? '/ ' + esc(a.bl_no) : ''}</b></div>
-      <div><span>贸易方式 <i class="u">Trade mode</i></span><b>${esc(TRADE_CN[a.trade_mode] || a.trade_mode || '-')}</b></div>
+      <div><span>贸易方式 <i class="u no-i18n">Trade mode</i></span><b>${esc(TRADE_CN[a.trade_mode] || a.trade_mode || '-')}</b></div>
       <div><span>实收件数</span><b>${num(a.received_pcs)}</b></div>
       <div><span>批次余量</span><b>${num(a.remaining)}</b></div>
       <div><span>仓储费</span><b>${a.charge_usd ? money(a.charge_usd) + ' USD' : '未填'}</b></div>
-      <div><span>费用备注 <i class="u">Fee note</i></span><b>${esc(a.charge_note || '-')}</b></div>
+      <div><span>费用备注 <i class="u no-i18n">Fee note</i></span><b>${esc(a.charge_note || '-')}</b></div>
     </div>`;
     const timeline = `<div class="tl">
       <span class="on">到货 ${esc((a.arrived_date || '').slice(0, 10) || '-')}</span>
@@ -709,7 +713,7 @@
       ['df', (r, v) => String(r.created_at || '').slice(0, 10) >= v],
       ['dt', (r, v) => String(r.created_at || '').slice(0, 10) <= v],
     ]);
-    let h = head('📤 出库单 <span class="mx-sub">库存不足的行自动记为缺口；发运时在行尾点「发运」，填柜号、封条和运输方式</span>',
+    let h = head('📤 出库单 <span class="mx-sub">库存不足的行记入缺口，不阻断建单；发运在行尾登记柜号、封条与运输方式</span>',
       `<button class="btn-ghost" data-v3="shiplog">🚚 发运记录</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="newout">＋ 新建出库单</button>`}`);
     h += filterBar([
@@ -752,13 +756,21 @@
     const overdue = (o.status === 'created' || o.status === 'partial') && o.due_date && o.due_date < today();
     let h = `<div class="kv2">
       <div><span>客户</span><b>${esc(o.customer || '-')}</b></div>
-      <div><span>客户单号 <i class="u">Customer ref</i></span><b>${esc(o.customer_ref || '-')}</b></div>
+      <div><span>客户单号 <i class="u no-i18n">Customer ref</i></span><b>${esc(o.customer_ref || '-')}</b></div>
       <div><span>下单日</span><b>${esc((o.created_at || '').slice(0, 10))}</b></div>
-      <div><span>要求交期 <i class="u">Due date</i></span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
-      <div><span>目的地 <i class="u">Destination</i></span><b>${esc(o.dest_country || '-')}</b></div>
+      <div><span>要求交期 <i class="u no-i18n">Due date</i></span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
+      <div><span>目的地 <i class="u no-i18n">Destination</i></span><b>${esc(o.dest_country || '-')}</b></div>
       <div><span>状态</span><b>${v3Status(o.status)}</b></div>
+      <div><span>优先级 <i class="u no-i18n">Priority</i></span><b>${v3Prio(o.priority || 'normal')}</b></div>
       <div><span>首次发运日</span><b>${esc((o.ship_date && o.ship_date !== '.') ? o.ship_date : '-')}</b></div>
     </div>`;
+    if (!isRO() && o.status !== 'shipped' && o.status !== 'cancelled') {
+      const cp = o.priority || 'normal';
+      h += `<div class="prio-row"><span>调整优先级</span>
+        ${[['normal', '普通'], ['urgent', '加急'], ['critical', '特急']].map(([k, t]) =>
+          `<button class="btn-ghost mini ${cp === k ? 'on' : ''}" data-v3="setprio" data-id="${o.id}" data-p="${k}">${t}</button>`).join('')}
+        <span class="sub">加急 / 特急订单在列表与工作台置顶</span></div>`;
+    }
     let trRows = [];
     if (o.sf_po || o.invoice_no) trRows.push(['SF PO# / 发票号', (o.sf_po || '-') + ' / ' + (o.invoice_no || '-')]);
     if (o.vessel || o.voyage) trRows.push(['船名 / 航次', (o.vessel || '-') + ' / ' + (o.voyage || '-')]);
@@ -774,7 +786,7 @@
         trRows.push(['箱数 / 板数', t.cartons + ' 箱 / ' + (o.pallet_count || p.pallets || 0) + ' 板（建议 ' + (p.pallets || 0) + '，' + (o.pallet_height || 80) + '″）']);
         trRows.push(['净重 / 毛重 / 体积', (t.nw || 0) + ' / ' + (t.gw || 0) + ' kg · ' + (t.m3 || 0) + ' m³']);
       } else {
-        trRows.push(['箱数 / 板数', '箱规待补（这张单只有件数，没有箱数重量）']);
+        trRows.push(['箱数 / 板数', '箱规待补 · 本单仅有件数，无箱数与重量']);
       }
       if (t.amount) trRows.push(['金额', (o.currency || 'USD') + ' ' + num(t.amount)]);
     } catch (e) {}
@@ -803,7 +815,7 @@
     }
     if (vas.length) {
       const open = vas.filter(v => v.status === 'pending' || v.status === 'working');
-      h += `<div class="sec-t">增值服务 <span class="mx-sub">客户出库前要求的作业；没做完的这里会挂着，做完才跟着这批发运走</span></div>
+      h += `<div class="sec-t">增值服务 <span class="mx-sub">客户出库前的作业要求；未完成工单随本批发运前完成</span></div>
         <table class="lines"><thead><tr><th>工单</th><th>服务</th><th>SKU</th>
         <th class="num">数量</th><th>状态</th><th>完成</th><th>作业人</th><th></th></tr></thead><tbody>`;
       vas.forEach(v => {
@@ -860,12 +872,12 @@
           `<option value="${k}">${t}</option>`).join('')}</select></div>
         <div class="field"><span>承运商</span><input id="s_carrier" placeholder="Old Dominion / XPO / FedEx Freight"></div>
         <div class="field"><span>主运单号 B/L·AWB</span><input id="s_doc" placeholder="OOCL-HK-88921"></div>
-        <div class="field"><span>柜号 <i class="u">Container</i></span><input id="s_ctr" placeholder="MSKU 4712 883"></div>
+        <div class="field"><span>柜号 <i class="u no-i18n">Container</i></span><input id="s_ctr" placeholder="MSKU 4712 883"></div>
         <div class="field"><span>封条号</span><input id="s_seal" placeholder="HK998877"></div>
         <div class="field"><span>船名航次</span><input id="s_vessel" placeholder="EVER GIVEN 052W"></div>
         <div class="field"><span>航班号</span><input id="s_flight" placeholder="CX880"></div>
         <div class="field"><span>卡车 / 挂车号 · 司机</span><input id="s_plate" placeholder="例如：TX 8842 / Trailer 5517 · J. Smith"></div>
-        <div class="field"><span>目的地 <i class="u">Destination</i></span><input id="s_dest" placeholder="Los Angeles"></div>
+        <div class="field"><span>目的地 <i class="u no-i18n">Destination</i></span><input id="s_dest" placeholder="Los Angeles"></div>
         <div class="field" style="grid-column:1/-1"><span>备注</span><input id="s_rm" placeholder="首批发运"></div>
       </div>
       <div class="sec-t">选择待发运出库单 <span class="mx-sub">支持分批发运，未发数量保留在原订单</span></div>
@@ -903,7 +915,7 @@
     const box = D.getElementById('s_lines');
     if (!box) return;
     const ps = V3.sh.picks;
-    if (!ps.length) { box.innerHTML = '<div class="mx-hint">还没加行。</div>'; return; }
+    if (!ps.length) { box.innerHTML = '<div class="mx-hint">尚未添加明细。</div>'; return; }
     let tot = 0;
     ps.forEach(p => { tot += Number(p.qty) || 0; });
     let h = `<table class="lines"><thead><tr><th>出库单</th><th>SKU</th><th>品名</th><th>色 / 码</th>
@@ -924,7 +936,7 @@
         <td><button class="xmini" data-v3="delpick" data-i="${i}">✕</button></td></tr>`;
     });
     h += `</tbody><tfoot><tr><td colspan="7">合计 ${ps.length} 行</td><td class="num">${num(tot)}</td><td></td></tr></tfoot></table>
-      <div class="mx-hint">批次由你点：默认拿最早到货的那一批；要发特定一批（例如客户指定厂）就在这里选。库存不足的部分计入未发，不影响整张发运单确认。</div>`;
+      <div class="mx-hint">批次由人工指定，默认取最早到货批次；客户指定厂号等情形在此改选。库存不足部分计入未发，不影响本张发运单确认。</div>`;
     box.innerHTML = h;
     $$v('#s_lines .sh-qty').forEach(x => x.addEventListener('input', () => {
       V3.sh.picks[Number(x.dataset.i)].qty = Math.max(0, Number(x.value) || 0);
@@ -1028,13 +1040,13 @@
     const cs = await U.customers();
     openDrawer('粘贴导入客户订单', `
       <div class="field"><span>客户</span><select id="im_cust">${U.custOpts(cs)}</select></div>
-      <div class="sec-t">第 1 步：把 Excel 里的内容粘贴进来 <span class="mx-sub">支持自定义表头，可识别 Item、品名、Color、Size、Qty 等字段</span></div>
+      <div class="sec-t">第 1 步：粘贴 Excel 明细 <span class="mx-sub">支持自定义表头，可识别 Item、品名、Color、Size、Qty 等字段</span></div>
       <textarea id="im_text" class="ta" rows="8" placeholder="Item	Color	Size	Qty
 SPU-1001-01	Black	M	10
 Cotton Tee	Navy	L	5"></textarea>
       <div class="pick-row" style="margin-top:10px">
         <button class="btn-solid mini" data-v3="imread">读取并匹配</button>
-        <span class="mx-hint">颜色一律按你填的原样走，系统不猜颜色名</span>
+        <span class="mx-hint">颜色按填报原样保留，系统不作推断</span>
       </div>
       <div id="im_map"></div>
       <div id="im_rows"></div>`,
@@ -1130,7 +1142,7 @@ Cotton Tee	Navy	L	5"></textarea>
       return true;
     });
     const cs = Array.from(new Set((its || []).map(r => r.customer).filter(Boolean))).sort();
-    let h = head('📦 商品 <span class="mx-sub">SKU 在这里改：品名、颜色、尺码、条码、报关信息、安全库存、库位都能改</span>',
+    let h = head('📦 商品 <span class="mx-sub">SKU 主数据维护：品名、颜色、尺码、条码、报关信息、安全库存与库位</span>',
       `${isRO() ? '' : `<button class="btn-solid" data-v3="itemnew">＋ 新增 SKU</button>`}`);
     h += filterBar([
       fText('SKU / 品名 / 条码 / HS', 'kw', '模糊搜索', 240),
@@ -1171,7 +1183,7 @@ Cotton Tee	Navy	L	5"></textarea>
     const cs = await U.customers();
     const allLocs = await U.locations();
     openDrawer('编辑商品 · ' + sku, `
-      <div class="sec-t">款式级（同一款号下所有 SKU 一起改）</div>
+      <div class="sec-t">款式级（同款号下全部 SKU 一并修改）</div>
       <div class="f2">
         <div class="field"><span>款名</span><input id="ie_spu_name" value="${esc(spu ? spu.name : it.name || '')}"></div>
         <div class="field"><span>所属客户</span><select id="ie_cust">${U.custOpts(cs, spu ? spu.customer_id : '')}</select></div>
@@ -1180,7 +1192,7 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>单价</span><input id="ie_price" type="number" step="0.01" value="${(spu && spu.unit_price) || ''}"></div>
         <div class="field"><span>币种</span><input id="ie_cur" value="${esc((spu && spu.currency) || 'USD')}"></div>
       </div>
-      <div class="sec-t">这个 SKU</div>
+      <div class="sec-t">本 SKU</div>
       <div class="f2">
         <div class="field"><span>品名</span><input id="ie_name" value="${esc(it.name || '')}"></div>
         <div class="field"><span>颜色</span><input id="ie_color" value="${esc(it.color || '')}"></div>
@@ -1193,7 +1205,7 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>体积 CBM</span><input id="ie_cbm" type="number" step="0.0001" value="${it.cbm == null ? '' : it.cbm}"></div>
         <div class="field"><span>安全库存</span><input id="ie_safety" type="number" min="0" value="${it.safety_stock || 0}"></div>
       </div>
-      <div class="sec-t">装箱（用来算板数和打装箱单）</div>
+      <div class="sec-t">装箱规格 <i class="u no-i18n">Carton spec</i></div>
       <div class="f2">
         <div class="field"><span>每箱件数 PCS/CTN</span><input id="ie_pcs" type="number" min="0" value="${it.pcs_per_ctn || ''}"></div>
         <div class="field"><span>箱数</span><input id="ie_ctn" type="number" min="0" value="${it.ctn_count || ''}"></div>
@@ -1232,10 +1244,10 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>颜色</span><input id="in_color" placeholder="黑 Black"></div>
         <div class="field"><span>尺码</span><input id="in_size" placeholder="M"></div>
         <div class="field"><span>初始数量</span><input id="in_qty" type="number" min="0" value="0"></div>
-        <div class="field"><span>入库库位 <i class="u">Location</i></span><select id="in_loc">${locOpts(locs, '')}</select></div>
+        <div class="field"><span>入库库位 <i class="u no-i18n">Location</i></span><select id="in_loc">${locOpts(locs, '')}</select></div>
         <div class="field"><span>安全库存</span><input id="in_safety" type="number" min="0" value="0"></div>
       </div>
-      <div class="mx-hint">初始数量大于 0 时，会把货直接放进选的库位（相当于一次入库），并记录库存流水。</div>`,
+      <div class="mx-hint">初始数量大于 0 时按一次入库处理，计入所选库位并写入库存流水。</div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="itemcreate">保存</button>`);
   }
@@ -1256,7 +1268,7 @@ Cotton Tee	Navy	L	5"></textarea>
       return true;
     }).sort((a, b) => String(a.code || '').localeCompare(String(b.code || '')));
 
-    let h = head('👥 客户 <span class="mx-sub">客户资料在这里维护；入库、出库时的客户下拉就取自这里</span>',
+    let h = head('👥 客户 <span class="mx-sub">客户档案主数据；入库、出库的客户下拉取自此处</span>',
       `${isRO() ? '' : `<button class="btn-solid" data-v3="custnew">＋ 新建客户</button>`}`);
     h += filterBar([
       fText('名称 / 编号 / 联系人 / 电话', 'kw', '模糊搜索', 240),
@@ -1317,7 +1329,7 @@ Cotton Tee	Navy	L	5"></textarea>
       <div class="sec-t">该客户在库（按 SKU 汇总）</div>
       <div class="kv-row"><span>SKU 数</span><b>${skus.size}</b><span>在库件数</span><b>${onhand}</b></div>
       ${mine.slice(0, 12).map(x => `<div class="stock-line"><span class="mono">${esc(x.sku)}</span>
-         <span>${esc(x.name || '')}</span><b>${x.on_hand || 0}</b></div>`).join('') || '<div class="mx-hint">该客户暂无在库商品</div>'}
+         <span>${esc(x.name || '')}</span><b>${x.on_hand || 0}</b></div>`).join('') || '<div class="mx-hint">该客户当前无在库商品</div>'}
       `,
       `<button class="btn-ghost" data-act="closeDrawer">关闭</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="custedit" data-id="${c.id}">编辑资料</button>`}`);
@@ -1335,7 +1347,7 @@ Cotton Tee	Navy	L	5"></textarea>
       if (!kw) return true;
       return [c.code, c.name, c.alias, c.contact, c.phone, c.country].join(' ').toLowerCase().includes(kw);
     });
-    let h = head('🏭 供应商 <span class="mx-sub">来货的厂（供货方）在这里建档；入库建单时下拉选它，之后改档案不会改到历史单据</span>',
+    let h = head('🏭 供应商 <span class="mx-sub">供货方档案；单据保存建档时的名称与联系方式，改档不影响历史单据</span>',
       `${isRO() ? '' : `<button class="btn-solid" data-v3="supnew">＋ 新建供应商</button>`}`);
     h += filterBar([
       fText('名称 / 编号 / 联系人 / 电话', 'kw', '模糊搜索', 260),
@@ -1389,7 +1401,7 @@ Cotton Tee	Navy	L	5"></textarea>
     const kw = (q.kw || '').toLowerCase();
     const rows = d.filter(r => !kw || [r.no, r.invoice_no, r.container_no, r.supplier, r.customer]
       .join(' ').toLowerCase().includes(kw));
-    let h = head('🎫 来货批次 <span class="mx-sub">一张供应商 Invoice = 一个批次；点进去能看到这批货的来龙去脉</span>',
+    let h = head('🎫 来货批次 <span class="mx-sub">一张供应商 Invoice 对应一个批次；可追溯该批的库位分布、出库与库存动作</span>',
       `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
     h += filterBar([fText('批次号 / 发票号 / 柜号 / 供应商', 'kw', '模糊搜索', 280)], 'lot');
     h += table({
@@ -1419,25 +1431,25 @@ Cotton Tee	Navy	L	5"></textarea>
       ${cell('发票号', d.invoice_no)}${cell('到货日', d.arrived_date)}${cell('柜号', d.container_no)}
       ${cell('原产国', d.origin_country)}${cell('入库单', d.asn_no)}${cell('当前在库', num(d.in_stock))}
     </div>`;
-    h += `<div class="sec-t">这批货现在还在哪 <span class="mx-sub">同款可跨多库位、多批次，这里只列属于本批次的部分</span></div>`;
+    h += `<div class="sec-t">在库分布 <span class="mx-sub">同款可跨库位、跨批次存放，此处仅列本批次</span></div>`;
     h += (d.stock || []).length ? `<table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th><th>库位</th><th class="r">件数</th></tr></thead><tbody>
       ${d.stock.map(x => `<tr><td class="mono">${esc(x.sku)}</td><td>${esc(x.name || '')}</td>
         <td>${esc([x.color, x.size].filter(Boolean).join(' / '))}</td><td>${esc(x.location)}</td>
         <td class="r">${num(x.qty)}</td></tr>`).join('')}</tbody></table>`
-      : '<div class="mx-hint">这批货已经全部出库了。</div>';
-    h += `<div class="sec-t">已出到哪些发运单</div>`;
+      : '<div class="mx-hint">本批次已全部出清。</div>';
+    h += `<div class="sec-t">出库去向</div>`;
     h += (d.outbound || []).length ? `<table class="mini-tb"><thead><tr><th>发运单</th><th>出库单</th><th>客户</th><th>发运日</th><th class="r">件数</th><th>状态</th></tr></thead><tbody>
       ${d.outbound.map(x => `<tr><td class="mono">${esc(x.no)}</td><td class="mono">${esc(x.order_no || '-')}</td>
         <td>${esc(x.customer || '-')}</td><td>${esc(x.ship_date || '-')}</td><td class="r">${num(x.qty)}</td>
         <td>${esc(x.status || '')}</td></tr>`).join('')}</tbody></table>`
-      : '<div class="mx-hint">还没有出货记录。</div>';
-    h += `<div class="sec-t">这批次的所有库存动作</div>`;
+      : '<div class="mx-hint">暂无出库记录。</div>';
+    h += `<div class="sec-t">库存动作记录</div>`;
     h += (d.moves || []).length ? `<table class="mini-tb"><thead><tr><th>时间</th><th>方向</th><th>SKU</th><th>库位</th><th class="r">件数</th><th>单据</th><th>经手</th></tr></thead><tbody>
       ${d.moves.slice(0, 80).map(x => `<tr><td class="sub">${esc(String(x.created_at || '').slice(0, 16))}</td>
         <td>${x.type === 'inbound' ? '入库' : '出库'}</td><td class="mono">${esc(x.sku)}</td>
         <td>${esc(x.location || '')}</td><td class="r">${num(x.qty)}</td>
         <td class="mono">${esc(x.reference_no || '-')}</td><td>${esc(x.operator || '-')}</td></tr>`).join('')}</tbody></table>`
-      : '<div class="mx-hint">没有动作记录。</div>';
+      : '<div class="mx-hint">暂无库存动作记录。</div>';
     U.openDrawer('批次追溯 · ' + (d.no || ''), h,
       `<button class="btn-ghost" data-act="closeDrawer">关闭</button>
        ${d.asn_no ? `<a class="btn-o" href="/print/putaway?no=${encodeURIComponent(d.asn_no)}" target="_blank">🖨 打上架单</a>` : ''}`);
@@ -1446,7 +1458,7 @@ Cotton Tee	Navy	L	5"></textarea>
   async function pageInvLot() {
     const kw = (S.q.invlot || {}).kw || '';
     const rows = (await api('/api/wms/inventory/by-lot?q=' + encodeURIComponent(kw))).data || [];
-    let h = head('📦 批次库存 <span class="mx-sub">同一个款来自不同批次的货分开列；出库时按批次挑货</span>',
+    let h = head('📦 批次库存 <span class="mx-sub">同一款不同批次分列；出库按批次指定发货</span>',
       `<button class="btn-o" data-v3="opening">⬆ 期初库存导入</button>
        <button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
     h += filterBar([fText('款号 / 批次号 / 库位', 'kw', '模糊搜索', 280)], 'invlot');
@@ -1469,7 +1481,7 @@ Cotton Tee	Navy	L	5"></textarea>
 
   function openOpening() {
     U.openDrawer('期初库存导入（老系统余额转进来）', `
-      <div class="mx-hint">一行一件货：<b>款号, 批次号(原 Invoice 号), 库位, 数量</b>。库位不填就落到默认库位。
+      <div class="mx-hint">一行一件货：<b>款号、批次号（原 Invoice 号）、库位、数量</b>；库位留空则入默认库位。
         同一批次号会归到同一个批次，重复导入会再叠加一次，导之前先核对。</div>
       <div class="field" style="margin-top:10px"><span>客户（可选，便于按客户查批次）</span>
         <select id="op_cust">${U.custOpts(U.V3.cache.cust || [], '')}</select></div>
@@ -1511,14 +1523,14 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   function pageGuide() {
     const step = (n, t, d) => `<div class="step"><b>${n}</b><div><b>${t}</b><br><i>${d}</i></div></div>`;
     const qa = (q, a) => `<div class="qa"><b>${q}</b><br>${a}</div>`;
-    let h = head('📖 使用指南 <span class="mx-sub">办公室 8 个人照着这个就能把货管起来；打印出来贴在墙上也行</span>',
+    let h = head('📖 使用指南 <span class="mx-sub">办公室作业流程与口径；可打印张贴</span>',
       `<button class="btn-o" onclick="window.print()">🖨 打印这份指南</button>`);
     h += `<div class="guide">
       <h3>一、一票货从进仓到出仓，系统里走这 7 步</h3>
       ${step(1, '到货前：建客户、建款', '主数据 → 客户 建客户（地址、联系人、默认收货仓）；主数据 → 商品 建款号（款 → 颜色 → 尺码一次建成矩阵）。客户第一次下单前建好，之后下单直接选。')}
       ${step(2, '货到仓：建入库单，建单即入账', '入库 → 入库单 → ＋ 新建入库单。填客户、供应商（下拉，没有就当场建）、来货批次号（默认带 Invoice 号）、柜号、到货日，按「款 × 颜色 × 尺码」填数量，提交后库存立刻加。短装、破箱、颜色不对就在行上标差异，剩下的挂「待确认」，客户确认后再放行。')}
       ${step(3, '上架：贴着库位标签把货放进去', '入库单 → 上架单 打印，上面写了每款建议放的库位；实际放哪就在入库单里把库位改成实际库位（库位可以随便命名 A-01、C区-3架-2层，改名不会断历史）。库位标签只印库位码和二维码，扫码就看这一位放了什么。')}
-      ${step(4, '客户下单：建出库单，零校验', '出库 → 出库单 → ＋ 新建出库单。客户订单是 Excel 的话可以用「粘贴导入」，把客户原表直接贴进来，系统自动对款号/颜色/尺码。库存不够也能建单——能发的先发，发不了的挂缺口，绝不拦你。')}
+      ${step(4, '客户下单：建出库单，零校验', '出库 → 出库单 → ＋ 新建出库单。客户订单为 Excel 时可用「粘贴导入」，系统自动匹配款号、颜色与尺码。库存不足不阻断建单：可发部分先行发运，余量记为缺口。')}
       ${step(5, '客户要换吊牌、换包装：先开增值工单', '增值服务 → 新建工单，选到对应的出库单和款。工单没做完，出库单里会红字提醒，发运确认时也会弹提示——这样就不会出现「包装换了但出库单没记录」的事。')}
       ${step(6, '发运：一张发运单 = 一次装车', '出库单 → 行尾「发运」→ 填发运日、运输方式（海运整柜 FCL / 拼箱 LCL / 空运 / 卡车整车 FTL / 零担 LTL）、承运商、柜号、封条号。确认发运才扣库存；库存不足的自动记短装挂未发，可以再建一张补发。')}
       ${step(7, '收钱与对账：仓储费按月看', '结算 → 仓储费结算。仓储费按到货批次一次性预收，USD 手填金额；一个批次全部出完才算结束，只剩一件也按原金额计。批次余量在入库单列表和批次库存里都能看到。')}
@@ -1577,7 +1589,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ['df', (r, v) => String(r.ship_date || r.created_at || '').slice(0, 10) >= v],
       ['dt', (r, v) => String(r.ship_date || r.created_at || '').slice(0, 10) <= v],
     ]);
-    let h = head('🚚 发运单 <span class="mx-sub">一张发运单对应一次装车发运，可分批发运订单</span>',
+    let h = head('🚚 发运单 <span class="mx-sub">一张发运单对应一次装车；支持订单分批发运</span>',
       `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="newship">＋ 新建发运单</button>`}`);
     h += filterBar([fDate('发运日 从', 'df'), fDate('到', 'dt')], 'ship');
@@ -1612,7 +1624,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <div><span>运输方式</span><b>${esc(U.MODE_CN[s.mode] || s.mode || '-')}</b></div>
       <div><span>承运商</span><b>${esc(s.carrier || '-')}</b></div>
       <div><span>主运单号</span><b>${esc(s.doc_no || '-')}</b></div>
-      <div><span>柜号 <i class="u">Container</i></span><b>${esc(s.container_no || '-')}</b></div>
+      <div><span>柜号 <i class="u no-i18n">Container</i></span><b>${esc(s.container_no || '-')}</b></div>
       <div><span>封条</span><b>${esc(s.seal_no || '-')}</b></div>
       <div><span>船名航次</span><b>${esc(s.vessel_voyage || '-')}</b></div>
       <div><span>航班</span><b>${esc(s.flight_no || '-')}</b></div>
@@ -1685,7 +1697,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
             <input id="ix_file" type="file" accept=".xlsx"></div>
           <div class="field"><span>入账库位</span><input id="ix_loc" value="TBD-01"></div>
         </div>
-        <div class="mx-hint">读完先给你看解析结果（发票号/船名航次/柜号/每款箱数重量尺码），确认后再建入库单并直接入账。</div>
+        <div class="mx-hint">解析结果先行预览（发票号、船名航次、柜号、各款箱数与重量尺码），确认后建单并入账。</div>
         <div id="ix_prev"></div>`,
         `<button class="btn-ghost" data-act="closeDrawer">取消</button>
          <button class="btn-dash" data-v3="impParse">解析预览</button>
@@ -1708,10 +1720,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         V3.imp = d;
         const hd = d.header || {};
         let h = `<div class="kv2" style="margin-top:12px">
-          <div><span>发票号 <i class="u">Invoice</i></span><b>${esc(hd.invoice_no || '-')}</b></div>
+          <div><span>发票号 <i class="u no-i18n">Invoice</i></span><b>${esc(hd.invoice_no || '-')}</b></div>
           <div><span>ETD</span><b>${esc(hd.etd || '-')}</b></div>
           <div><span>船名 / 航次</span><b>${esc((hd.vessel || '-') + ' / ' + (hd.voyage || '-'))}</b></div>
-          <div><span>柜号 <i class="u">Container</i></span><b>${esc(hd.container || '-')}</b></div>
+          <div><span>柜号 <i class="u no-i18n">Container</i></span><b>${esc(hd.container || '-')}</b></div>
         </div><table class="lines"><thead><tr><th>SF PO#</th><th>款号</th><th>颜色</th><th class="num">件数</th>
           <th class="num">箱数</th><th class="num">PCS/CTN</th><th class="num">单箱毛重</th><th>箱规</th></tr></thead><tbody>`;
         (d.lines || []).forEach(l => {
@@ -1758,7 +1770,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           <div class="field"><span>AWB</span><input id="rc_awb" placeholder="JXU62671458"></div>
           <div class="field"><span>备注</span><input id="rc_rm" placeholder="部分收货 / 短少待补"></div>
         </div>
-        <div class="mx-hint">逐行登记客户实际收到的数量，余量自动算“待收”。</div>`,
+        <div class="mx-hint">逐行登记客户实收数量，余量自动计为待收。</div>`,
         `<button class="btn-ghost" data-act="closeDrawer">取消</button>
          <button class="btn-green" data-v3="receiveSave" data-id="${oid}" data-item="${item}">保存</button>`);
     },
@@ -1908,7 +1920,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         const list = (await api('/api/wms/suppliers')).data || [];
         const sel = document.getElementById('v3_sup');
         if (sel) sel.innerHTML = U.supOpts ? U.supOpts(list, r.data.id) : sel.innerHTML;
-        toast('已建档：' + name + '（已帮你选中）');
+        toast('档案已创建并选中：' + name);
       } catch (e) { toast(e.message || '新建失败', 'err'); }
     },
     lotopen: (el) => lotDetail(el.dataset.id),
@@ -2115,6 +2127,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         body = {
           customer_id: Number(gv('v3_cust')) || null, customer_ref: gv('v3_ref'),
           due_date: gv('v3_due'), dest_country: gv('v3_dest'), remark: gv('v3_rm'),
+          priority: gv('v3_prio') || 'normal',
           items: items.map(r => ({ sku: r.sku, raw_text: r.sku, qty: Number(r.qty),
             remark: r.remark || '', line_status: 'ok', location: r.location || '' })),
         };
@@ -2153,6 +2166,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
            ['ETD', trade.etd || '-']]
         : [['客户', custName], ['SF PO#', trade.sf_po || '-'], ['客户参考号', body.customer_ref || '-'],
            ['要求交期', body.due_date || '-'], ['目的地', body.dest_country || '-'],
+           ['优先级', ({normal: '普通', urgent: '加急', critical: '特急'})[body.priority] || '普通'],
            ['发票号', trade.invoice_no || '-'], ['柜号', trade.container_no || '-'],
            ['AWB', trade.awb || '-'], ['PRO #', trade.pro_no || '-'],
            ['船名 / 航次', (trade.vessel || '-') + ' / ' + (trade.voyage || '-')], ['ETD', trade.etd || '-']])
@@ -2166,8 +2180,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           <td class="r">${num(r.qty)}</td><td>${esc(r.location || '-')}</td></tr>`).join('')}
         </tbody></table>
         <div class="mx-hint">${st.mode === 'in'
-          ? '确认后这批货直接入账到上面的库位。'
-          : '确认后按上面的库位扣减库存、生成出库单。'}</div>`;
+          ? '确认后本批货计入上述库位。'
+          : '确认后按上述库位扣减库存并生成出库单。'}</div>`;
       openDrawer(st.mode === 'in' ? '本单明细 · 确认入库' : '本单明细 · 确认出库', h, `
         <button class="btn-ghost" data-v3="backedit">取消</button>
         <button class="btn-green" data-v3="submitnow">${st.mode === 'in' ? '确认入库' : '确认出库'}</button>`);
@@ -2198,6 +2212,14 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         U.drop();
         openPage(p.mode === 'in' ? 'asn' : 'order');
       } catch (e) { toast(e.message || '提交失败', 'err'); }
+    },
+    setprio: async (el) => {
+      try {
+        await api('/api/wms/orders/' + el.dataset.id + '/priority',
+          { method: 'POST', body: { priority: el.dataset.p } });
+        toast('优先级已更新');
+        U.drop(); closeDrawer(); await U.orderDetail(el.dataset.id);
+      } catch (e) { toast(e.message || '更新失败', 'err'); }
     },
     asndetail: (el) => U.asnDetail(el.dataset.id),
     orderdetail: (el) => U.orderDetail(el.dataset.id),

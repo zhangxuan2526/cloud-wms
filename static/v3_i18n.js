@@ -581,7 +581,61 @@
     '本批共 20 箱，按批次一次性计收仓储费': '20 cartons in this batch; storage is charged once per batch',
     '本批共 20 箱': '20 cartons in this batch',
     '按订单建单，库存不足的行自动记为缺口，待补货后发运': 'Create per order; lines with insufficient stock are recorded as shortage and shipped after replenishment',
-    '例如：缺箱 2 件待下次补发；外箱受潮已拍照': 'e.g. 2 cartons short, to be shipped next time; carton damp, photos taken'
+    '例如：缺箱 2 件待下次补发；外箱受潮已拍照': 'e.g. 2 cartons short, to be shipped next time; carton damp, photos taken',
+
+    /* —— 专业化文案（2026-12 改版） —— */
+    '今日作业总览：加急单 → 待发运 → 待确认差异': 'Today: urgent first → to ship → diff to confirm',
+    '一张 Invoice 对应一个批次；确认入库即计入库存并生成来货批次':
+      'One invoice = one lot; confirming the receipt posts stock and opens the lot',
+    '库存不足的行记入缺口，不阻断建单；发运在行尾登记柜号、封条与运输方式':
+      'Short lines are recorded as shortage without blocking the order; shipping is logged per line with container, seal and mode',
+    '客户出库前的作业要求；未完成工单随本批发运前完成':
+      'Customer work required before dispatch; open tickets are completed before this shipment',
+    'SKU 主数据维护：品名、颜色、尺码、条码、报关信息、安全库存与库位':
+      'SKU master data: description, color, size, barcode, customs, safety stock and location',
+    '客户档案主数据；入库、出库的客户下拉取自此处':
+      'Customer master data; the customer dropdown on receipts and orders reads from here',
+    '供货方档案；单据保存建档时的名称与联系方式，改档不影响历史单据':
+      'Vendor master data; documents keep the name and contact captured at creation',
+    '一张供应商 Invoice 对应一个批次；可追溯该批的库位分布、出库与库存动作':
+      'One vendor invoice = one lot; trace its locations, shipments and stock movements',
+    '同一款不同批次分列；出库按批次指定发货': 'Styles split by lot; lots are chosen per dispatch',
+    '办公室作业流程与口径；可打印张贴': 'Standard office workflow and rules; printable',
+    '一张发运单对应一次装车；支持订单分批发运': 'One shipment = one truck load; partial shipment supported',
+    '在库分布': 'Where it sits', '同款可跨库位、跨批次存放，此处仅列本批次': 'A style may span locations and lots; this lot only',
+    '出库去向': 'Shipment history', '库存动作记录': 'Stock movements',
+    '装箱规格': 'Carton spec', '本 SKU': 'This SKU',
+    '款式级（同款号下全部 SKU 一并修改）': 'Style level (applies to all SKUs of the style)',
+    '请先输入款号，再载入款式': 'Enter a style code first, then load it',
+    '尚未添加明细：在矩阵中填写数量后加入明细，或使用粘贴导入。':
+      'No lines yet: enter quantities in the matrix and add them, or paste from Excel',
+    '尚未添加明细。': 'No lines yet.',
+    '本批次已全部出清。': 'This lot is fully depleted.',
+    '暂无出库记录。': 'No shipments yet.',
+    '暂无库存动作记录。': 'No stock movements yet.',
+    '该客户当前无在库商品': 'No stock on hand for this customer',
+    '输入款号或品名检索，也可就地新建款号': 'Search by style code or description, or create one here',
+    '输入款号或品名检索库存，也可就地新建款号': 'Search on-hand stock by style code or description, or create a style here',
+    '保存后即生成颜色 × 尺码矩阵': 'Colors × sizes matrix is created on save',
+    '填写数量的格子计入本单明细': 'Cells with quantities become order lines',
+    '自动计算，可手改': 'Calculated automatically, editable',
+    '初始数量大于 0 时按一次入库处理，计入所选库位并写入库存流水。':
+      'An opening quantity above 0 is posted as a receipt into the selected location and written to the stock ledger',
+    '解析结果先行预览（发票号、船名航次、柜号、各款箱数与重量尺码），确认后建单并入账。':
+      'Review the parsed result (invoice, vessel/voyage, container, cartons, weights, sizes) before posting',
+    '逐行登记客户实收数量，余量自动计为待收。': 'Record received quantities per line; the balance stays pending',
+    '确认后本批货计入上述库位。': 'Confirmed: the batch is posted to the locations above.',
+    '确认后按上述库位扣减库存并生成出库单。': 'Confirmed: stock is deducted from those locations and the order is created.',
+    '颜色按填报原样保留，系统不作推断': 'Colors are kept exactly as entered; the system does not infer them',
+    '第 1 步：粘贴 Excel 明细': 'Step 1: paste the Excel lines',
+    '批次由人工指定，默认取最早到货批次；客户指定厂号等情形在此改选。库存不足部分计入未发，不影响本张发运单确认。':
+      'Lots are picked manually, earliest by default; change it here when the customer specifies a factory. Shortages stay unshipped and do not block this shipment.',
+    '待确认差异行': 'Diff lines to confirm',
+    '加急未完结': 'Urgent open', '加急 + 特急订单': 'Urgent + critical orders',
+    '调整优先级': 'Priority', '加急 / 特急订单在列表与工作台置顶': 'Urgent and critical orders sort to the top',
+    '优先级已更新': 'Priority updated',
+    '按实际打板数填，可不用系统建议': 'Enter the pallets actually built; the suggestion is optional',
+    '普通': 'Normal'
   };
 
   /* ---------------- 参数化句子规则（整节点匹配） ---------------- */
