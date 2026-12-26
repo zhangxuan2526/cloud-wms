@@ -427,6 +427,12 @@ def migrate(conn):
         if col not in qc_c:
             conn.execute("ALTER TABLE qc_records ADD COLUMN %s %s" % (col, decl))
     ds_c = _cols("defect_stock")
+    # 不良品要说得清三件事：从哪来（来源单 + 供应商 + 批次）、现在放哪（不良库位）、良品库存扣没扣
+    for col, ddl in (("location", "TEXT"), ("from_location", "TEXT"), ("lot_id", "INTEGER"),
+                     ("supplier_id", "INTEGER"), ("source_type", "TEXT"),
+                     ("created_by", "TEXT"), ("deducted", "INTEGER DEFAULT 0")):
+        if col not in ds_c:
+            conn.execute("ALTER TABLE defect_stock ADD COLUMN %s %s" % (col, ddl))
     if "disposition" not in ds_c:
         conn.execute("ALTER TABLE defect_stock ADD COLUMN disposition TEXT")
 
@@ -1053,6 +1059,8 @@ MSG = {
         "take_missing": "盘点单不存在",
         "take_sku_missing": "这个 SKU 不在本次盘点范围内",
         "defect_missing": "不良品记录已处理",
+        "defect_saved": "不良品已登记：良品库存已扣，货进不良位",
+        "defect_no_stock": "这个库位没有这么多良品（{sku} @{location} 只有 {have} 件，要 {need} 件）",
         "adjust_no_product": "找不到商品「{sku}」，请用款号/SKU，或在出入库页面输入款式名搜索",
         "admin_edit": "只有管理员可以修改商品",
         "admin_del": "只有管理员可以删除商品",
@@ -1203,6 +1211,8 @@ MSG = {
         "take_missing": "Stocktake not found",
         "take_sku_missing": "This SKU is not in the stocktake scope",
         "defect_missing": "Defect record already handled",
+        "defect_saved": "Defect logged: good stock deducted, goods moved to the defect hold",
+        "defect_no_stock": "Not enough good stock at {location} for {sku} (have {have}, need {need})",
         "adjust_no_product": "Product \"{sku}\" not found. Use a style code / SKU, or search the style name on the inbound/outbound page",
         "admin_edit": "Only an admin can edit products",
         "admin_del": "Only an admin can delete products",
@@ -2763,10 +2773,29 @@ class Handler(BaseHTTPRequestHandler):
                             raise BizError("vas_defect_need_sku")
                         if use_sku and not v["sku"]:
                             conn.execute("UPDATE vas_orders SET sku=? WHERE id=?", (use_sku, vid))
-                        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,status,created_at)
-                                        VALUES(?,?,?,?,?,'open',?)""",
-                                     (p["id"], dq, (body.get("defect_type") or "VAS").strip(), v["no"],
-                                      (body.get("result_note") or "").strip(), now()))
+                        # 能从良品库存扣就从哪来回哪去地扣掉；作业现场没给库位就只记台账（deducted=0）不假装扣过
+                        from_loc = (body.get("from_location") or body.get("location")
+                                    or v["location"] or "").strip()
+                        have = 0
+                        if from_loc:
+                            r0 = conn.execute("SELECT IFNULL(qty,0) q FROM stock WHERE product_id=? AND location=?",
+                                              (p["id"], from_loc)).fetchone()
+                            have = int(r0["q"] if r0 else 0)
+                        if from_loc and have >= dq:
+                            self.add_defect(conn, user, p["id"], use_sku, dq,
+                                            (body.get("defect_type") or "other").strip(), from_loc,
+                                            (body.get("defect_location") or "DEF-01").strip(),
+                                            source_type="vas", source_no=v["no"],
+                                            note=(body.get("result_note") or "").strip())
+                        else:
+                            conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,
+                                                    status,created_at,location,from_location,source_type,
+                                                    created_by,deducted)
+                                            VALUES(?,?,?,?,?,'open',?,?,?,?,?,0)""",
+                                         (p["id"], dq, (body.get("defect_type") or "other").strip(), v["no"],
+                                          (body.get("result_note") or "").strip(), now(),
+                                          (body.get("defect_location") or "DEF-01").strip(), from_loc,
+                                          "vas", user["username"]))
                     conn.execute("""UPDATE vas_orders SET status='done', result_note=?, defect_qty=?, defect_type=?,
                                       location=?, done_at=?, assignee=COALESCE(assignee,?) WHERE id=?""",
                                  ((body.get("result_note") or "").strip(), dq,
@@ -2800,8 +2829,12 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/wms/defects":
                 rows = conn.execute("""
-                    SELECT d.*, p.sku, p.name, p.color, p.size FROM defect_stock d
+                    SELECT d.*, p.sku, p.name, p.color, p.size,
+                           IFNULL(sup.name,'') supplier, IFNULL(l.no,'') lot_no
+                    FROM defect_stock d
                     JOIN products p ON p.id=d.product_id
+                    LEFT JOIN suppliers sup ON sup.id=d.supplier_id
+                    LEFT JOIN lots l ON l.id=d.lot_id
                     WHERE d.qty>0 ORDER BY d.id DESC""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
@@ -2859,10 +2892,90 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+    # 不良品登记：一处写账，谁调用都走这里——良品库存扣减 + 不良台账落库，两件事同一事务
+    DEF_TYPES = ("hole", "stain", "short_size", "color_diff", "loose_thread", "damaged", "other")
+
+    def add_defect(self, conn, user, pid, sku, qty, defect_type, from_loc, defect_loc,
+                   source_type="manual", source_no="", note="", lot_id=None, supplier_id=None,
+                   deduct=True):
+        if defect_loc and not conn.execute("SELECT 1 FROM locations WHERE code=?",
+                                           (defect_loc,)).fetchone():
+            conn.execute("INSERT INTO locations(code,description,description_en) VALUES(?,?,?)",
+                         (defect_loc, "不良品暂存区", "Defect hold"))
+        deducted = 0
+        if deduct:
+            avail = conn.execute("""SELECT IFNULL(qty,0) q FROM stock WHERE product_id=? AND location=?""",
+                                 (pid, from_loc)).fetchone()
+            avail = int(avail["q"] if avail else 0)
+            if avail < qty:
+                raise BizError("defect_no_stock", sku=sku, location=from_loc, have=avail, need=qty)
+            move_stock(user, "outbound", sku, from_loc, qty, "", note or "不良品转出",
+                       reference_no=source_no or "DEF-MANUAL", channel="defect", _conn=conn)
+            deducted = 1
+        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,status,
+                                created_at,location,from_location,lot_id,supplier_id,source_type,
+                                created_by,deducted)
+                        VALUES(?,?,?,?,?,'open',?,?,?,?,?,?,?,?)""",
+                     (pid, qty, defect_type, source_no, note, now(), defect_loc, from_loc,
+                      lot_id, supplier_id, source_type, user["username"], deducted))
+        return deducted
+
     def wms_qc_post(self, path, body, user):
         if not path.startswith("/api/wms/qc") and not path.startswith("/api/wms/defects") \
            and not path.startswith("/api/wms/stocktakes"):
             return False
+
+        # 手工登记：换吊牌、开箱、拣货时发现不良，直接在这里扣良品、进不良位
+        if path == "/api/wms/defects":
+            sku = (body.get("sku") or "").strip()
+            try:
+                qty = int(body.get("qty") or 0)
+            except (TypeError, ValueError):
+                raise BizError("bad_request")
+            from_loc = (body.get("from_location") or body.get("location") or "").strip()
+            if not sku or qty <= 0 or not from_loc:
+                raise BizError("bad_request")
+            dt = (body.get("defect_type") or "other").strip()
+            if dt not in self.DEF_TYPES:
+                dt = "other"
+            conn = db()
+            try:
+                p = conn.execute("SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'",
+                                 (sku,)).fetchone()
+                if not p:
+                    raise BizError("product_not_found", sku=sku)
+                dloc = (body.get("defect_location") or "").strip() or "DEF-01"
+                lot_id = body.get("lot_id")
+                sup_id = body.get("supplier_id")
+                if lot_id in ("", None) or sup_id in ("", None):
+                    # 没说批次就按这个库位里最早的一批挂上去，保证来源可追
+                    lr = conn.execute("""SELECT l.id, l.supplier_id FROM stock_lots sl
+                                         JOIN lots l ON l.id=sl.lot_id
+                                         WHERE sl.product_id=? AND sl.location=? AND sl.qty>0
+                                         ORDER BY IFNULL(l.arrived_date,'') LIMIT 1""",
+                                      (p["id"], from_loc)).fetchone()
+                    if lr:
+                        lot_id = lot_id or lr["id"]
+                        sup_id = sup_id or lr["supplier_id"]
+                conn.execute("BEGIN")
+                try:
+                    self.add_defect(conn, user, p["id"], p["sku"], qty, dt, from_loc, dloc,
+                                    source_type=(body.get("source_type") or "manual").strip(),
+                                    source_no=(body.get("source_no") or "").strip(),
+                                    note=(body.get("note") or "").strip(),
+                                    lot_id=int(lot_id) if lot_id else None,
+                                    supplier_id=int(sup_id) if sup_id else None)
+                    audit(conn, user, "create", "defect", 0, "%s x%d @%s" % (p["sku"], qty, dloc))
+                    conn.execute("COMMIT")
+                except Exception:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                    raise
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "defect_saved")}) or True
+            finally:
+                conn.close()
 
         if path == "/api/wms/qc":
             lines = [x for x in (body.get("lines") or []) if int(x.get("pass") or 0) + int(x.get("fail") or 0) > 0]
@@ -2915,10 +3028,13 @@ class Handler(BaseHTTPRequestHandler):
                         if left > 0:
                             raise BizError("insufficient", name=p["name"], loc=loc,
                                            have=qfail - left, unit=p["unit"], want=qfail)
-                        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,status,created_at,disposition)
-                                        VALUES(?,?,?,?,?, 'open', ?,?)""",
+                        conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,
+                                                status,created_at,disposition,location,source_type,
+                                                created_by,deducted)
+                                        VALUES(?,?,?,?,?, 'open', ?,?,?,?,?,0)""",
                                      (p["id"], qfail, (ln.get("defect_type") or "unspecified").strip(),
-                                      dno, (ln.get("note") or "").strip(), now(), disp))
+                                      dno, (ln.get("note") or "").strip(), now(), disp,
+                                      "DEF-01", "qc", user["username"]))
                     done += qfail
                 audit(conn, user, "qc", "qc", 0, "%s pass lines=%d fail=%d" % (no, len(lines), done))
                 conn.commit()

@@ -306,7 +306,7 @@ const RO_ACTS = new Set(['newOrder','newAsn','newLoad','mkBatch','runBatch','pic
   'stCount','stReason','takeApprove','takeCancel','takeSubmit','takeOpen','takeClose','takeVar','takeVarClose',
   'startScan','stopScan','submitExport','newExport','openWorker','umUsers',
   'kebabOrder','kebabLoad','kebabBatch','kebabTake','kebabDefect','kebabRet',
-  'newVas','submitVas','vasClaim','vasDone','kebabVas']);
+  'newVas','submitVas','vasClaim','vasDone','kebabVas','newDefect','saveDefect']);
 const RO_PAGES = new Set(['home','item','location','asn','order','freight','vas','invq','invlog','ret','export','audit','settle']);
 const isRO = () => !!(S.user && S.user.role === 'finance');
 
@@ -1356,15 +1356,23 @@ async function asnDrawer(id) {
 }
 
 function vasDoneDrawer(id) {
-  openDrawer('Complete work order', `
-    <div class="field"><span>Result / note</span><textarea id="vdNote" rows="3" placeholder="e.g. 20 pcs re-tagged, 1 pc stained"></textarea></div>
+  openDrawer('完工作业单', `
+    <div class="field"><span>作业结果 / 备注</span><textarea id="vdNote" rows="3" placeholder="例如：换好吊牌 20 件，其中 1 件袖口有污渍"></textarea></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">
-      <div class="field"><span>Defect qty (optional)</span><input id="vdQty" type="number" min="0" value="0"></div>
-      <div class="field"><span>Defect type</span><input id="vdType" placeholder="stain / wrong size / broken"></div>
+      <div class="field"><span>其中不良数量（可空）</span><input id="vdQty" type="number" min="0" value="0"></div>
+      <div class="field"><span>不良类型</span><select id="vdType">
+        <option value="other">其他</option><option value="hole">破洞</option><option value="stain">污渍</option>
+        <option value="short_size">断码/短码</option><option value="color_diff">色差</option>
+        <option value="loose_thread">线头/脱线</option><option value="damaged">外箱破损</option></select></div>
     </div>
-    <div class="field"><span>Location after work</span><input id="vdLoc" placeholder="Q-01"></div>`,
-  `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
-   <button class="btn-green" data-act="submitVasDone" data-id="${id}">Mark completed</button>`);
+    <div class="field"><span>作业后货放在哪个库位</span><input id="vdLoc" placeholder="Q-01"></div>
+    <div class="field"><span>不良品从哪个库位扣 / 放进哪个不良位</span>
+      <div style="display:flex;gap:8px">
+        <input id="vdFrom" placeholder="从 A-01 扣" style="flex:1">
+        <input id="vdTo" placeholder="放 DEF-01" value="DEF-01" style="flex:1"></div></div>
+    <div class="note-warn">填了不良数量并从库位扣货，系统会同步扣掉良品库存、把货记在不良位台账上，来源挂这张工单号——不会出现「换了包装、出了库，但不良品没记录」。</div>`,
+  `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+   <button class="btn-green" data-act="submitVasDone" data-id="${id}">标记完工</button>`);
 }
 
 async function vasDrawer(id) {
@@ -1566,6 +1574,11 @@ function newUserDrawer() {
 }
 
 /* ---------- delegation ---------- */
+/* 不良品：类型与来源的中文说法（页面和抽屉共用） */
+const UDEF_CN = { hole: '破洞', stain: '污渍', short_size: '断码/短码', color_diff: '色差',
+  loose_thread: '线头/脱线', damaged: '外箱破损', other: '其他', unspecified: '未分类', VAS: '增值作业发现' };
+const UDEF_SRC = { manual: '手工登记', vas: '增值工单', qc: 'QC 检验', order: '出库单', asn: '入库单' };
+
 const ACT = {
   closeDrawer: () => closeDrawer(),
   reset: (el) => { const p = el.dataset.page; S.q[p] = {}; document.querySelectorAll('#page [data-f]').forEach(i => i.value = ''); openPage(p); },
@@ -1624,6 +1637,8 @@ const ACT = {
       defect_qty: Number($('#vdQty').value || 0),
       defect_type: ($('#vdType').value || '').trim(),
       location: ($('#vdLoc').value || '').trim(),
+      from_location: ($('#vdFrom').value || '').trim(),
+      defect_location: ($('#vdTo').value || '').trim() || 'DEF-01',
     };
     try {
       const r = await api('/api/wms/vas/' + el.dataset.id + '/done', { method: 'POST', body });
@@ -2271,21 +2286,38 @@ Object.assign(PAGES, {
   },
 
   async defect() {
-    const d = await api('/api/wms/defects');
+    const [d, locs] = await Promise.all([api('/api/wms/defects'), api('/api/wms/locations')]);
     const q = S.q.defect || {};
-    const rows = filt(d.data, q, [['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase())]]);
-    let h = head('Defect Stock', `<button class="btn-o" data-act="export" data-kind="defect">⬇ Export</button>`);
-    h += filterBar([fText('SKU', 'sku', 'Fuzzy search', 180)], 'defect');
+    const rows = filt(d.data, q, [
+      ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase())
+        || (r.name || '').toLowerCase().includes(v.toLowerCase())],
+      ['supplier', (r, v) => (r.supplier || '') === v],
+    ]);
+    const locCodes = (locs.data || []).map(x => x.code);
+    let h = head('不良品库 <span class="mx-sub">不良品从良品库存扣出来、单独放不良位；来源、批次、供应商都记着，处理有据可查</span>',
+      `<button class="btn-o" data-act="export" data-kind="defect">⬇ 导出</button>
+       <button class="btn-solid" data-act="newDefect">＋ 登记不良品</button>`);
+    h += filterBar([
+      fText('SKU / 品名', 'sku', '模糊搜索', 180),
+      fSel('供应商', 'supplier', ['- 全部 -', ...Array.from(new Set(d.data.map(r => r.supplier).filter(Boolean)))]),
+    ], 'defect');
     h += table({
-      id: 'defect', rows, key: 'id', select: true, selLabel: 'defect lines selected',
+      id: 'defect', rows, key: 'id', select: true, selLabel: '行已选',
       cols: [
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
-        { t: 'Item', k: 'name', render: r => `${esc(r.name)}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
-        { t: 'Qty', k: 'qty', cls: 'num', render: r => `<b>${num(r.qty)}</b>` },
-        { t: 'Defect Type', k: 'defect_type', render: r => `<span class="pill red">${esc(r.defect_type || 'unspecified')}</span>` },
-        { t: 'Source', k: 'source_no', render: r => esc(r.source_no || '-') },
-        { t: 'Status', k: 'status', render: r => statusPill(r.status === 'open' ? 'Open' : r.status) },
-        { t: 'Received', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
+        { t: '品名', k: 'name', render: r => `${esc(r.name)}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
+        { t: '数量', k: 'qty', cls: 'num', render: r => `<b>${num(r.qty)}</b>` },
+        { t: '不良类型', k: 'defect_type', render: r => `<span class="pill red">${esc(UDEF_CN[r.defect_type] || r.defect_type || '未分类')}</span>` },
+        { t: '来源', k: 'source_no', render: r => `${esc(UDEF_SRC[r.source_type] || r.source_type || '手工')}
+            <div class="sub">${esc(r.source_no || '-')}</div>` },
+        { t: '供应商 / 批次', k: 'supplier', render: r => `${esc(r.supplier || '未记录')}
+            <div class="sub">${esc(r.lot_no || '')}</div>` },
+        { t: '从哪来 → 放哪', k: 'location', render: r => `<span class="sub">${esc(r.from_location || '-')} →</span> <b>${esc(r.location || 'DEF-01')}</b>` },
+        { t: '库存', k: 'deducted', render: r => Number(r.deducted)
+            ? '<span class="pill green">已扣良品</span>' : '<span class="pill amber">未扣库存</span>' },
+        { t: '登记', k: 'created_at', render: r => `<span class="sub">${esc(fmtDate(r.created_at))}</span>
+            <div class="sub">${esc(r.created_by || '')}</div>` },
+        { t: '状态', k: 'status', render: r => statusPill(r.status === 'open' ? 'Open' : r.status) },
       ],
       actions: r => `<button class="kebab" data-act="kebabDefect" data-id="${r.id}">⋮</button>`,
     });
@@ -2610,6 +2642,22 @@ Object.assign(ACT, {
       closeDrawer(); clearCache(); toast('QC ' + r.data.no + ' posted · ' + r.data.fail + ' pcs to defect stock'); go('qc');
     } catch (e) { toast(e.message, 'err'); }
   },
+  newDefect: () => newDefectDrawer(),
+  saveDefect: async (el) => {
+    const g = id => { const e = document.getElementById(id); return e ? String(e.value || '').trim() : ''; };
+    const body = {
+      sku: g('df_sku'), qty: Number(g('df_qty')) || 0, defect_type: g('df_type'),
+      from_location: g('df_from'), defect_location: g('df_to') === '__new' ? 'DEF-01' : g('df_to'),
+      note: g('df_note'), source_no: g('df_src'), source_type: 'manual',
+    };
+    if (!body.sku || body.qty <= 0) { toast('先填 SKU 和数量', 'err'); return; }
+    el.disabled = true;
+    try {
+      await api('/api/wms/defects', { method: 'POST', body });
+      toast('不良品已登记，良品库存已扣');
+      closeDrawer(); if (typeof clearCache === 'function') clearCache(); openPage('defect', true);
+    } catch (e) { toast(e.message || '登记失败', 'err'); el.disabled = false; }
+  },
   kebabDefect: (el) => kebab(el, [
     { label: 'Restock to good', act: 'defectRestock', data: { id: el.dataset.id } },
     { label: 'Scrap', act: 'defectScrap', data: { id: el.dataset.id } },
@@ -2707,3 +2755,35 @@ Object.assign(ACT, {
     ...(el.dataset.status === 'review' ? [{ label: 'Approve & post', act: 'takeApprove', data: { id: el.dataset.id } }] : []),
   ]),
 });
+
+/* 登记不良品：选 SKU → 选从哪个库位扣 → 放哪个不良位 */
+async function newDefectDrawer() {
+    const [items, locs] = await Promise.all([api('/api/wms/items'), api('/api/wms/locations')]);
+    const locCodes = (locs.data || []).map(x => x.code);
+    const opts = (items.data || []).filter(x => x.status !== 'inactive')
+      .map(x => `<option value="${esc(x.sku)}">${esc(x.sku)} · ${esc(x.name || '')} ${esc([x.color, x.size].filter(Boolean).join('/'))}</option>`);
+    openDrawer('登记不良品', `
+      <div class="f2">
+        <div class="field" style="grid-column:1/-1"><span>SKU *</span>
+          <input id="df_sku" list="df_skus" placeholder="扫码或输入款号">
+          <datalist id="df_skus">${opts.join('')}</datalist></div>
+        <div class="field"><span>数量 *</span><input id="df_qty" type="number" min="1" value="1"></div>
+        <div class="field"><span>不良类型 *</span><select id="df_type">
+          <option value="hole">破洞</option><option value="stain">污渍</option>
+          <option value="short_size">断码/短码</option><option value="color_diff">色差</option>
+          <option value="loose_thread">线头/脱线</option><option value="damaged">外箱破损</option>
+          <option value="other">其他</option></select></div>
+        <div class="field"><span>从哪个库位扣 *</span><select id="df_from">
+          ${locCodes.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
+        <div class="field"><span>放进哪个不良位 *</span><select id="df_to">
+          ${locCodes.map(c => `<option value="${esc(c)}"${c === 'DEF-01' ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+          <option value="__new">DEF-01（不良品暂存区，自动建）</option></select></div>
+        <div class="field" style="grid-column:1/-1"><span>原因 / 现场情况</span>
+          <input id="df_note" placeholder="例如：换吊牌时发现袖口破洞"></div>
+        <div class="field" style="grid-column:1/-1"><span>来源单（可空）</span>
+          <input id="df_src" placeholder="出库单 / 入库单 / 工单号，例如 SO-0001"></div>
+      </div>
+      <div class="note-warn">登记会同时做两件事：从这个库位扣掉 ${'<b>'}良品库存${'</b>'}，并把货记进不良位台账。扣不动就报错，不会出现「台账有货、库存没动」。</div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-act="saveDefect">登记</button>`);
+  }
