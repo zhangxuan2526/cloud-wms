@@ -6,12 +6,13 @@
 每一步都有断言，失败会直接指出是哪一环。
 """
 import json
+import os
 import sys
 import time
 import urllib.request
 import urllib.parse
 
-BASE = "http://127.0.0.1:8130"
+BASE = os.environ.get("SMOKE_BASE") or "http://127.0.0.1:8130"
 COOKIE = {}
 
 

@@ -468,11 +468,15 @@ def migrate(conn):
         created_by TEXT,
         created_at TEXT NOT NULL,
         confirmed_at TEXT,
+        short_qty INTEGER DEFAULT 0,
+        short_note TEXT,
         cancelled_at TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS shipment_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         shipment_id INTEGER NOT NULL,
         order_id INTEGER,
+        item_id INTEGER,
+        shipped_qty INTEGER DEFAULT 0,
         product_id INTEGER,
         sku TEXT,
         qty INTEGER DEFAULT 0)""")
@@ -504,6 +508,16 @@ def migrate(conn):
                       ("ship_date", "TEXT")]:
         if col not in o_c:
             conn.execute("ALTER TABLE orders ADD COLUMN %s %s" % (col, decl))
+    # 发运单：短装件数必须落库，否则「单据已确认、库存还在」事后无从追查
+    s_c = _cols("shipments")
+    for col, decl in [("short_qty", "INTEGER DEFAULT 0"), ("short_note", "TEXT")]:
+        if col not in s_c:
+            conn.execute("ALTER TABLE shipments ADD COLUMN %s %s" % (col, decl))
+    # 发运行：记住对应的订单行 id，否则同款多行时只能“取第一行”，会重复出库
+    si_c = _cols("shipment_items")
+    for col, decl in [("item_id", "INTEGER"), ("shipped_qty", "INTEGER DEFAULT 0")]:
+        if col not in si_c:
+            conn.execute("ALTER TABLE shipment_items ADD COLUMN %s %s" % (col, decl))
     # 客户商品别名：客户的写法 -> 系统 SKU。只记「人工确认过」的，系统自己从不推断。
     conn.execute("""CREATE TABLE IF NOT EXISTS product_aliases (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -667,16 +681,17 @@ def seed(conn):
                     except Exception:
                         pass
 
-    # 造几笔近几天的出入库，让仪表盘有数据
+    # 造几笔近几天的出入库，让仪表盘有数据（必须真的动库存，光写流水会让账实对不上）
     demo_moves = []
+    seed_user = {"user_id": 2, "username": "keeper", "role": "operator"}
     for i, (sku, loc, q, typ) in enumerate(
             [(seed_scripts[0][0], "A-01", 5, "outbound"), (seed_scripts[4][0], "A-01", 3, "outbound"),
              (seed_scripts[1][0], "A-01", 12, "inbound")]):
-        pid = conn.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()["id"]
-        conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
-                        reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,2,?,?,'warehouse',?)""",
-                     (typ, pid, loc, q, "BATCH-0002", "SO-1000%d" % i, "演示数据 Demo",
-                      (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d %H:%M:%S")))
+        try:
+            move_stock(seed_user, typ, sku, loc, q, batch="BATCH-0002",
+                       remark="演示数据 Demo", reference_no="SO-1000%d" % i, _conn=conn)
+        except BizError:
+            pass
 
     # 3PL 门户演示数据：一个商家、挂两个款式、一张 ASN、一张出库订单
     cur = conn.execute("""INSERT INTO customers(code,name,contact_name,email,phone,address,status,created_at)
@@ -861,6 +876,7 @@ MSG = {
         "barcode_exists": "条码 {code} 已绑定到其他商品",
         "barcode_digits": "这是商品条码（{code}），请先在商品管理里把它绑定到某个 SKU",
         "location_dup": "库位 {codes} 已存在",
+        "location_mix_conflict": "库位 {code} 里已有同款库存 {n} 条，直接改名会混在一起；请先把货移走或换个库位名",
         "location_not_found": "找不到库位 {code}",
         "location_in_use": "库位 {code} 里还有 {qty} 件货，先把货移走再删",
         "location_last": "至少要留一个库位",
@@ -883,6 +899,11 @@ MSG = {
         "order_void_has_ship": "这张单已经发过货，不能作废",
         "ship_created": "发运单 {no} 已建（草稿），核对后点确认发运",
         "ship_confirmed": "发运单 {no} 已确认：{qty} 件出库，{short} 件因库存不足挂未发",
+        "ship_confirmed_short": "发运单 {no} 已确认：出库 {qty} 件，另有 {short} 件库存不足已挂未发，可另建一张补发",
+        "ship_over_remain": "这行只能再发 {remain} 件（总数 {qty}，已发 {shipped}），请把数量改小",
+        "ship_cancel_only_draft": "只有草稿发运单能取消；已确认的请用「补发」或冲销处理",
+        "ship_no_stock": "这张发运单一件库存都取不到（全部不足），请先补货或改小数量再确认",
+        "order_line_missing": "订单行已不存在（可能被改动），请刷新后重新选择",
         "ship_empty": "这张发运单没有可发的数量",
         "ship_cancelled": "发运单 {no} 已取消",
         "ship_confirmed_lock": "已确认的发运单不能改",
@@ -992,6 +1013,7 @@ MSG = {
         "barcode_exists": "Barcode {code} is already bound to another product",
         "barcode_digits": "This looks like a retail barcode ({code}). Bind it to a SKU in Products first",
         "location_dup": "Location {codes} already exists",
+        "location_mix_conflict": "Location {code} already holds {n} stock line(s) of the same SKU; renaming would merge them. Move the goods or pick another code.",
         "location_not_found": "Location {code} not found",
         "location_in_use": "Location {code} still holds {qty} pcs — move the stock before deleting",
         "location_last": "Keep at least one location",
@@ -1017,6 +1039,11 @@ MSG = {
         "ship_empty": "Nothing to ship in this shipment",
         "ship_cancelled": "Shipment {no} cancelled",
         "ship_confirmed_lock": "A confirmed shipment cannot be edited",
+        "ship_confirmed_short": "Shipment {no} confirmed: {qty} pcs shipped; {short} pcs short and kept open — create another shipment for the rest",
+        "ship_over_remain": "Only {remain} pcs remain shippable on this line (ordered {qty}, shipped {shipped}). Please reduce the quantity.",
+        "ship_cancel_only_draft": "Only draft shipments can be cancelled; for a confirmed one, ship the remainder or reverse it",
+        "ship_no_stock": "No stock could be taken for this shipment at all; top up the stock or reduce the quantity, then confirm again",
+        "order_line_missing": "The order line no longer exists (it may have changed); refresh and pick again",
         "mode_required": "Transport mode is required",
         "ship_date_required": "Ship date is required",
         "alias_saved": "Remembered \"{alias}\" = {sku}",
@@ -1991,9 +2018,13 @@ class Handler(BaseHTTPRequestHandler):
                                                "<div class='sheet'><div class='empty'>找不到这张发运单</div></div>"))
                     return True
                 c = conn.execute("SELECT name FROM customers WHERE id=?", (_v(s, "customer_id") or -1,)).fetchone()
+                # 已确认的发运单要按「实发」打印：短装时印计划量会变成一张虚高的交接/报关单据
+                done = (s["status"] or "") in ("confirmed", "partial")
                 items = [{"order_no": r["order_no"], "sku": r["sku"], "name": r["name"],
-                          "color": r["color"], "size": r["size"], "qty": r["qty"]}
-                         for r in conn.execute("""SELECT si.sku, si.qty, IFNULL(o.no,'') order_no,
+                          "color": r["color"], "size": r["size"],
+                          "qty": (r["shipped_qty"] or 0) if done else (r["qty"] or 0),
+                          "plan": r["qty"] or 0}
+                         for r in conn.execute("""SELECT si.sku, si.qty, si.shipped_qty, IFNULL(o.no,'') order_no,
                                                          IFNULL(p.name,'') name, IFNULL(p.color,'') color,
                                                          IFNULL(p.size,'') size
                                                   FROM shipment_items si
@@ -2004,6 +2035,8 @@ class Handler(BaseHTTPRequestHandler):
                                               "seal_no", "vessel_voyage", "flight_no", "plate_no", "driver",
                                               "dest", "remark")}
                 info["customer"] = c["name"] if c else ""
+                info["short_qty"] = _v(s, "short_qty") or 0
+                info["confirmed"] = done
                 self.send_html(prints.shipment_sheet(info, items))
                 return True
 
@@ -2457,6 +2490,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise BizError("need_location")
             conn = db()
             try:
+                # 质检落记录 + 扣不良品库存必须同一事务：中途失败不能留下「半扣」
+                conn.execute("BEGIN")
                 no = doc_no(conn, "qc_records", "no", "QC-", 4)
                 asn_id = body.get("asn_id") or None
                 itype = (body.get("inspect_type") or "self").strip()
@@ -2491,9 +2526,8 @@ class Handler(BaseHTTPRequestHandler):
                             take = min(left, have)
                             if take <= 0:
                                 continue
-                            conn.commit()
                             move_stock(user, "outbound", p["sku"], L, take, "", "QC reject " + dno,
-                                       reference_no=dno, channel="qc")
+                                       reference_no=dno, channel="qc", _conn=conn)
                             left -= take
                         if left > 0:
                             raise BizError("insufficient", name=p["name"], loc=loc,
@@ -2506,6 +2540,12 @@ class Handler(BaseHTTPRequestHandler):
                 audit(conn, user, "qc", "qc", 0, "%s pass lines=%d fail=%d" % (no, len(lines), done))
                 conn.commit()
                 return self.send_json({"ok": True, "data": {"no": no, "fail": done}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
             finally:
                 conn.close()
 
@@ -2522,16 +2562,24 @@ class Handler(BaseHTTPRequestHandler):
                     loc = (body.get("location") or "").strip()
                     if not loc:
                         raise BizError("need_location")
-                    conn.commit()
+                    # 补货与状态更新同一事务：否则失败后重试会重复补货
+                    conn.execute("BEGIN")
                     move_stock(user, "inbound", p["sku"], loc, d["qty"], "", "Restock from defect",
-                               reference_no="DEF-%d" % did, channel="qc")
+                               reference_no="DEF-%d" % did, channel="qc", _conn=conn)
                     conn.execute("UPDATE defect_stock SET qty=0, status='restocked' WHERE id=?", (did,))
                     audit(conn, user, "restock", "defect", did, "%s x%d" % (p["sku"], d["qty"]))
                 else:
+                    conn.execute("BEGIN")
                     conn.execute("UPDATE defect_stock SET qty=0, status='scrapped' WHERE id=?", (did,))
                     audit(conn, user, "scrap", "defect", did, "%s x%d" % (p["sku"], d["qty"]))
                 conn.commit()
                 return self.send_json({"ok": True}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
             finally:
                 conn.close()
 
@@ -2603,6 +2651,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": True}) or True
                 # approve
                 fixed = 0
+                # 盘点调账：一次事务；流水写带符号的差异，方向不能丢，否则日后无法用流水反算库存
+                conn.execute("BEGIN")
                 for it in conn.execute("SELECT * FROM stocktake_items WHERE take_id=?", (tid,)).fetchall():
                     if it["counted_qty"] is None:
                         continue
@@ -2612,13 +2662,19 @@ class Handler(BaseHTTPRequestHandler):
                                  (it["counted_qty"], now(), it["product_id"], it["location"]))
                     conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,reference_no,remark,channel,created_at)
                                     VALUES('adjust',?,?,?,?,?,?,?,?,?)""",
-                                 (it["product_id"], it["location"], abs(it["diff"]), "stocktake",
-                                  user.get("id"), t["no"], "Stocktake variance %+d" % it["diff"], "stocktake", now()))
+                                 (it["product_id"], it["location"], int(it["diff"]), "stocktake",
+                                  user["user_id"], t["no"], "Stocktake variance %+d" % it["diff"], "stocktake", now()))
                     fixed += 1
                 conn.execute("UPDATE stocktakes SET status='closed', closed_at=? WHERE id=?", (now(), tid))
                 audit(conn, user, "approve", "stocktake", tid, "%s fixed=%d" % (t["no"], fixed))
                 conn.commit()
                 return self.send_json({"ok": True, "data": {"fixed": fixed}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
             finally:
                 conn.close()
         return True
@@ -4306,6 +4362,14 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 new_code = (body.get("code") or old_code).strip()
                 if new_code != old_code and conn.execute("SELECT 1 FROM locations WHERE code=?", (new_code,)).fetchone():
                     raise BizError("location_dup", codes=new_code)
+                # 目标库位若已存在同款库存，搬过去会撞唯一键：先撞出冲突清单，整笔不动
+                if new_code != old_code:
+                    clash = conn.execute("""SELECT COUNT(*) c FROM stock a JOIN stock b
+                                              ON b.product_id=a.product_id AND b.location=?
+                                             WHERE a.location=?""", (new_code, old_code)).fetchone()
+                    if clash and clash["c"] > 0:
+                        raise BizError("location_mix_conflict", code=new_code, n=clash["c"])
+                conn.execute("BEGIN")
                 conn.execute("UPDATE locations SET code=?, description=?, description_en=? WHERE code=?",
                              (new_code, (body.get("description", row["description"]) or "").strip(),
                               (body.get("description_en", row["description_en"]) or "").strip(), old_code))
@@ -4319,6 +4383,12 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                             conn.execute("UPDATE %s SET location=? WHERE location=?" % tbl, (new_code, old_code))
                 conn.commit()
                 return self.send_json({"ok": True, "data": {"code": new_code}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
             finally:
                 conn.close()
 
@@ -4644,12 +4714,40 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 rows = []
                 for o in orders:
                     oid = int(o.get("order_id") or 0)
+                    if oid <= 0:
+                        raise BizError("order_missing")
+                    o_row = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                    if not o_row:
+                        raise BizError("order_missing")
+                    if o_row["status"] == "cancelled":
+                        raise BizError("order_locked")
                     for ln in (o.get("items") or []):
                         q = int(ln.get("qty") or 0)
                         if q <= 0:
                             continue
-                        rows.append((oid, int(ln.get("product_id") or 0),
-                                     (ln.get("sku") or "").strip(), q, int(ln.get("item_id") or 0)))
+                        item_id = int(ln.get("item_id") or 0)
+                        if item_id:
+                            oi = conn.execute("SELECT * FROM order_items WHERE id=? AND order_id=?",
+                                              (item_id, oid)).fetchone()
+                        else:
+                            # 老客户端只传 sku：先把 sku 解析成商品，再按商品找行；
+                            # 解析不出来就别猜（否则会撞上 product_id=0 的未匹配行，把数量记错行）
+                            pid0 = int(ln.get("product_id") or 0) or (_resolve_pid(conn, (ln.get("sku") or "").strip()) or 0)
+                            oi = None
+                            if pid0:
+                                oi = conn.execute("""SELECT * FROM order_items WHERE order_id=? AND product_id=?
+                                                     ORDER BY id LIMIT 1""", (oid, pid0)).fetchone()
+                        if not oi:
+                            raise BizError("order_line_missing")
+                        # 超发校验：只能发「未发」的部分，否则同一张单能被反复建发运单
+                        have_qty = int(oi["qty"] or 0)
+                        done_qty = int(oi["shipped_qty"] or 0)
+                        remain = max(have_qty - done_qty, 0)
+                        if q > remain:
+                            raise BizError("ship_over_remain", remain=remain,
+                                           qty=have_qty, shipped=done_qty)
+                        rows.append((oid, int(oi["product_id"] or 0),
+                                     (ln.get("sku") or "").strip(), q, int(oi["id"])))
                 if not rows:
                     raise BizError("ship_empty")
                 cust = body.get("customer_id") or \
@@ -4668,8 +4766,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                                     (body.get("remark") or "").strip(), user["username"], now()))
                 sid = cur.lastrowid
                 for oid, pid, sku, q, item_id in rows:
-                    conn.execute("""INSERT INTO shipment_items(shipment_id,order_id,product_id,sku,qty)
-                                    VALUES(?,?,?,?,?)""", (sid, oid, pid, sku, q))
+                    conn.execute("""INSERT INTO shipment_items(shipment_id,order_id,item_id,product_id,sku,qty,shipped_qty)
+                                    VALUES(?,?,?,?,?,?,0)""", (sid, oid, item_id, pid, sku, q))
                 audit(conn, user, "create", "shipment", sid, no)
                 conn.execute("COMMIT")
                 return self.send_json({"ok": True, "msg": tr(self.lang(), "ship_created", no=no),
@@ -4721,18 +4819,25 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     if got > 0:
                         # 批次分摊：把出掉的件数摊回入库批次，批次清零就停止计费
                         batch_alloc_out(conn, pid, got)
-                        if si["order_id"]:
+                        # 精确回写订单行：优先用 item_id，同款多行时才不会记到错行
+                        row = None
+                        if si["item_id"]:
+                            row = conn.execute("SELECT * FROM order_items WHERE id=?",
+                                               (int(si["item_id"]),)).fetchone()
+                        if row is None and si["order_id"]:
                             row = conn.execute("""SELECT * FROM order_items
                                                   WHERE order_id=? AND product_id=?
                                                   ORDER BY id LIMIT 1""",
                                                (si["order_id"], pid)).fetchone()
-                            if row:
-                                conn.execute("UPDATE order_items SET shipped_qty=IFNULL(shipped_qty,0)+? WHERE id=?",
-                                             (got, row["id"]))
+                        if row:
+                            conn.execute("UPDATE order_items SET shipped_qty=IFNULL(shipped_qty,0)+? WHERE id=?",
+                                         (got, row["id"]))
+                        conn.execute("UPDATE shipment_items SET shipped_qty=? WHERE id=?",
+                                     (got, si["id"]))
                         touched_orders[si["order_id"]] = True
                         moved += got
                 if moved <= 0:          # 一件都没出成，这张单没有意义，整单回滚让人去补货
-                    raise BizError("ship_empty")
+                    raise BizError("ship_no_stock")
                 # 订单状态：全发完 shipped，否则 partial
                 for oid in [k for k in touched_orders if k]:
                     o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
@@ -4743,14 +4848,19 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     st = "shipped" if (tot["q"] > 0 and tot["s"] >= tot["q"]) else "partial"
                     conn.execute("UPDATE orders SET status=?, ship_date=?, shipped_at=? WHERE id=?",
                                  (st, s["ship_date"], now(), oid))
-                conn.execute("UPDATE shipments SET status='confirmed', confirmed_at=? WHERE id=?",
-                             (now(), sid))
+                # 短装必须落库：否则「单据已确认、库存还在」事后查不出来
+                ship_st = "partial" if short > 0 else "confirmed"
+                conn.execute("""UPDATE shipments SET status=?, confirmed_at=?, short_qty=? WHERE id=?""",
+                             (ship_st, now(), short, sid))
                 closed = batch_close_zero(conn)
-                audit(conn, user, "confirm", "shipment", sid, "%s out=%d short=%d" % (s["no"], moved, short))
+                audit(conn, user, "confirm", "shipment", sid,
+                      "%s out=%d short=%d%s" % (s["no"], moved, short, " partial" if short else ""))
                 conn.execute("COMMIT")
+                msg_key = "ship_confirmed_short" if short > 0 else "ship_confirmed"
                 return self.send_json({"ok": True,
-                                       "msg": tr(self.lang(), "ship_confirmed", no=s["no"], qty=moved, short=short),
-                                       "data": {"qty": moved, "short": short, "closed_batches": closed}}) or True
+                                       "msg": tr(self.lang(), msg_key, no=s["no"], qty=moved, short=short),
+                                       "data": {"qty": moved, "short": short, "status": ship_st,
+                                                "closed_batches": closed}}) or True
             except Exception:
                 try:
                     conn.execute("ROLLBACK")
@@ -4768,8 +4878,9 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 s = conn.execute("SELECT * FROM shipments WHERE id=?", (sid,)).fetchone()
                 if not s:
                     raise BizError("shipment_missing")
-                if s["status"] == "confirmed":
-                    raise BizError("ship_confirmed_lock")
+                # 只有草稿能取消：partial/confirmed 已经扣过库存，取消会造成账实不符
+                if s["status"] != "draft":
+                    raise BizError("ship_cancel_only_draft")
                 conn.execute("UPDATE shipments SET status='cancelled', cancelled_at=? WHERE id=?", (now(), sid))
                 conn.commit()
                 audit(conn, user, "cancel", "shipment", sid, s["no"])
@@ -5150,7 +5261,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 conn.close()
 
         if path == "/api/wms/stock/move":
-            if user["role"] != "admin":
+            if user["role"] not in ("admin", "operator"):
                 raise BizError("admin_edit")
             sku = (body.get("sku") or "").strip()
             frm = (body.get("from") or "").strip()
@@ -5165,6 +5276,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 raise BizError("exists")
             conn = db()
             try:
+                # 连接是 autocommit：不显式 BEGIN 的话，「出」已提交、「进」失败就丢货
+                conn.execute("BEGIN")
                 move_stock(user, "outbound", sku, frm, qty, remark="移库", _conn=conn)
                 move_stock(user, "inbound", sku, to, qty, remark="移库", _conn=conn)
                 conn.execute("COMMIT")

@@ -743,7 +743,7 @@
       if (!(i.remain > 0)) return;
       const k = (i.sku || '') + '#' + i.id;
       if (V3.sh.picks.some(p => p.k === k)) return;
-      V3.sh.picks.push({ k, order_id: o.id, order_no: o.no, product_id: i.product_id, sku: i.sku || i.raw_text,
+      V3.sh.picks.push({ k, order_id: o.id, order_no: o.no, item_id: i.id, product_id: i.product_id, sku: i.sku || i.raw_text,
         name: i.name, color: i.color, size: i.size, remain: i.remain,
         // 默认按「未发」填，但不能超过在库；系统里没有的款（在库 0）先填 0，避免白扣一次缺口
         qty: i.product_id ? Math.min(i.remain, i.on_hand || 0) : 0,
@@ -1219,13 +1219,16 @@ Cotton Tee	Navy	L	5"></textarea>
       <div><span>航班</span><b>${esc(s.flight_no || '-')}</b></div>
       <div><span>车牌 / 司机</span><b>${esc(s.plate_no || '-')} ${esc(s.driver || '')}</b></div>
       <div><span>状态</span><b>${v3Status(s.status)}</b></div>
+      ${Number(s.short_qty || 0) > 0 ? `<div><span>短装（挂未发）</span><b style="color:#c0392b">${num(s.short_qty)} 件</b></div>` : ''}
     </div>`;
     h += `<table class="lines"><thead><tr><th>出库单</th><th>SKU</th><th>品名</th><th>色 / 码</th>
-      <th class="num">件数</th></tr></thead><tbody>`;
+      <th class="num">${s.status === 'draft' ? '计划件数' : '实发件数'}</th></tr></thead><tbody>`;
+    const done = (s.status === 'confirmed' || s.status === 'partial');
     its.forEach(i => {
+      const q = done ? (i.shipped_qty || 0) : i.qty;
       h += `<tr><td class="mono">${esc(i.order_no || '-')}</td><td class="mono">${esc(i.sku)}</td>
         <td>${esc(i.name || '-')}</td><td>${esc([i.color, i.size].filter(Boolean).join(' / ') || '-')}</td>
-        <td class="num"><b>${num(i.qty)}</b></td></tr>`;
+        <td class="num"><b>${num(q)}</b></td></tr>`;
     });
     h += '</tbody></table>';
     openDrawer(`发运单 ${esc(s.no)}`, h, `
@@ -1775,7 +1778,7 @@ Cotton Tee	Navy	L	5"></textarea>
       const byOrder = {};
       ps.forEach(p => {
         byOrder[p.order_id] = byOrder[p.order_id] || { order_id: p.order_id, items: [] };
-        byOrder[p.order_id].items.push({ sku: p.sku, product_id: p.product_id, qty: Number(p.qty) });
+        byOrder[p.order_id].items.push({ item_id: p.item_id, sku: p.sku, product_id: p.product_id, qty: Number(p.qty) });
       });
       try {
         const r = await api('/api/wms/shipments', { method: 'POST', body: {

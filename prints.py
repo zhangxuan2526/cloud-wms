@@ -489,6 +489,11 @@ def shipment_sheet(s, items, title="发运单"):
                 '<td></td></tr></tfoot></table>' % total)
     if s.get("remark"):
         body.append('<div class="note">备注：%s</div>' % e(s["remark"]))
+    if s.get("short_qty"):
+        body.append('<div class="note"><b>短装 SHORT SHIPPED：</b>另有 %s 件因库存不足未发，'
+                    '仍挂在原出库单未发数量里，待补发。</div>' % e(s["short_qty"]))
+    if not s.get("confirmed"):
+        body.append('<div class="note">本单为草稿，件数为计划量；确认发运后请重新打印。</div>')
     body.append('<div class="note">装车时按「出库单 + SKU」逐项点件，点完打勾；'
                 '本单为分批发运，未发数量仍保留在原出库单中。</div>')
     body.append('<div class="sign"><div>仓库经手 Warehouse</div><div>司机 Driver</div>'
