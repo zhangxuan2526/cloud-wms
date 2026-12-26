@@ -561,3 +561,9 @@ table.mx .mx-in:focus{background:#fff}
 .hd-a{margin:0;color:#334155;line-height:1.85}
 .hd-ul{margin:6px 0;padding-left:20px}
 .hd-ul li{line-height:1.9;color:#334155}
+
+/* 首页首次使用引导（内嵌卡片，不用弹层，避免打断录单） */
+.onboard{border:1px solid #dbe4f5;background:#f7f9ff;border-radius:10px;padding:14px 18px;margin:0 0 18px}
+.onboard-t{font-weight:600;font-size:14px;color:#1d2b53;margin-bottom:6px}
+.onboard ol{margin:6px 0 0;padding-left:22px;line-height:1.9;color:#333}
+.onboard-n{margin-top:8px;font-size:12px;color:#6b7280}

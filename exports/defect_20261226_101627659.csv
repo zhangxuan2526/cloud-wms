@@ -1,0 +1,4 @@
+﻿# Export defect (detail) | 全部数据 | 2 rows | by admin | 2026-12-26 10:16:27 PT
+SKU,Item,Qty,Defect,Source,Status,Received
+LOTSPU-01,批次测试款,2,stain,VAS-0001,open,2026-12-26 08:25:33
+LOTSPU-01,批次测试款,5,hole,SO-0001,open,2026-12-26 08:25:12

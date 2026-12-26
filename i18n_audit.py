@@ -13,7 +13,7 @@ import sys
 
 from playwright.async_api import async_playwright
 
-BASE = "http://127.0.0.1:8130"
+BASE = "http://127.0.0.1:8138"
 OUT = "/home/user/Doubao/chats/38456867249585410/screens_v3"
 CJK = re.compile(r"[一-鿿]")
 

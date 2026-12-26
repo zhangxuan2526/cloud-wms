@@ -547,6 +547,15 @@
       ${card('在库总件数', k.in_stock_pcs, '全仓合计')}
       ${card('低于安全库存', k.low_stock, '按商品安全库存比对，含多个库位合计', k.low_stock ? 'amber' : '')}
     </div>`;
+    h += `<div class="pick-row" style="margin:16px 0 4px">
+      <span class="mx-sub">常用操作</span>
+      <button class="btn-dash mini" data-go="asn">入库单</button>
+      <button class="btn-dash mini" data-go="order">出库单</button>
+      <button class="btn-dash mini" data-go="invq">库存查询</button>
+      <button class="btn-dash mini" data-go="move">移库</button>
+      <button class="btn-dash mini" data-go="export">导出记录</button>
+      <button class="btn-dash mini" data-go="guide">使用指南</button>
+    </div>`;
     const orders = d.orders || [];
     h += `<div class="sec-t" style="margin-top:26px">待发运出库单 <span class="mx-sub">按优先级排序，逾期交期标红</span></div>`;
     if (!orders.length) h += '<div class="mx-hint">暂无待发运出库单。</div>';
@@ -585,7 +594,31 @@
       });
       h += '</tbody></table></div>';
     }
+    h = onboardPanel() + h;
     return h;
+  }
+
+  /* 首次进入：四步把系统跑通用的动作列清楚，读完点掉记在本机，不再出现 */
+  function onboardSeen() {
+    try {
+      const who = (window.S && S.user && (S.user.username || S.user.name)) || 'guest';
+      return !!localStorage.getItem('wms_onboard_v1_' + who);
+    } catch (e) { return true; }
+  }
+
+  function onboardPanel() {
+    if (onboardSeen()) return '';
+    return `<div class="onboard">
+      <div class="onboard-t">第一次用：四步跑通一票货
+        <button class="btn-ghost mini" data-v3="onboarddone" style="float:right">知道了</button></div>
+      <ol>
+        <li><b>建客户与款号</b>：主数据 → 客户 / 商品，款号按「款 × 颜色 × 尺码」一次建成矩阵。</li>
+        <li><b>货到建入库单</b>：入库 → 入库单 → 新建入库单，按实收数量填矩阵，提交即入账。</li>
+        <li><b>客户下单建出库单</b>：出库 → 出库单 → 新建出库单，客户 Excel 可用「粘贴导入」。</li>
+        <li><b>发运并结算</b>：出库单行尾「发运」登记柜号，确认后扣库存；批次出清后在结算核对仓储费。</li>
+      </ol>
+      <div class="onboard-n">「待客户确认」「已拒收」的差异行只登记数量，不进可用库存；客户确认后在入库单点「放行」。</div>
+    </div>`;
   }
 
   /* 快捷日期区间：点一下就把「从 / 到」填好并重新筛，不用算日期 */
@@ -1104,7 +1137,8 @@ Cotton Tee	Navy	L	5"></textarea>
       <div class="impstat"><span class="pill green">精准 ${num(st.ok || 0)}</span>
         <span class="pill amber">模糊 ${num(st.fuzzy || 0)}</span>
         <span class="pill red">未匹配 ${num(st.none || 0)}</span>
-        <span class="mx-sub">合计 ${num(st.qty || 0)} 件</span></div>
+        <span class="mx-sub">合计 ${num(st.qty || 0)} 件</span>
+        ${(st.none || st.fuzzy) ? `<button class="btn-dash mini" data-v3="imreport">⤓ 下载错误行报告</button>` : ''}</div>
       <table class="lines"><thead><tr><th>客户原文</th><th>数量</th><th>匹配到</th><th>处理</th></tr></thead><tbody>`;
     rows.forEach((r, i) => {
       const cls = r.match === 'ok' || r.match === 'alias' ? 'ok' : (r.match === 'fuzzy' ? 'fuzzy' : 'none');
@@ -1579,10 +1613,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <tbody>
           ${mod('主数据', '客户、供应商、库位、商品', '录入单据时直接调用，不必重复填写')}
           ${mod('入库', '入库单、来货批次、批次库存', '按供应商 Invoice 分批收货，记录实收箱数与重量')}
-          ${mod('库存', '库存查询、批次库存、期初导入', '按款 × 库位查看在库数量与所属批次')}
+          ${mod('库存', '库存查询、批次库存、移库、期初导入', '按款 × 库位查看在库数量与所属批次；移库支持整批或部分搬运')}
           ${mod('出库', '出库单、发运单', '按客户订单建单，按批次指定发货')}
           ${mod('增值服务', '换吊牌、换包装、重贴标、开箱检验', '挂在出库单上，随该批发运完成')}
-          ${mod('结算', '仓储费、导出记录', '按批次计收仓储费，导出文件留档')}
+          ${mod('结算', '仓储费、导出记录', '按批次计收仓储费；导出可选列、CSV 或 Excel、明细或汇总，后台生成后下载')}
           ${mod('系统', '用户、操作日志、回收站', '删除的客户与库位可恢复；操作留痕')}
         </tbody>
       </table>
@@ -1626,6 +1660,15 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
          '按上架单逐款上架，把行上的库位改为实际货位。',
          '需要新增或改名库位时，在<b>主数据 → 库位</b>操作；改名不影响历史单据。'],
         '库位标签只印库位码与二维码，扫码可查看该货位的在库内容。')}
+
+      ${howto('move', '移库：调整库位', 'Stock transfer',
+        '用于把一个库位的货移到另一个库位：换货架、腾库位、按客户分区都走这里。',
+        ['打开<b>库存 → 移库</b>，列表按「款 × 库位」列出在库数量。',
+         '勾选要移动的行；整行移动保留默认数量，只挪一部分就改「移动数量」。',
+         '在顶部选择<b>目标库位</b>，点<b>执行移库</b>。',
+         '执行后在本页「近 30 天移库记录」核对，或在<b>库存 → 库存流水</b>按 SKU 查。'],
+        '在库合计不变，只改变库位分布；每条移库写一出一进两条流水，操作人留痕。',
+        '移库不改变来货批次归属；库位处于盘点冻结期间时不允许移动该库位的货。')}
 
       ${howto('out', '新建出库单', 'Create outbound order',
         '用于录入客户订单。系统不做库存校验，库存不足也可以建单。',
@@ -1672,6 +1715,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${faq('出库会按先进先出自动选批次吗？', '不会。批次由人工指定，只扣指定批次；该批不足记为短装，不会挪用其他批次。')}
       ${faq('客户邮件说货已发出，需要在系统里操作吗？', '不需要。流程从收柜入库开始，客户邮件不作为系统输入。')}
       ${faq('箱唛、扫箱整箱入库、在途运输在哪里？', '本版本不包含这三项，系统内没有对应入口。')}
+      ${faq('第一次用，从哪开始？', '首页顶部有四步引导：建客户与款号 → 建入库单收货 → 建出库单 → 发运并结算。点「知道了」后不再显示，之后可在<b>帮助 → 使用指南</b>随时查看。')}
+      ${faq('移库会改变来货批次吗？', '不会。移库只改变库位分布，批次归属与在库合计不变，流水里按「移库」记录一出一进两条。')}
+      ${faq('粘贴导入时有些行认不出怎么办？', '第 3 步右上角有<b>下载错误行报告</b>，报告按 Excel 行号列出原因、原始内容与候选商品，按行号回客户表格改好再贴一次即可。')}
+      ${faq('导出的文件能不能只要几列？', '可以。新建导出里「导出字段」默认全选，取消勾选即不导出该列；需要汇总时把视图切到「汇总」。')}
       ${faq('导出文件在哪里找？', '在<b>结算 → 导出记录</b>，列表内可直接下载，历史文件可重复下载。可导出库存、库存流水、出库单、入库单、检验记录、不良品与结算数据。')}
       ${faq('误删了客户或库位怎么恢复？', '在<b>系统 → 回收站</b>点<b>恢复</b>即可，历史单据不受影响。')}
       ${faq('误删了单据怎么恢复？', '单据不提供删除，只有<b>作废</b>。作废后单据仍可查询，库存按实际退回；确需还原历史数据，由管理员用服务器备份恢复。')}
@@ -1682,14 +1729,14 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <thead><tr><th style="width:26%">导出位置</th><th style="width:30%">可导出内容</th><th>说明</th></tr></thead>
         <tbody>
           <tr><td class="hd-mod">结算 → 导出记录</td><td>库存、库存流水、出库单、入库单、检验记录、不良品、仓储费、月度结算</td>
-            <td class="hd-dim">点「新建导出」选类型，可加起止日期、库位、款号条件；生成 CSV 后在本页下载，历史文件可重复下载</td></tr>
+            <td class="hd-dim">点「新建导出」选类型、格式（CSV 或 Excel）、视图（明细或汇总）、要导出的列，并可加起止日期、库位、款号条件；后台生成完成后自动下载，历史文件可重复下载</td></tr>
           <tr><td class="hd-mod">结算 → 仓储费结算</td><td>当月仓储费明细</td>
             <td class="hd-dim">右上「导出 CSV」，按所选月份导出</td></tr>
           <tr><td class="hd-mod">库存 → 库存查询</td><td>在库明细</td>
             <td class="hd-dim">右上「导出」生成 CSV，输出全部在库记录</td></tr>
         </tbody>
       </table>
-      <div class="hd-note">导出的 CSV 为 UTF-8 编码，Excel 可直接打开。文件头记录导出类型、条数、操作人与时间；同一份文件另存于服务器 exports 目录。</div>
+      <div class="hd-note">CSV 为 UTF-8 编码，Excel 可直接打开；Excel 格式导出为标准工作簿，首行冻结便于筛选。CSV 文件头记录导出类型、条件、条数、操作人与时间；文件同时存于服务器 exports 目录，导出记录里可重复下载。</div>
 
       <h3 class="hd-h3">使用限制 <span class="hd-en">Limits</span></h3>
       <ul class="hd-ul">
@@ -1697,7 +1744,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <li>客户与库位删除后可在<b>系统 → 回收站</b>恢复；单据不提供删除，只能作废，作废不回滚已确认的库存。</li>
         <li>服务器每日 03:30 自动备份数据库与代码，保留最近 14 份，备份文件在 /root/wms-backups；恢复由管理员执行。</li>
         <li>仓储费金额由人工填写，系统不做计费规则推算。</li>
-        <li>导出支持按起止日期、库位、款号筛选；暂不支持自选字段与汇总格式，明细字段固定。</li>
+        <li>导出支持自选列、CSV 或 Excel、明细或汇总；汇总维度按数据类型固定（库存按款、流水按款与方向、出库单按客户与状态、入库单按客户、不良品按类型）。</li>
+        <li>数据量很大时导出在后台生成，可继续做别的事，完成后到「结算 → 导出记录」下载。</li>
       </ul>
     </div>`;
     return h;
@@ -1715,6 +1763,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   PAGES.invlot = () => pageInvLot();
   PAGES.export = () => pageExport();
   PAGES.recycle = () => pageRecycle();
+  PAGES.move = () => pageMove();
 
   /* 出库单上的「发运记录」抽屉：把已发生的发运集中看，不必再开一个菜单 */
   async function shipLog() {
@@ -1821,43 +1870,111 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     } catch (e) { return '全部数据'; }
   }
 
+  const EXP_STATUS = {
+    Queued: ['排队中', 'grey'], Running: ['生成中', 'amber'],
+    Done: ['已完成', 'green'], Failed: ['失败', 'red'],
+  };
+
+  function expStatus(r) {
+    const s = EXP_STATUS[r.status] || [r.status || '-', 'grey'];
+    return `<span class="pill ${s[1]}">${s[0]}</span>`;
+  }
+
   async function pageExport() {
-    const d = await api('/api/wms/exports');
+    const [d, sch] = await Promise.all([api('/api/wms/exports'), api('/api/wms/exports/schema')]);
     const rows = (d.data || []).slice().reverse();
-    let h = head('导出记录 <span class="mx-sub">Export history · 生成 CSV 后可下载</span>',
+    let h = head('导出记录 <span class="mx-sub">Export history · CSV / Excel 生成后可下载</span>',
       `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="newexport">＋ 新建导出</button>`}`);
-    h += `<p class="hd-what" style="max-width:820px">导出文件为 UTF-8 CSV，可在 Excel 中直接打开。文件头记录导出类型、条数、操作人与时间，便于归档核对。文件同时保存在服务器 exports 目录。</p>`;
+    h += `<p class="hd-what" style="max-width:860px">导出在后台生成，记录列表里可直接下载；生成期间状态显示「排队中 / 生成中」，完成后变为「已完成」。CSV 与 Excel 都由文件头记录导出类型、条件、条数、操作人与时间，便于归档核对。</p>`;
     if (!rows.length) {
       h += '<div class="mx-hint">暂无导出记录。点击「新建导出」，选择数据类型后生成。</div>';
       return h;
     }
-    h += `<table class="mini-tb"><thead><tr><th>文件名</th><th>类型</th><th class="r">行数</th>
-        <th>生成人</th><th>生成时间</th><th class="act"></th></tr></thead><tbody>
-      ${rows.map(r => `<tr>
-        <td class="mono">${esc(r.filename)}</td>
-        <td>${esc(EXP_KINDS[r.kind] || r.kind)}${r.filters ? `<div class="sub">${esc(fmtFilters(r.filters))}</div>` : ''}</td>
+    h += `<table class="mini-tb"><thead><tr><th>文件名</th><th>类型</th><th>格式</th><th class="r">行数</th>
+        <th>生成人</th><th>生成时间</th><th>状态</th><th class="act"></th></tr></thead><tbody>
+      ${rows.map(r => {
+        const failed = r.status === 'Failed' && r.error;
+        return `<tr>
+        <td class="mono">${esc(r.filename || '-')}</td>
+        <td>${esc(EXP_KINDS[r.kind] || r.kind)}${r.filters ? `<div class="sub">${esc(fmtFilters(r.filters))}</div>` : ''}
+          ${r.view_mode === 'summary' ? '<div class="sub">汇总视图</div>' : ''}
+          ${failed ? `<div class="sub" style="color:#dc2626">${esc(r.error)}</div>` : ''}</td>
+        <td>${esc(((r.fmt || 'csv')).toUpperCase())}</td>
         <td class="r">${num(r.rows)}</td>
         <td>${esc(r.created_by || '-')}</td>
         <td>${esc(r.created_at || '-')}</td>
-        <td class="act"><a class="link" href="/api/wms/exports/${r.id}/file">下载</a></td></tr>`).join('')}
+        <td>${expStatus(r)}</td>
+        <td class="act">${r.status === 'Done'
+          ? `<a class="link" href="/api/wms/exports/${r.id}/file">下载</a>`
+          : '<span class="sub">生成后出现</span>'}</td></tr>`;
+      }).join('')}
       </tbody></table>`;
     return h;
   }
 
-  function newExportDrawer() {
-    openDrawer('新建导出 <span class="mx-sub">选择数据类型，生成 CSV</span>', `
-      <div class="field"><span>数据类型 <i class="u no-i18n">Data set</i></span>
-        <select id="v3_expkind">${Object.keys(EXP_KINDS).map(k => `<option value="${k}">${EXP_KINDS[k]}</option>`).join('')}</select></div>
+  function newExportDrawer(schema) {
+    const headers = (schema && schema.headers) || {};
+    const sumOk = (schema && schema.summary_ok) || [];
+    openDrawer('新建导出 <span class="mx-sub">选择数据、字段与格式，后台生成</span>', `
       <div class="f2">
+        <div class="field"><span>数据类型 <i class="u no-i18n">Data set</i></span>
+          <select id="v3_expkind">${Object.keys(EXP_KINDS).map(k => `<option value="${k}">${EXP_KINDS[k]}</option>`).join('')}</select></div>
+        <div class="field"><span>格式 <i class="u no-i18n">Format</i></span>
+          <select id="v3_expfmt"><option value="csv">CSV（UTF-8，Excel 可打开）</option><option value="xlsx">Excel 工作簿（.xlsx）</option></select></div>
+        <div class="field"><span>视图 <i class="u no-i18n">View</i></span>
+          <select id="v3_expview"><option value="detail">明细</option><option value="summary">汇总</option></select></div>
+        <div class="field"><span>月份 <i class="u no-i18n">Month</i></span>
+          <input id="v3_exp_month" type="month"><span class="mx-sub">仓储费、月度结算按月份出；留空取当月</span></div>
         <div class="field"><span>起始日期 <i class="u no-i18n">From</i></span><input id="v3_exp_from" type="date"></div>
         <div class="field"><span>结束日期 <i class="u no-i18n">To</i></span><input id="v3_exp_to" type="date"></div>
         <div class="field"><span>库位 <i class="u no-i18n">Location</i></span><input id="v3_exp_loc" placeholder="留空为全部"></div>
         <div class="field"><span>款号 / SKU <i class="u no-i18n">Style / SKU</i></span><input id="v3_exp_sku" placeholder="留空为全部"></div>
       </div>
-      <div class="hd-note">日期按单据业务日期过滤（出库单按下单日、入库单按到货日、流水按发生日）；条件会写入文件头并在导出记录中留档。</div>`,
+      <div class="hd-note">日期按单据业务日期过滤（出库单按下单日、入库单按到货日、流水按发生日）；条件会写入文件头并在导出记录中留档。</div>
+      <div class="sec-t" style="margin-top:16px">导出字段 <span class="mx-sub">默认全选，取消勾选即不导出该列</span></div>
+      <div id="v3_exp_fields" class="pick-row" style="gap:10px 18px"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="doexport">生成并下载</button>`);
+    const paintFields = () => {
+      const k = (document.getElementById('v3_expkind') || {}).value || 'inventory';
+      const box = document.getElementById('v3_exp_fields');
+      if (!box) return;
+      const hs = headers[k] || [];
+      box.innerHTML = hs.map(h2 => `<label class="mx-hint" style="display:inline-flex;gap:6px;align-items:center">
+        <input type="checkbox" class="v3-exp-f" value="${esc(h2)}" checked> ${esc(h2)}</label>`).join('')
+        || '<span class="mx-hint">该类型无固定字段。</span>';
+      const vsel = document.getElementById('v3_expview');
+      if (vsel) {
+        const okSum = sumOk.indexOf(k) >= 0;
+        vsel.disabled = !okSum;
+        if (!okSum) vsel.value = 'detail';
+        vsel.title = okSum ? '' : '该数据类型只有明细';
+      }
+    };
+    paintFields();
+    const ksel = document.getElementById('v3_expkind');
+    if (ksel) ksel.addEventListener('change', paintFields);
+  }
+
+  async function waitExport(id) {
+    for (let i = 0; i < 200; i++) {
+      let st = null;
+      try { st = (await api('/api/wms/exports/' + id)).data; } catch (e) { st = null; }
+      if (st && st.status === 'Done') {
+        toast('已生成 ' + st.filename + '（' + st.rows + ' 行）');
+        const a = document.createElement('a');
+        a.href = '/api/wms/exports/' + id + '/file';
+        a.download = st.filename || '';
+        document.body.appendChild(a); a.click(); a.remove();
+        U.drop(); clearCache(); openPage('export');
+        return;
+      }
+      if (st && st.status === 'Failed') { toast('生成失败：' + (st.error || '未知原因'), 'err'); openPage('export'); return; }
+      await new Promise(r => setTimeout(r, 500));
+    }
+    toast('数据量较大，仍在后台生成，可稍后在导出记录下载');
+    U.drop(); clearCache(); openPage('export');
   }
 
   /* ---------------- 回收站：客户与库位恢复 ---------------- */
@@ -1881,6 +1998,54 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     return h;
   }
 
+  /* ---------------- 移库：勾选多行批量移动 + 移库历史 ---------------- */
+  async function pageMove() {
+    const [d, loc, hist] = await Promise.all([
+      api('/api/wms/inventory'), api('/api/wms/locations'),
+      api('/api/wms/moves/history?days=30')]);
+    const rows = d.data || [];
+    const locs = (loc.data || []).map(x => x.code);
+    const hs = hist.data || [];
+    let h = head('🔀 移库 <span class="mx-sub">Stock transfer · 同一 SKU 从一个库位整批或多批移到另一个库位</span>',
+      `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
+    h += `<p class="hd-what" style="max-width:860px">勾选要移动的库存行，填目标库位后执行。移库写两条流水（出 / 进），批次归属与库存合计不变，可在下方或「库存 → 库存流水」核对。</p>`;
+    if (!rows.length) { h += '<div class="mx-hint">当前没有在库数量，无法移库。</div>'; return h; }
+    h += `<div class="pick-row" style="margin:12px 0">
+        <span class="mx-sub">目标库位</span>
+        <select id="mv_to"><option value="">选择目标库位</option>${locs.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+        <button class="btn-solid mini" data-v3="movebatch">执行移库</button>
+        <span class="mx-sub">数量默认整行；同一行可以只移一部分，移完在目标库位新增一行。</span>
+      </div>
+      <div class="tablewrap"><table class="wt"><thead><tr>
+        <th style="width:40px"><input type="checkbox" id="mv_all" data-v3="mvcheckall"></th>
+        <th>SKU</th><th>品名</th><th>颜色</th><th>尺码</th><th>库位</th>
+        <th class="num">在库</th><th class="num">移动数量</th></tr></thead><tbody>`;
+    rows.forEach((r, i) => {
+      h += `<tr><td><input type="checkbox" class="mv-pick" data-i="${i}"></td>
+        <td class="mono">${esc(r.sku)}</td><td>${esc(r.name)}</td>
+        <td>${esc(r.color || '-')}</td><td>${esc(r.size || '-')}</td>
+        <td><b>${esc(r.location)}</b></td>
+        <td class="num">${num(r.total)}</td>
+        <td class="num"><input type="number" min="1" max="${r.total}" class="mv-qty" data-i="${i}"
+             value="${r.total}" style="width:80px"></td></tr>`;
+    });
+    h += '</tbody></table></div>';
+    h += `<div class="sec-t" style="margin-top:24px">近 30 天移库记录 <span class="mx-sub">按流水核对，最新在上</span></div>`;
+    if (!hs.length) h += '<div class="mx-hint">近 30 天没有移库动作。</div>';
+    else {
+      h += `<table class="mini-tb"><thead><tr><th>时间</th><th>SKU</th><th>品名</th>
+        <th>方向</th><th class="num">数量</th><th>库位</th><th>操作人</th></tr></thead><tbody>
+        ${hs.map(x => `<tr><td>${esc(x.created_at)}</td><td class="mono">${esc(x.sku)}</td>
+          <td>${esc(x.name || '')}</td>
+          <td>${x.type === 'inbound' ? '移入' : '移出'}</td>
+          <td class="num">${num(x.qty)}</td><td>${esc(x.location)}</td>
+          <td>${esc(x.operator || '-')}</td></tr>`).join('')}
+        </tbody></table>`;
+    }
+    V3.mv = { rows };
+    return h;
+  }
+
   /* ---------------- ACT 覆盖 ---------------- */
   const A = {
     newin: () => { if (S.cur !== 'asn') openPage('asn'); U.openBuilder('in'); },
@@ -1889,7 +2054,45 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     refresh: () => { U.drop(); clearCache(); openPage(S.cur); },
     month: (el) => { S.settleMonth = el.value; S.cache.settle = null; openPage('settle'); },
     exportbilling: () => doExport('billing', S.settleMonth || U.today().slice(0, 7)),
-    newexport: () => newExportDrawer(),
+    onboarddone: () => {
+      try {
+        const who = (window.S && S.user && (S.user.username || S.user.name)) || 'guest';
+        localStorage.setItem('wms_onboard_v1_' + who, '1');
+      } catch (e) {}
+      U.drop(); clearCache(); openPage('home');
+    },
+    movebatch: async () => {
+      const to = (document.getElementById('mv_to') || {}).value || '';
+      if (!to) { toast('先选目标库位', 'err'); return; }
+      const picks = [...document.querySelectorAll('.mv-pick')].filter(x => x.checked);
+      if (!picks.length) { toast('先勾选要移动的库存行', 'err'); return; }
+      const items = [];
+      for (const p of picks) {
+        const i = Number(p.dataset.i);
+        const r = (V3.mv.rows || [])[i];
+        if (!r) continue;
+        const q = Number((document.querySelector('.mv-qty[data-i="' + i + '"]') || {}).value || 0);
+        if (!q || q <= 0) continue;
+        if (q > Number(r.total)) { toast('移动数量超过在库：' + r.sku, 'err'); return; }
+        if (r.location === to) continue;
+        items.push({ sku: r.sku, from: r.location, qty: q });
+      }
+      if (!items.length) { toast('没有需要移动的行（目标库位可能与原库位相同）', 'err'); return; }
+      if (!confirm('移动 ' + items.length + ' 行到 ' + to + '？')) return;
+      try {
+        const r = await api('/api/wms/stock/move/batch', { method: 'POST', body: { to, items } });
+        toast('已移动 ' + num(r.data.moved) + ' 件到 ' + to);
+        U.drop(); clearCache(); openPage('move');
+      } catch (e) { toast(e.message || '移库失败', 'err'); }
+    },
+    mvcheckall: (el) => {
+      document.querySelectorAll('.mv-pick').forEach(x => { x.checked = el.checked; });
+    },
+    newexport: async () => {
+      let sch = { headers: {}, summary_ok: [] };
+      try { sch = (await api('/api/wms/exports/schema')).data || sch; } catch (e) {}
+      newExportDrawer(sch);
+    },
     restore: async (el) => {
       const kind = el.dataset.kind, rid = el.dataset.id;
       if (!confirm('恢复该记录？恢复后立即出现在对应的下拉与列表中。')) return;
@@ -1902,17 +2105,17 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     doexport: async () => {
       const k = (document.getElementById('v3_expkind') || {}).value || 'inventory';
       const g = (id) => ((document.getElementById(id) || {}).value || '').trim();
+      const fields = [...document.querySelectorAll('#v3_exp_fields .v3-exp-f')]
+        .filter(x => x.checked).map(x => x.value);
       const filters = { date_from: g('v3_exp_from'), date_to: g('v3_exp_to'),
                         location: g('v3_exp_loc'), sku: g('v3_exp_sku') };
+      const body = { kind: k, filters, fields, format: g('v3_expfmt') || 'csv', view: g('v3_expview') || 'detail' };
+      if (k === 'billing' || k === 'settlement') body.month = g('v3_exp_month');
       if (typeof closeDrawer === 'function') closeDrawer();
       try {
-        const r = await api('/api/wms/exports', { method: 'POST', body: { kind: k, filters } });
-        toast('已生成 ' + r.data.filename + '（' + r.data.rows + ' 行）');
-        const a = document.createElement('a');
-        a.href = '/api/wms/exports/' + r.data.id + '/file';
-        a.download = r.data.filename;
-        document.body.appendChild(a); a.click(); a.remove();
-        U.drop(); clearCache(); openPage('export');
+        const r = await api('/api/wms/exports', { method: 'POST', body });
+        toast('已提交生成，完成后自动下载');
+        waitExport(r.data.id);
       } catch (e) { toast(e.message || '导出失败', 'err'); }
     },
 
@@ -2575,6 +2778,21 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     printput: (el) => window.open('/print/putaway?id=' + el.dataset.id, '_blank'),
     printasn: (el) => window.open('/print/asnlabel?id=' + el.dataset.id, '_blank'),
 
+    imreport: async () => {
+      const text = (V3.im && V3.im.text) || gv('im_text');
+      if (!text) { toast('先读取粘贴内容', 'err'); return; }
+      try {
+        const r = await api('/api/wms/import/report', {
+          method: 'POST',
+          body: { customer_id: Number(gv('im_cust')) || null, text, header_map: V3.im.mapping || {} },
+        });
+        toast('已生成错误报告 ' + r.data.filename + '（' + r.data.rows + ' 行）');
+        const a = document.createElement('a');
+        a.href = '/api/wms/exports/' + r.data.id + '/file';
+        a.download = r.data.filename;
+        document.body.appendChild(a); a.click(); a.remove();
+      } catch (e) { toast(e.message || '生成报告失败', 'err'); }
+    },
     paste: () => { if (V3.b) V3.b.hdr = U.snapHdr(); openImport(); },
     imback: () => { closeDrawer(); U.drawBuilder(); },
     imread: async () => { try { await previewImport(); } catch (e) { toast(e.message, 'err'); } },
@@ -2643,7 +2861,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Locations' }] },
     { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Lots' }] },
     { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }] },
-    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Lot' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
+    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Lot' }, { k: 'move', t: '移库', te: 'Stock Transfer' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
     { key: 'vas', label: '增值服务', ge: 'Value-Added', icon: '🔧', items: [{ k: 'vas', t: '换吊牌 / 换包装', te: 'Re-tag / Re-pack' }] },
     { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出记录', te: 'Export History' }] },
     { key: 'help', label: '帮助', ge: 'Help', icon: '📖', items: [{ k: 'guide', t: '操作手册', te: 'Operations Manual' }] },

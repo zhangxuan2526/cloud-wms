@@ -1,0 +1,51 @@
+﻿# Export inventory (detail) | 全部数据 | 49 rows | by finance | 2026-12-26 10:19:05 PT
+SKU,Item,Location,Qty
+LOTSPU-01,批次测试款,A-01,804
+LOTSPU-01,批次测试款,B-01,4
+REG-A,回归测试 REG-A,REG-01,91
+REG-A,回归测试 REG-A,REG-02X,7
+REG-A,回归测试 REG-A,REG-NEW,5
+REG-B,回归测试 REG-B,REG-01,90
+REG-D,回归测试 REG-D,REG-01,95
+REG-E,回归测试 REG-E,REG-01,100
+REG-Z,回归测试 REG-Z,REG-FRZ,10
+SPU-1001-01,基础纯棉短袖T恤 Basic Cotton Tee,A-01,19
+SPU-1001-02,基础纯棉短袖T恤 Basic Cotton Tee,A-01,48
+SPU-1001-03,基础纯棉短袖T恤 Basic Cotton Tee,A-01,12
+SPU-1001-04,基础纯棉短袖T恤 Basic Cotton Tee,A-01,6
+SPU-1001-05,基础纯棉短袖T恤 Basic Cotton Tee,A-01,15
+SPU-1001-06,基础纯棉短袖T恤 Basic Cotton Tee,A-01,30
+SPU-1001-07,基础纯棉短袖T恤 Basic Cotton Tee,A-01,8
+SPU-1001-08,基础纯棉短袖T恤 Basic Cotton Tee,A-01,4
+SPU-1001-09,基础纯棉短袖T恤 Basic Cotton Tee,A-01,14
+SPU-1001-10,基础纯棉短袖T恤 Basic Cotton Tee,A-01,22
+SPU-1001-12,基础纯棉短袖T恤 Basic Cotton Tee,A-01,5
+SPU-1002-01,加绒连帽卫衣 Fleece Hoodie,A-02,16
+SPU-1002-02,加绒连帽卫衣 Fleece Hoodie,A-02,20
+SPU-1002-03,加绒连帽卫衣 Fleece Hoodie,A-02,9
+SPU-1002-04,加绒连帽卫衣 Fleece Hoodie,A-02,3
+SPU-1002-05,加绒连帽卫衣 Fleece Hoodie,A-02,12
+SPU-1002-06,加绒连帽卫衣 Fleece Hoodie,A-02,18
+SPU-1002-07,加绒连帽卫衣 Fleece Hoodie,A-02,7
+SPU-1002-08,加绒连帽卫衣 Fleece Hoodie,A-02,2
+SPU-1003-01,直筒牛仔长裤 Straight Denim,A-03,8
+SPU-1003-02,直筒牛仔长裤 Straight Denim,A-03,14
+SPU-1003-03,直筒牛仔长裤 Straight Denim,A-01,20
+SPU-1003-04,直筒牛仔长裤 Straight Denim,A-01,11
+SPU-1003-05,直筒牛仔长裤 Straight Denim,A-03,6
+SPU-1003-06,直筒牛仔长裤 Straight Denim,A-03,6
+SPU-1003-07,直筒牛仔长裤 Straight Denim,A-03,9
+SPU-1003-08,直筒牛仔长裤 Straight Denim,A-03,12
+SPU-1003-09,直筒牛仔长裤 Straight Denim,A-03,5
+SPU-1003-10,直筒牛仔长裤 Straight Denim,A-03,3
+SPU-1004-01,儿童纯棉印花T恤 Kids Cotton Tee,B-01,12
+SPU-1004-02,儿童纯棉印花T恤 Kids Cotton Tee,B-01,18
+SPU-1004-03,儿童纯棉印花T恤 Kids Cotton Tee,B-01,22
+SPU-1004-04,儿童纯棉印花T恤 Kids Cotton Tee,B-01,26
+SPU-1004-05,儿童纯棉印花T恤 Kids Cotton Tee,A-01,250
+SPU-1004-05,儿童纯棉印花T恤 Kids Cotton Tee,B-01,14
+SPU-1004-06,儿童纯棉印花T恤 Kids Cotton Tee,B-01,9
+SPU-1004-07,儿童纯棉印花T恤 Kids Cotton Tee,B-01,15
+SPU-1004-08,儿童纯棉印花T恤 Kids Cotton Tee,B-01,20
+SPU-1004-09,儿童纯棉印花T恤 Kids Cotton Tee,B-01,24
+SPU-1004-10,儿童纯棉印花T恤 Kids Cotton Tee,B-01,11

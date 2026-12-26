@@ -9,6 +9,7 @@
 import calendar
 import hashlib
 import json
+import threading
 import traceback
 import os
 import re
@@ -220,8 +221,92 @@ def now():
     return (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
 
 
+# ---------------------------------------------------------------- 元信息与一次性数据迁移
+TS_COLS = {
+    "users": ["created_at"], "spus": ["created_at"], "products": ["created_at"],
+    "locations": ["deleted_at"], "stock": ["updated_at"], "stock_lots": ["updated_at"],
+    "suppliers": ["created_at", "updated_at"], "supplier_history": ["changed_at"],
+    "lots": ["created_at"], "movements": ["created_at"], "product_barcodes": ["created_at"],
+    "customers": ["created_at", "deleted_at"],
+    "asns": ["created_at", "closed_at", "charge_closed_at", "voided_at"],
+    "orders": ["created_at", "allocated_at", "shipped_at", "voided_at"],
+    "audits": ["created_at"], "batches": ["created_at", "picked_at", "packed_at"],
+    "loads": ["created_at", "completed_at"], "returns": ["received_at", "reviewed_at"],
+    "qc_records": ["created_at"], "defect_stock": ["created_at"],
+    "stocktakes": ["created_at", "submitted_at", "closed_at"],
+    "stocktake_items": ["counted_at"], "exports": ["created_at"], "cartons": ["created_at"],
+    "stock_snapshots": ["created_at"], "vas_orders": ["created_at", "started_at", "done_at"],
+    "shipments": ["created_at", "confirmed_at", "cancelled_at"],
+    "product_aliases": ["created_at"], "import_profiles": ["created_at", "updated_at"],
+    "receipts": ["created_at"],
+}
+
+
+def meta_get(conn, key, dflt=""):
+    try:
+        r = conn.execute("SELECT v FROM app_meta WHERE k=?", (key,)).fetchone()
+        return (r["v"] if r else None) or dflt
+    except Exception:
+        return dflt
+
+
+def meta_set(conn, key, val):
+    conn.execute("DELETE FROM app_meta WHERE k=?", (key,))
+    conn.execute("INSERT INTO app_meta(k,v) VALUES(?,?)", (key, str(val)))
+
+
+def _cst_to_pt(val):
+    """把按北京时间记录的墙上时间换算成洛杉矶当地时间；解析不了的保持原样。"""
+    try:
+        dt = datetime.strptime(str(val)[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return val
+    src = dt.replace(tzinfo=ZoneInfo("Asia/Shanghai")) if BIZ_TZ else dt
+    return (src.astimezone(BIZ_TZ) if BIZ_TZ else src).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def shift_timestamps_to_pt(conn):
+    """一次性把历史上按北京时间写入的时间列换成洛杉矶时间。
+
+    只换算带时分秒的列；arrived_date / eta 这类业务日期不换算。
+    用 app_meta 打标记，重复启动不会二次偏移。
+    """
+    if not BIZ_TZ:
+        return 0
+    if meta_get(conn, "tz_pt_v1"):
+        return 0
+    is_pg = (pgdb.info().get("driver") == "postgresql")
+    total = 0
+    for tbl, cols in TS_COLS.items():
+        for col in cols:
+            try:
+                if is_pg:
+                    cur = conn.execute(
+                        "UPDATE \"%s\" SET \"%s\" = to_char((\"%s\"::timestamp AT TIME ZONE 'Asia/Shanghai')"
+                        " AT TIME ZONE 'America/Los_Angeles', 'YYYY-MM-DD HH24:MI:SS')"
+                        " WHERE \"%s\" IS NOT NULL AND length(\"%s\")>=16" % (tbl, col, col, col, col))
+                    total += getattr(cur, "rowcount", 0) or 0
+                else:
+                    rows = conn.execute(
+                        "SELECT rowid AS _rid, %s AS v FROM %s WHERE %s IS NOT NULL AND length(%s)>=16"
+                        % (col, tbl, col, col)).fetchall()
+                    for r in rows:
+                        new_v = _cst_to_pt(r["v"])
+                        if new_v != r["v"]:
+                            conn.execute("UPDATE %s SET %s=? WHERE rowid=?" % (tbl, col), (new_v, r["_rid"]))
+                            total += 1
+            except Exception:
+                continue
+    meta_set(conn, "tz_pt_v1", now())
+    conn.commit()
+    return total
+
+
 def migrate(conn):
     """老库无损升级：补列、建 SPU 表、把历史单品挂到它自己的 SPU 上"""
+    conn.execute("""CREATE TABLE IF NOT EXISTS app_meta (
+        k TEXT PRIMARY KEY,
+        v TEXT)""")
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(products)")]
     if "barcode" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN barcode TEXT")
@@ -777,6 +862,32 @@ def migrate(conn):
             pass
 
     trade.migrate(conn)
+
+    # 导出记录：格式、字段、视图、异步状态
+    _add = [("format", "TEXT"), ("fields", "TEXT"), ("view_mode", "TEXT"),
+            ("params", "TEXT"), ("error", "TEXT"), ("started_at", "TEXT"), ("finished_at", "TEXT"),
+            ("file_path", "TEXT")]
+    _cols = [r["name"] for r in conn.execute("PRAGMA table_info(exports)")]
+    # Postgres 的 PRAGMA 会被适配层忽略，回落到 information_schema
+    if not _cols:
+        try:
+            _cols = [r["column_name"] for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name='exports'")]
+        except Exception:
+            _cols = []
+    for _n, _t in _add:
+        if _n not in _cols:
+            try:
+                conn.execute("ALTER TABLE exports ADD COLUMN %s %s" % (_n, _t))
+            except Exception:
+                pass
+    conn.commit()
+
+    # 历史时间戳一次性换成洛杉矶时间（有标记，只跑一次）
+    try:
+        shift_timestamps_to_pt(conn)
+    except Exception:
+        pass
 
 
 def next_spu_code(conn):
@@ -2144,6 +2255,321 @@ def _csv_bytes(rows, head):
     return buf.getvalue().encode("utf-8-sig")
 
 
+# ---------------------------------------------------------------- 导出：数据集、字段、汇总、写文件
+EXPORT_HEADERS = {
+    "orders": ["Order #", "Customer", "Carrier", "Status", "Created", "Units",
+               "Destination", "Incoterm", "Customs"],
+    "asn": ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received",
+            "Container", "B/L", "Trade mode", "Origin", "POL"],
+    "qc": ["QC #", "ASN id", "SKU", "Checked", "Pass", "Fail", "Defect", "Location", "Inspector",
+           "Inspection", "AQL sample", "Disposition", "Date"],
+    "defect": ["SKU", "Item", "Qty", "Defect", "Source", "Status", "Received"],
+    "variance": ["Stocktake", "SKU", "Item", "Location", "System", "Counted", "Variance", "Reason", "Counted at"],
+    "billing": ["Batch", "Customer", "Arrived", "Cleared", "Days held", "Received pcs",
+                "Remaining pcs", "Charge USD", "State", "Note"],
+    "settlement": ["Customer", "SKUs", "Closing units", "Closing CBM", "Closing N.W.(kg)",
+                   "Avg units/day", "Snapshot days", "Inbound units", "Inbound docs",
+                   "Outbound units", "Outbound docs", "Adjust events"],
+    "inventory": ["SKU", "Item", "Location", "Qty"],
+    "movements": ["Time", "Type", "SKU", "Qty", "Location", "Reference"],
+    "import_errors": ["Excel row", "Reason", "Raw text", "SKU", "Item", "Color", "Size", "Qty", "Candidates"],
+}
+
+EXPORT_SUMMARY_OK = ("orders", "asn", "inventory", "movements", "defect")
+
+
+def _export_dataset(conn, p):
+    """按参数取出导出的列与行。p: kind/filters/ref/month。"""
+    kind = p.get("kind") or "orders"
+    flt = p.get("filters") or {}
+    f_from = (flt.get("date_from") or "").strip()
+    f_to = (flt.get("date_to") or "").strip()
+    f_cust = (flt.get("customer") or "").strip()
+    f_loc = (flt.get("location") or "").strip()
+    f_sku = (flt.get("sku") or "").strip()
+
+    def _range(col):
+        w, p_ = [], []
+        if f_from:
+            w.append("substr(IFNULL(%s,''),1,10)>=?" % col); p_.append(f_from)
+        if f_to:
+            w.append("substr(IFNULL(%s,''),1,10)<=?" % col); p_.append(f_to)
+        return w, p_
+
+    if kind == "orders":
+        w, _p = _range("o.created_at")
+        if f_cust:
+            w.append("c.name=?"); _p.append(f_cust)
+        sql = """SELECT o.no, IFNULL(c.name,''), o.carrier, o.status, o.created_at,
+                   (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id),
+                   IFNULL(o.dest_country,''), IFNULL(o.incoterm,''), IFNULL(o.customs_status,'')
+                 FROM orders o LEFT JOIN customers c ON c.id=o.customer_id"""
+        if w:
+            sql += " WHERE " + " AND ".join(w)
+        rows = conn.execute(sql + " ORDER BY o.id DESC", tuple(_p)).fetchall()
+    elif kind == "asn":
+        w, _p = _range("a.arrived_date")
+        if f_cust:
+            w.append("c.name=?"); _p.append(f_cust)
+        sql = """SELECT a.no, IFNULL(c.name,''), a.supplier, a.eta, a.status,
+                   (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
+                   (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
+                   IFNULL(a.container_no,''), IFNULL(a.bl_no,''), IFNULL(a.trade_mode,''),
+                   IFNULL(a.origin_country,''), IFNULL(a.port_of_loading,'')
+                 FROM asns a LEFT JOIN customers c ON c.id=a.customer_id"""
+        if w:
+            sql += " WHERE " + " AND ".join(w)
+        rows = conn.execute(sql + " ORDER BY a.id DESC", tuple(_p)).fetchall()
+    elif kind == "qc":
+        rows = conn.execute("""SELECT no, IFNULL(CAST(asn_id AS TEXT),''), sku, qty_checked, qty_pass, qty_fail,
+                                 IFNULL(defect_type,''), IFNULL(location,''), IFNULL(inspector,''),
+                                 IFNULL(inspect_type,''), IFNULL(aql_sample,0), IFNULL(disposition,''), created_at
+                               FROM qc_records ORDER BY id DESC""").fetchall()
+    elif kind == "defect":
+        rows = conn.execute("""SELECT p.sku, p.name, d.qty, IFNULL(d.defect_type,''), IFNULL(d.source_no,''),
+                                 d.status, d.created_at
+                               FROM defect_stock d JOIN products p ON p.id=d.product_id
+                               WHERE d.qty>0 ORDER BY d.id DESC""").fetchall()
+    elif kind == "variance":
+        tid = int(p.get("ref") or 0)
+        rows = conn.execute("""SELECT t.no, p.sku, p.name, i.location, i.system_qty,
+                                 IFNULL(CAST(i.counted_qty AS TEXT),''), IFNULL(CAST(i.counted_qty-i.system_qty AS TEXT),''),
+                                 IFNULL(i.reason,''), IFNULL(i.counted_at,'')
+                               FROM stocktake_items i
+                               JOIN stocktakes t ON t.id=i.take_id
+                               JOIN products p ON p.id=i.product_id
+                               WHERE i.take_id=? AND i.counted_qty IS NOT NULL
+                               ORDER BY ABS(IFNULL(i.diff,0)) DESC""", (tid,)).fetchall()
+    elif kind == "billing":
+        d = billing_data(conn, (p.get("month") or "").strip())
+        rows = [[r["no"], r["customer"], r["arrived"] or "", r["charge_closed_at"] or "",
+                 r["days"] if r["days"] is not None else "", r["received"], r["remaining"],
+                 "%.2f" % r["charge_usd"],
+                 "Billed" if r["billable"] else ("In storage" if r["state"] == "earning" else "Other month"),
+                 r.get("charge_note") or ""] for r in d["rows"]]
+    elif kind == "settlement":
+        d = settlement_data(conn, (p.get("month") or "").strip())
+        rows = [[r["customer"], r["skus"], r["closing_qty"], "%.3f" % r["closing_cbm"],
+                 "%.2f" % r["closing_nw"], r["avg_qty"], r["snap_days"],
+                 r["in_qty"], r["in_docs"], r["out_qty"], r["out_docs"], r["adj_docs"]] for r in d["rows"]]
+    elif kind == "inventory":
+        w, _p = ["st.qty>0"], []
+        if f_loc:
+            w.append("st.location=?"); _p.append(f_loc)
+        if f_sku:
+            w.append("(UPPER(p.sku) LIKE UPPER(?) OR UPPER(p.name) LIKE UPPER(?))")
+            _p += ["%" + f_sku + "%", "%" + f_sku + "%"]
+        rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
+                                 JOIN products p ON p.id=st.product_id AND p.status='active'
+                               WHERE """ + " AND ".join(w) + " ORDER BY p.sku, st.location", tuple(_p)).fetchall()
+    else:
+        w, _p = _range("m.created_at")
+        if f_sku:
+            w.append("UPPER(p.sku) LIKE UPPER(?)"); _p.append("%" + f_sku + "%")
+        if f_loc:
+            w.append("m.location=?"); _p.append(f_loc)
+        sql = """SELECT m.created_at, m.type, p.sku, m.qty, m.location, IFNULL(m.reference_no,'')
+                   FROM movements m JOIN products p ON p.id=m.product_id"""
+        if w:
+            sql += " WHERE " + " AND ".join(w)
+        rows = conn.execute(sql + " ORDER BY m.id DESC", tuple(_p)).fetchall()
+
+    head = EXPORT_HEADERS.get(kind) or []
+    return [list(r) for r in rows], head
+
+
+def _export_summary(kind, head, rows):
+    """把明细合并成汇总：按业务上真正会看的维度分组。"""
+    if kind == "inventory":
+        agg = {}
+        order = []
+        for r in rows:
+            k = (r[0], r[1])
+            if k not in agg:
+                agg[k] = 0; order.append(k)
+            agg[k] += int(r[3] or 0)
+        return [["SKU", "Item", "Qty"]] + [[k[0], k[1], agg[k]] for k in order]
+    if kind == "movements":
+        agg = {}
+        order = []
+        for r in rows:
+            k = (r[2], r[1])
+            if k not in agg:
+                agg[k] = 0; order.append(k)
+            agg[k] += int(r[3] or 0)
+        out = [["SKU", "Type", "Qty"]]
+        out += [[k[0], k[1], agg[k]] for k in order]
+        return out
+    if kind == "orders":
+        agg = {}
+        order = []
+        for r in rows:
+            k = (r[1], r[3])
+            if k not in agg:
+                agg[k] = [0, 0]; order.append(k)
+            agg[k][0] += 1
+            agg[k][1] += int(r[5] or 0)
+        out = [["Customer", "Status", "Orders", "Units"]]
+        out += [[k[0], k[1], agg[k][0], agg[k][1]] for k in order]
+        return out
+    if kind == "asn":
+        agg = {}
+        order = []
+        for r in rows:
+            k = (r[1],)
+            if k not in agg:
+                agg[k] = [0, 0, 0]; order.append(k)
+            agg[k][0] += 1
+            agg[k][1] += int(float(r[5] or 0))
+            agg[k][2] += int(float(r[6] or 0))
+        out = [["Customer", "Batches", "Expected", "Received"]]
+        out += [[k[0], agg[k][0], agg[k][1], agg[k][2]] for k in order]
+        return out
+    if kind == "defect":
+        agg = {}
+        order = []
+        for r in rows:
+            k = (r[3],)
+            if k not in agg:
+                agg[k] = 0; order.append(k)
+            agg[k] += int(r[2] or 0)
+        out = [["Defect", "Qty"]]
+        out += [[k[0], agg[k]] for k in order]
+        return out
+    return [head] + rows
+
+
+def _apply_fields(head, rows, fields):
+    if not fields:
+        return head, rows
+    idx = [i for i, h in enumerate(head) if h in fields]
+    if not idx:
+        return head, rows
+    return [head[i] for i in idx], [[r[i] if i < len(r) else "" for i in idx] for r in rows]
+
+
+def _xlsx_bytes(head, rows):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Export"
+    ws.append([str(h) for h in head])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in rows:
+        ws.append(["" if r[i] is None else r[i] for i in range(len(head))])
+    ws.freeze_panes = "A2"
+    for i, h in enumerate(head, start=1):
+        width = max([len(str(h))] + [len(str(r[i - 1])) for r in rows[:300] if i - 1 < len(r)])
+        ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = min(42, max(10, width + 2))
+    import io as _io
+    buf = _io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _export_worker(eid):
+    """后台生成导出文件；任何失败都落到 exports.error，前端能看到原因。"""
+    conn = db()
+    try:
+        e = conn.execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone()
+        if not e:
+            return
+        conn.execute("UPDATE exports SET status='Running', started_at=? WHERE id=?", (now(), eid))
+        try:
+            params = json.loads(e["params"] or "{}")
+        except ValueError:
+            params = {"kind": e["kind"]}
+        kind = params.get("kind") or e["kind"] or "orders"
+        fields = params.get("fields") or []
+        fmt = (params.get("format") or "csv").lower()
+        view = (params.get("view") or "detail").lower()
+        rows, head = _export_dataset(conn, params)
+        if view == "summary" and kind in EXPORT_SUMMARY_OK:
+            s = _export_summary(kind, head, rows)
+            head, rows = s[0], s[1:]
+        head, rows = _apply_fields(head, rows, fields)
+        flt = params.get("filters") or {}
+        flt_txt = "; ".join("%s=%s" % (k, v) for k, v in flt.items() if str(v).strip()) or "全部数据"
+        scope = "# Export %s (%s) | %s | %s rows | by %s | %s %s" % (
+            kind, "summary" if view == "summary" else "detail", flt_txt, len(rows),
+            e["created_by"], now(), BIZ_TZ_NAME)
+        stamp = (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()).strftime("%Y%m%d_%H%M%S%f")[:-3]
+        if kind in ("settlement", "billing"):
+            base = "%s_%s_%s" % (kind, (params.get("month") or now()[:7]), stamp)
+        else:
+            base = "%s_%s" % (kind, stamp)
+        fpath = os.path.join(EXPORT_DIR, base + "." + ("xlsx" if fmt == "xlsx" else "csv"))
+        try:
+            os.makedirs(EXPORT_DIR, exist_ok=True)
+        except Exception:
+            pass
+        if fmt == "xlsx":
+            data = _xlsx_bytes(head, rows)
+        else:
+            # 文件头只留一个 BOM，正文去掉重复 BOM，Excel 打开不会在第一列表头前多出乱码
+            data = (scope + "\r\n").encode("utf-8-sig") + _csv_bytes(rows, head)[3:]
+        try:
+            with open(fpath, "wb") as fh:
+                fh.write(data)
+        except Exception:
+            fpath = ""
+        conn.execute("""UPDATE exports SET filename=?, rows=?, status='Done', file_path=?, path=?, finished_at=?
+                        WHERE id=?""",
+                     (os.path.basename(fpath) if fpath else base, len(rows), fpath or None, fpath or None,
+                      now(), eid))
+        conn.commit()
+    except Exception as ex:
+        try:
+            conn.execute("UPDATE exports SET status='Failed', error=?, finished_at=? WHERE id=?",
+                         (str(ex)[:300], now(), eid))
+            conn.commit()
+        except Exception:
+            pass
+    finally:
+        conn.close()
+
+
+def _import_error_report(conn, user, text, mapping, cid=None):
+    """把没法匹配的行做成错误报告：Excel 行号 + 原因 + 原内容 + 候选。"""
+    prev = _import_preview(conn, text, cid, mapping)
+    out = [["Excel row", "Reason", "Raw text", "SKU", "Item", "Color", "Size", "Qty", "Candidates"]]
+    for i, r in enumerate(prev.get("rows") or []):
+        reason = ""
+        if r.get("match") == "none":
+            reason = "No matching SKU"
+        elif r.get("match") == "fuzzy":
+            reason = "Multiple similar items, pick one"
+        if not int(r.get("qty") or 0):
+            reason = (reason + "; " if reason else "") + "Qty is 0"
+        if not reason:
+            continue
+        cands = ", ".join("%s %s %s %s" % (c.get("sku"), c.get("name"), c.get("color") or "",
+                                          c.get("size") or "") for c in (r.get("candidates") or []))
+        out.append([i + 2, reason, r.get("raw_text") or "", r.get("sku") or "", r.get("name") or "",
+                    r.get("color") or "", r.get("size") or "", r.get("qty") or 0, cands.strip()])
+    stamp = (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()).strftime("%Y%m%d_%H%M%S%f")[:-3]
+    fn = "import_errors_%s.csv" % stamp
+    fpath = os.path.join(EXPORT_DIR, fn)
+    try:
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        with open(fpath, "wb") as fh:
+            fh.write(b"\xef\xbb\xbf" + (b"# Import error report | PT | %d rows | by %s\r\n" % (
+                len(out) - 1, str(user.get("username") or "").encode("utf-8")))
+                + _csv_bytes(out[1:], out[0])[3:])
+    except Exception:
+        fpath = ""
+    cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at,path,file_path,
+                                              format,view_mode,params,finished_at)
+                          VALUES('import_errors',?,?,'Done','',?,?,?,?,'csv','detail',?,?)""",
+                       (fn, len(out) - 1, user["username"], now(), fpath or None, fpath or None,
+                        json.dumps({"kind": "import_errors"}, ensure_ascii=False), now()))
+    audit(conn, user, "export", "import_errors", cur.lastrowid, fn)
+    conn.commit()
+    return {"id": cur.lastrowid, "filename": fn, "rows": len(out) - 1}
+
+
 def _json_default(o):
     """Postgres 会返回 Decimal / date 这类类型，统一转成 JSON 友好的值。"""
     from decimal import Decimal
@@ -3402,7 +3828,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             total = conn.execute("SELECT COALESCE(SUM(qty),0) s FROM stock").fetchone()["s"]
             low = conn.execute(f"""SELECT COUNT(*) c FROM stock s JOIN products p ON p.id=s.product_id
                                    WHERE p.status='active' AND {LOW_STOCK_SQL}""").fetchone()["c"]
-            today = datetime.now().strftime("%Y-%m-%d")
+            today = now()[:10]
             tin = conn.execute("SELECT COALESCE(SUM(qty),0) s FROM movements WHERE type='inbound' AND substr(created_at,1,10)=?",
                                (today,)).fetchone()["s"]
             tout = conn.execute("SELECT COALESCE(SUM(qty),0) s FROM movements WHERE type='outbound' AND substr(created_at,1,10)=?",
@@ -4971,6 +5397,23 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     rows.append(d)
                 return self.send_json({"ok": True, "data": rows}) or True
 
+            if path == "/api/wms/moves/history":
+                days = 30
+                try:
+                    days = int((qs.get("days") or ["30"])[0])
+                except (TypeError, ValueError):
+                    days = 30
+                days = max(1, min(365, days))
+                since = (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()) - timedelta(days=days)
+                rows = conn.execute("""SELECT m.created_at, p.sku, p.name, m.type, m.qty, m.location,
+                                              IFNULL(u.name, u.username) operator
+                                       FROM movements m JOIN products p ON p.id=m.product_id
+                                       LEFT JOIN users u ON u.id=m.operator_id
+                                       WHERE m.remark='移库' AND m.created_at>=?
+                                       ORDER BY m.id DESC LIMIT 400""",
+                                    (since.strftime("%Y-%m-%d %H:%M:%S"),)).fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
             if path == "/api/wms/logs":
                 rows = conn.execute("""
                     SELECT m.created_at, m.type, m.qty, m.location, m.reference_no, m.remark,
@@ -4996,24 +5439,44 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                                        "billing": billing_data(conn, month)}) or True
 
             if path == "/api/wms/exports":
-                rows = conn.execute("SELECT * FROM exports ORDER BY id DESC LIMIT 200").fetchall()
+                rows = conn.execute("""SELECT id, kind, filename, rows, status, created_by, created_at, filters,
+                                              IFNULL(format,'csv') fmt, IFNULL(view_mode,'detail') view_mode,
+                                              IFNULL(fields,'') fields, IFNULL(error,'') error
+                                       FROM exports ORDER BY id DESC LIMIT 200""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/exports/schema":
+                return self.send_json({"ok": True, "data": {
+                    "headers": EXPORT_HEADERS, "summary_ok": list(EXPORT_SUMMARY_OK)}}) or True
+
+            m = re.match(r"^/api/wms/exports/(\d+)$", path)
+            if m:
+                e = conn.execute("""SELECT id, kind, filename, rows, status, created_by, created_at,
+                                           IFNULL(error,'') error, IFNULL(format,'csv') fmt
+                                    FROM exports WHERE id=?""", (int(m.group(1)),)).fetchone()
+                if not e:
+                    return self.send_error(404)
+                return self.send_json({"ok": True, "data": dict(e)}) or True
 
             m = re.match(r"^/api/wms/exports/(\d+)/file$", path)
             if m:
                 e = conn.execute("SELECT * FROM exports WHERE id=?", (int(m.group(1)),)).fetchone()
-                if not e:
+                if not e or (e["status"] or "") != "Done":
                     return self.send_error(404)
                 data = b""
-                p = e["path"] if "path" in e.keys() else None
+                keys = e.keys()
+                p = (e["file_path"] if "file_path" in keys else None) or (e["path"] if "path" in keys else None)
                 if p and os.path.exists(p):
                     with open(p, "rb") as fh:
                         data = fh.read()
                 elif e["content"]:
                     data = e["content"].encode("utf-8-sig")
+                fn = e["filename"] or "export.csv"
+                ctype = ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                         if fn.lower().endswith(".xlsx") else "text/csv; charset=utf-8")
                 self.send_response(200)
-                self.send_header("Content-Type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition", 'attachment; filename="%s"' % e["filename"])
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % fn)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -6117,141 +6580,41 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
 
         if path == "/api/wms/exports":
             kind = (body.get("kind") or "orders").strip()
-            flt = body.get("filters") or {}
-            f_from = (flt.get("date_from") or "").strip()
-            f_to = (flt.get("date_to") or "").strip()
-            f_cust = (flt.get("customer") or "").strip()
-            f_loc = (flt.get("location") or "").strip()
-            f_sku = (flt.get("sku") or "").strip()
-
-            def _range(col):
-                w, p = [], []
-                if f_from:
-                    w.append("substr(IFNULL(%s,''),1,10)>=?" % col); p.append(f_from)
-                if f_to:
-                    w.append("substr(IFNULL(%s,''),1,10)<=?" % col); p.append(f_to)
-                return w, p
-
+            params = {"kind": kind, "filters": body.get("filters") or {},
+                      "fields": body.get("fields") or [], "format": (body.get("format") or "csv").lower(),
+                      "view": (body.get("view") or "detail").lower(),
+                      "month": (body.get("month") or "").strip(),
+                      "ref": body.get("ref") or ""}
+            if params["format"] not in ("csv", "xlsx"):
+                params["format"] = "csv"
+            if params["view"] not in ("detail", "summary"):
+                params["view"] = "detail"
             conn = db()
             try:
-                if kind == "orders":
-                    w, p = _range("o.created_at")
-                    if f_cust:
-                        w.append("c.name=?"); p.append(f_cust)
-                    sql = """SELECT o.no, IFNULL(c.name,''), o.carrier, o.status, o.created_at,
-                               (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id),
-                               IFNULL(o.dest_country,''), IFNULL(o.incoterm,''), IFNULL(o.customs_status,'')
-                             FROM orders o LEFT JOIN customers c ON c.id=o.customer_id"""
-                    if w:
-                        sql += " WHERE " + " AND ".join(w)
-                    rows = conn.execute(sql + " ORDER BY o.id DESC", tuple(p)).fetchall()
-                    head = ["Order #", "Customer", "Carrier", "Status", "Created", "Units",
-                            "Destination", "Incoterm", "Customs"]
-                elif kind == "asn":
-                    w, p = _range("a.arrived_date")
-                    if f_cust:
-                        w.append("c.name=?"); p.append(f_cust)
-                    _asql = """SELECT a.no, IFNULL(c.name,''), a.supplier, a.eta, a.status,
-                                             (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
-                                             (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
-                                             IFNULL(a.container_no,''), IFNULL(a.bl_no,''), IFNULL(a.trade_mode,''),
-                                             IFNULL(a.origin_country,''), IFNULL(a.port_of_loading,'')
-                                           FROM asns a LEFT JOIN customers c ON c.id=a.customer_id"""
-                    if w:
-                        _asql += " WHERE " + " AND ".join(w)
-                    rows = conn.execute(_asql + " ORDER BY a.id DESC", tuple(p)).fetchall()
-                    head = ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received",
-                            "Container", "B/L", "Trade mode", "Origin", "POL"]
-                elif kind == "qc":
-                    rows = conn.execute("""SELECT no, IFNULL(asn_id,''), sku, qty_checked, qty_pass, qty_fail,
-                                             IFNULL(defect_type,''), IFNULL(location,''), IFNULL(inspector,''),
-                                             IFNULL(inspect_type,''), IFNULL(aql_sample,0), IFNULL(disposition,''), created_at
-                                           FROM qc_records ORDER BY id DESC""").fetchall()
-                    head = ["QC #", "ASN id", "SKU", "Checked", "Pass", "Fail", "Defect", "Location", "Inspector",
-                            "Inspection", "AQL sample", "Disposition", "Date"]
-                elif kind == "defect":
-                    rows = conn.execute("""SELECT p.sku, p.name, d.qty, IFNULL(d.defect_type,''), IFNULL(d.source_no,''),
-                                             d.status, d.created_at
-                                           FROM defect_stock d JOIN products p ON p.id=d.product_id
-                                           WHERE d.qty>0 ORDER BY d.id DESC""").fetchall()
-                    head = ["SKU", "Item", "Qty", "Defect", "Source", "Status", "Received"]
-                elif kind == "variance":
-                    tid = int(body.get("ref") or 0)
-                    rows = conn.execute("""SELECT t.no, p.sku, p.name, i.location, i.system_qty,
-                                             IFNULL(i.counted_qty,''), IFNULL(i.counted_qty-i.system_qty,''),
-                                             IFNULL(i.reason,''), IFNULL(i.counted_at,'')
-                                           FROM stocktake_items i
-                                           JOIN stocktakes t ON t.id=i.take_id
-                                           JOIN products p ON p.id=i.product_id
-                                           WHERE i.take_id=? AND i.counted_qty IS NOT NULL
-                                           ORDER BY ABS(IFNULL(i.diff,0)) DESC""", (tid,)).fetchall()
-                    head = ["Stocktake", "SKU", "Item", "Location", "System", "Counted", "Variance", "Reason", "Counted at"]
-                elif kind == "billing":
-                    d = billing_data(conn, (body.get("month") or "").strip())
-                    rows = [[r["no"], r["customer"], r["arrived"] or "", r["charge_closed_at"] or "",
-                             r["days"] if r["days"] is not None else "", r["received"], r["remaining"],
-                             "%.2f" % r["charge_usd"],
-                             "Billed" if r["billable"] else ("In storage" if r["state"] == "earning" else "Other month"),
-                             r.get("charge_note") or ""]
-                            for r in d["rows"]]
-                    head = ["Batch", "Customer", "Arrived", "Cleared", "Days held", "Received pcs",
-                            "Remaining pcs", "Charge USD", "State", "Note"]
-                elif kind == "settlement":
-                    d = settlement_data(conn, (body.get("month") or "").strip())
-                    rows = [[r["customer"], r["skus"], r["closing_qty"], "%.3f" % r["closing_cbm"],
-                             "%.2f" % r["closing_nw"], r["avg_qty"], r["snap_days"],
-                             r["in_qty"], r["in_docs"], r["out_qty"], r["out_docs"], r["adj_docs"]]
-                            for r in d["rows"]]
-                    head = ["Customer", "SKUs", "Closing units", "Closing CBM", "Closing N.W.(kg)",
-                            "Avg units/day", "Snapshot days", "Inbound units", "Inbound docs",
-                            "Outbound units", "Outbound docs", "Adjust events"]
-                elif kind == "inventory":
-                    w, p = ["st.qty>0"], []
-                    if f_loc:
-                        w.append("st.location=?"); p.append(f_loc)
-                    if f_sku:
-                        w.append("(UPPER(p.sku) LIKE UPPER(?) OR UPPER(p.name) LIKE UPPER(?))")
-                        p += ["%" + f_sku + "%", "%" + f_sku + "%"]
-                    rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
-                                             JOIN products p ON p.id=st.product_id
-                                           WHERE """ + " AND ".join(w) + " ORDER BY p.sku", tuple(p)).fetchall()
-                    head = ["SKU", "Item", "Location", "Qty"]
-                else:
-                    w, p = _range("m.created_at")
-                    if f_sku:
-                        w.append("UPPER(p.sku) LIKE UPPER(?)"); p.append("%" + f_sku + "%")
-                    _msql = """SELECT m.created_at, m.type, p.sku, m.qty, m.location, m.reference_no
-                                 FROM movements m JOIN products p ON p.id=m.product_id"""
-                    if w:
-                        _msql += " WHERE " + " AND ".join(w)
-                    rows = conn.execute(_msql + " ORDER BY m.id DESC", tuple(p)).fetchall()
-                    head = ["Time", "Type", "SKU", "Qty", "Location", "Reference"]
-                content = _csv_bytes([list(r) for r in rows], head).decode("utf-8-sig")
-                # 文件名带微秒：同一秒内连续导出不会重名覆盖
-                _stamp = (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()).strftime("%Y%m%d_%H%M%S%f")[:-3]
-                if kind in ("settlement", "billing"):
-                    fn = "%s_%s_%s.csv" % (kind, (body.get("month") or now()[:7]), _stamp)
-                else:
-                    fn = "%s_%s.csv" % (kind, _stamp)
-                # 文件头写清条件：打开就能看出这是按什么条件、谁、什么时候导的
-                flt = body.get("filters") or {}
-                flt_txt = "; ".join("%s=%s" % (k, v) for k, v in flt.items() if str(v).strip()) or "全部数据"
-                scope_line = "# Export %s | %s | %s rows | by %s | %s %s" % (
-                    kind, flt_txt, len(rows), user["username"], now(), BIZ_TZ_NAME)
-                payload = (scope_line + "\r\n" + content).encode("utf-8-sig")
-                fpath = os.path.join(EXPORT_DIR, fn)
-                try:
-                    with open(fpath, "wb") as fh:
-                        fh.write(payload)
-                except Exception:
-                    fpath = ""
-                cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at,path,filters)
-                                      VALUES(?,?,?,'Done',?,?,?,?,?)""",
-                                   (kind, fn, len(rows), "" if fpath else content, user["username"], now(),
-                                    fpath or None, json.dumps(flt, ensure_ascii=False) if flt else ""))
-                audit(conn, user, "export", "export", cur.lastrowid, fn)
+                cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at,
+                                                            filters,format,fields,view_mode,params)
+                                      VALUES(?,?,0,'Queued','',?,?,?,?,?,?,?)""",
+                                   (kind, "", user["username"], now(),
+                                    json.dumps(params["filters"], ensure_ascii=False) if params["filters"] else "",
+                                    params["format"], ",".join(params["fields"]), params["view"],
+                                    json.dumps(params, ensure_ascii=False)))
+                eid = cur.lastrowid
+                audit(conn, user, "export", "export", eid, kind)
                 conn.commit()
-                return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "filename": fn, "rows": len(rows)}}) or True
+            finally:
+                conn.close()
+            threading.Thread(target=_export_worker, args=(eid,), daemon=True).start()
+            return self.send_json({"ok": True, "data": {"id": eid, "status": "Queued"}}) or True
+
+        if path == "/api/wms/import/report":
+            text = (body.get("text") or "").strip()
+            if not text:
+                raise BizError("import_empty")
+            cid = body.get("customer_id") or None
+            conn = db()
+            try:
+                return self.send_json({"ok": True, "data": _import_error_report(
+                    conn, user, text, body.get("header_map") or {}, cid)}) or True
             finally:
                 conn.close()
 
@@ -6309,6 +6672,48 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             finally:
                 conn.close()
             return self.send_json({"ok": True, "message": tr(self.lang(), "saved")}) or True
+
+        if path == "/api/wms/stock/move/batch":
+            if user["role"] not in ("admin", "operator"):
+                raise BizError("admin_edit")
+            to = (body.get("to") or "").strip()
+            items = body.get("items") or []
+            if not to:
+                raise BizError("field_required")
+            if not isinstance(items, list) or not items:
+                raise BizError("field_required")
+            conn = db()
+            try:
+                loc = conn.execute("SELECT code FROM locations WHERE code=? AND IFNULL(deleted_at,'')=''",
+                                   (to,)).fetchone()
+                if not loc:
+                    raise BizError("need_location")
+                conn.execute("BEGIN")
+                moved = 0
+                for it in items:
+                    sku = (it.get("sku") or "").strip()
+                    frm = (it.get("from") or "").strip()
+                    try:
+                        qty = int(it.get("qty") or 0)
+                    except (TypeError, ValueError):
+                        raise BizError("qty_int")
+                    if not sku or not frm or qty <= 0:
+                        continue
+                    if frm == to:
+                        continue
+                    move_stock(user, "outbound", sku, frm, qty, remark="移库", _conn=conn)
+                    move_stock(user, "inbound", sku, to, qty, remark="移库", _conn=conn)
+                    moved += qty
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+            return self.send_json({"ok": True, "data": {"moved": moved}}) or True
 
         return True
 
@@ -6405,7 +6810,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
 
             if path == "/api/reports/summary":
                 g = lambda sql, a=(): _first(conn.execute(sql, a).fetchone())
-                today = datetime.now().strftime("%Y-%m-%d")
+                today = now()[:10]
                 d = {
                     "merchants": g("SELECT COUNT(*) FROM customers WHERE IFNULL(status,'active')='active'"),
                     "products": g("SELECT COUNT(*) FROM products WHERE status='active'"),

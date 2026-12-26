@@ -1,0 +1,9 @@
+﻿# Export qc (detail) | 全部数据 | 7 rows | by admin | 2026-12-26 10:15:59 PT
+QC #,ASN id,SKU,Checked,Pass,Fail,Defect,Location,Inspector,Inspection,AQL sample,Disposition,Date
+QC-0007,,REG-E,100,95,5,broken,REG-01,admin,self,0,rework,2026-12-25 17:34:40
+QC-0006,,REG-E,100,95,5,broken,REG-01,admin,self,0,rework,2026-12-26 08:49:59
+QC-0005,,REG-E,100,95,5,broken,REG-01,admin,self,0,rework,2026-12-26 08:39:29
+QC-0004,,REG-E,100,95,5,broken,REG-01,admin,self,0,rework,2026-12-26 08:32:04
+QC-0003,,REG-E,100,95,5,broken,REG-01,admin,self,0,rework,2026-12-26 08:25:37
+QC-0002,,REG-E,100,95,5,broken,REG-01,admin,self,0,rework,2026-12-26 08:22:59
+QC-0001,,REG-E,100,95,5,broken,REG-01,admin,self,0,rework,2026-12-26 08:21:38

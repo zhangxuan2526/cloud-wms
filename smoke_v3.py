@@ -181,8 +181,29 @@ def main():
     st, r = call("/api/wms/exports", {"kind": "billing", "month": "2026-12"})
     check("billing 导出任务建成", st == 200 and r.get("ok"), r)
     eid = (r.get("data") or {}).get("id")
+    # 导出改成后台生成：等状态变 Done 再下载
+    status = ""
+    for _ in range(60):
+        st2, r2 = call("/api/wms/exports/%s" % eid)
+        status = ((r2.get("data") or {}).get("status") or "")
+        if status in ("Done", "Failed"):
+            break
+        time.sleep(0.3)
+    check("billing 导出任务完成", status == "Done", status)
     st, payload = call("/api/wms/exports/%s/file" % eid, raw=True)
     check("billing CSV 内容含 Batch 列", st == 200 and b"Batch" in payload, st)
+
+    # 汇总视图 + Excel 格式也应能出
+    st, r = call("/api/wms/exports", {"kind": "inventory", "view": "summary", "format": "xlsx"})
+    eid2 = (r.get("data") or {}).get("id")
+    for _ in range(60):
+        st2, r3 = call("/api/wms/exports/%s" % eid2)
+        if ((r3.get("data") or {}).get("status") or "") in ("Done", "Failed"):
+            break
+        time.sleep(0.3)
+    check("库存汇总 Excel 生成", ((r3.get("data") or {}).get("status") or "") == "Done", r3)
+    st, payload = call("/api/wms/exports/%s/file" % eid2, raw=True)
+    check("xlsx 是压缩包（PK 头）", st == 200 and payload[:2] == b"PK", st)
 
     print("\n[14] 财务角色：只读 + 导出，改不了任何东西")
     st, r = call("/api/login", {"username": "finance", "password": "finance123"})

@@ -1,0 +1,5 @@
+﻿# Export orders (summary) | date_from=2026-01-01 | 3 rows | by admin | 2026-12-26 09:41:15 PT
+﻿Customer,Status,Orders,Units
+North Peak Apparel,created,14,252
+North Peak Apparel,partial,27,2390
+North Peak Apparel,shipped,7,70

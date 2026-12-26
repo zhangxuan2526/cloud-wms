@@ -1232,6 +1232,9 @@ Object.assign(PAGES, {
 
 /* ================= open page ================= */
 async function openPage(k) {
+  // 切页先收掉残留的抽屉、弹层与遮罩，否则新页面点不动
+  try { if (typeof closeDrawer === 'function') closeDrawer(); } catch (e) {}
+  document.querySelectorAll('.dlg-mask, [id$="Dlg"]').forEach(el => el.remove());
   setTimeout(() => applyLang(document.querySelector('#page')), 0);
   S.cur = k;
   const page = PAGES[k] || PAGES.home;

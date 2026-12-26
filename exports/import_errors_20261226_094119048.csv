@@ -1,0 +1,4 @@
+# Import error report | PT | 2 rows | by admin
+﻿Excel row,Reason,Raw text,SKU,Item,Color,Size,Qty,Candidates
+3,No matching SKU,NOPE-999 不存在的东西 Red M,,不存在的东西,Red,M,5,
+4,Qty is 0,LOTSPU-01 直筒牛仔长裤 Black M,LOTSPU-01,批次测试款,Black,M,0,
