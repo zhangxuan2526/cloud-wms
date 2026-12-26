@@ -73,6 +73,11 @@ def migrate(conn):
             conn.execute("ALTER TABLE orders ADD COLUMN %s %s" % (col, decl))
     if "container_no" not in o:
         conn.execute("ALTER TABLE orders ADD COLUMN container_no TEXT")
+    # 出库单的待发件量是现场称量/量箱得到的，不是商品主数据推算
+    for col, decl in [("pk_cartons", "INTEGER"), ("pk_gw_lbs", "REAL"), ("pk_l", "REAL"),
+                      ("pk_w", "REAL"), ("pk_h", "REAL"), ("pk_cbm", "REAL")]:
+        if col not in o:
+            conn.execute("ALTER TABLE orders ADD COLUMN %s %s" % (col, decl))
 
     a = cols("asns")
     for col, decl in transport:
@@ -236,6 +241,19 @@ def order_totals(conn, oid):
     t["gw"] = round(t["gw"], 1)
     t["m3"] = round(t["m3"], 4)
     t["amount"] = round(t["amount"], 2)
+    # 现场填报的箱规优先：填了就用实测值，没填才用商品主数据推算
+    try:
+        pk = conn.execute("SELECT pk_cartons, pk_gw_lbs, pk_cbm FROM orders WHERE id=?", (oid,)).fetchone()
+    except Exception:
+        pk = None
+    if pk:
+        if pk["pk_cartons"]:
+            t["cartons"] = int(pk["pk_cartons"])
+        if pk["pk_gw_lbs"]:
+            t["gw_lbs"] = round(float(pk["pk_gw_lbs"]), 1)
+            t["gw"] = round(float(pk["pk_gw_lbs"]) * 0.4536, 1)
+        if pk["pk_cbm"]:
+            t["m3"] = round(float(pk["pk_cbm"]), 4)
     return t
 
 
@@ -477,6 +495,8 @@ def pick_html(conn, oid):
         return None
     st = order_pallet_stats(conn, oid, o.get("pallet_height") or 80,
                             o.get("pallet_group") or "style")
+    _t = order_totals(conn, oid)
+    _pallets = o.get("pallet_count") or st["pallets"]
     rows = []
     for i in items:
         price = i.get("unit_price") or i.get("spu_price") or 0
@@ -507,8 +527,8 @@ def pick_html(conn, oid):
         prints.e(o.get("customer_ref") or ""), prints.e(o.get("awb") or ""),
         prints.e(o.get("order_date") or o.get("created_at")),
         prints.e(o.get("pro_no") or ""), "01", "".join(rows),
-        order_totals(conn, oid)["cartons"], "{:,}".format(order_totals(conn, oid)["qty"]),
-        st["pallets"], st["height_in"], _money(order_totals(conn, oid)["gw"]))
+        _t["cartons"], "{:,}".format(_t["qty"]),
+        _pallets, o.get("pallet_height") or st["height_in"], _money(_t["gw"]))
     return prints.page("Pick Ticket " + str(o.get("no")), body)
 
 
@@ -817,7 +837,8 @@ def post(h, path, body, user):
         oid = int(m.group(1))
         fields = ["sf_po", "invoice_no", "vessel", "voyage", "etd", "awb", "pro_no", "via",
                   "container_no", "price_term", "payment_term", "dest_country", "customer_ref",
-                  "pallet_height", "pallet_group", "pallet_count"]
+                  "pallet_height", "pallet_group", "pallet_count", "pallet_auto",
+                  "pk_cartons", "pk_gw_lbs", "pk_l", "pk_w", "pk_h", "pk_cbm"]
         sets = [f + "=?" for f in fields if f in body]
         vals = [body[f] for f in fields if f in body]
         if not sets:
