@@ -75,6 +75,12 @@ finally:
     conn.close()
 PY
 
+if [ "${WMS_EN_CLEANUP:-0}" = "1" ]; then
+  echo "== 5.4/6 演示数据英文化（WMS_EN_CLEANUP=1）=="
+  .venv/bin/python "$APP_DIR/en_data_cleanup.py" --dry-run || true
+  .venv/bin/python "$APP_DIR/en_data_cleanup.py"
+fi
+
 echo "== 5.5/6 安装每日备份（保留 14 份）=="
 install -m 755 "$APP_DIR/backup_server.sh" /usr/local/bin/wms-backup.sh
 cat > /etc/systemd/system/wms-backup.service <<'UNITEOF'
