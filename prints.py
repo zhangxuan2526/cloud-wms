@@ -162,31 +162,24 @@ def label_sheet(items, copies=1, title="商品标签"):
 
 # ---------------------------------------------------------------- 库位标签
 def location_labels(locs, title="库位标签"):
-    """locs: [{code,descr,qr_url,skus,qty}]"""
+    """locs: [{code,descr,qr_url,skus,qty}]
+    只印「库位码 + 二维码」：贴上去一眼认位，扫码看明细，其余字都是噪音。"""
     if not locs:
         return page(title, '<div class="sheet"><div class="empty">没有库位</div></div>')
     css = """<style>
-.loc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:4mm}
-.loc{border:1.4px solid #0f172a;border-radius:2mm;padding:4mm;height:52mm;
-  display:flex;gap:4mm;page-break-inside:avoid;break-inside:avoid}
-.loc .code{font-size:26pt;font-weight:800;letter-spacing:1px;line-height:1}
-.loc .d{font-size:8.5pt;color:#475569;margin-top:2mm}
-.loc .st{font-size:8pt;color:#64748b;margin-top:1.5mm}
-.loc img{height:26mm;width:26mm}
-.loc .l{flex:1;min-width:0}
+.loc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:5mm}
+.loc{border:1.6px solid #0f172a;border-radius:2mm;height:46mm;
+  display:flex;align-items:center;justify-content:space-between;padding:0 6mm;
+  page-break-inside:avoid;break-inside:avoid}
+.loc .code{font-size:40pt;font-weight:800;letter-spacing:2px;line-height:1;white-space:nowrap}
+.loc img{height:30mm;width:30mm}
 </style>"""
-    body = ['<div class="sheet">', _head(title, "LOCATION LABELS", "<b>%d 个库位</b><br>%s" % (len(locs), e(title)))]
+    body = ['<div class="sheet">', _head(title, "LOCATION LABELS", "<b>%d</b>" % len(locs))]
     body.append('<div class="loc-grid">')
     for L in locs:
-        body.append(
-            '<div class="loc"><div class="l"><div class="code">%s</div>'
-            '<div class="d">%s</div><div class="st">SKU %s · 在库 %s</div></div>'
-            '<img src="%s" alt="qr"></div>' % (
-                e(L.get("code")), e(L.get("descr") or "-"),
-                e(L.get("skus", 0)), e(L.get("qty", 0)), e(L.get("qr_url"))))
-    body.append("</div>")
-    body.append('<div class="note">贴在货架横梁上。扫二维码 = 打开该库位的在库明细，'
-                '任何人不用问都能知道这一位放了什么。</div></div>')
+        body.append('<div class="loc"><div class="code">%s</div><img src="%s" alt="qr"></div>'
+                    % (e(L.get("code")), e(L.get("qr_url"))))
+    body.append("</div></div>")
     return page(title, css + "".join(body))
 
 

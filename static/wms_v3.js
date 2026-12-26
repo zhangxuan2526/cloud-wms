@@ -21,12 +21,20 @@
   const sizeRank = s => { const i = SIZE_ORDER.indexOf(String(s || '').toUpperCase()); return i < 0 ? 99 : i; };
   const money = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  const MODES = [['sea', '海运'], ['air', '空运'], ['rail', '铁路'], ['road', '陆运'], ['courier', '快递']];
-  const MODE_CN = { sea: '海运', air: '空运', rail: '铁路', road: '陆运', courier: '快递' };
+  const MODES = [['sea', '海运整柜 FCL'], ['lcl', '海运拼箱 LCL'], ['air', '空运 Air'],
+                 ['road', '卡车整车 FTL'], ['ltl', '卡车零担 LTL'], ['rail', '铁路 Rail'], ['courier', '快递 Courier']];
+  const MODE_CN = { sea: '海运整柜 FCL', lcl: '海运拼箱 LCL', air: '空运 Air',
+                    road: '卡车整车 FTL', ltl: '卡车零担 LTL', rail: '铁路 Rail', courier: '快递 Courier' };
   const DIFFS = [['none', '正常'], ['short', '短装'], ['over', '多装'], ['damaged', '破箱'], ['wrong_color', '颜色不符'], ['wrong_size', '尺码不符'], ['other', '其他']];
   const DIFF_CN = { none: '正常', short: '短装', over: '多装', damaged: '破箱', wrong_color: '颜色不符', wrong_size: '尺码不符', other: '其他' };
   const TRADE_CN = { general: '一般贸易', bonded: '保税', reexport: '复出口', transit: '中转' };
   const LINE_IN = { ok: ['已入库', 'green'], pending: ['待客户确认', 'amber'], rejected: ['已拒收', 'red'] };
+  const VAS_CN = { retag: '换吊牌 Re-tag', repack: '换包装 Re-pack', relabel: '重贴标 Re-label',
+                   inspect: '开箱检验 Inspect', defect: '不良品处理 Defect' };
+  const VAS_ST = { pending: ['待认领', 'amber'], working: ['作业中', 'violet'],
+                   done: ['已完成', 'green'], cancelled: ['已取消', 'grey'] };
+  const vasPill = st => { const m = VAS_ST[st] || [st || '-', 'grey'];
+    return `<span class="pill ${m[1]}">${m[0]}</span>`; };
   const STATE_CN = { ok: ['可发', 'green'], short: ['库存不足', 'amber'], empty: ['缺货', 'red'], done: ['已发完', 'grey'], unmatched: ['未匹配', 'violet'] };
 
   /* ---------- 数据 ---------- */
@@ -658,10 +666,13 @@
   }
 
   async function orderDetail(id) {
-    const r = await api('/api/wms/orders/' + id);
+    const [r, vr] = await Promise.all([
+      api('/api/wms/orders/' + id),
+      api('/api/wms/vas?order_id=' + id).catch(() => ({ data: [] }))]);
     const o = r.data || {};
     const its = r.items || [];
     const ships = r.shipments || [];
+    const vas = vr.data || [];
     const overdue = (o.status === 'created' || o.status === 'partial') && o.due_date && o.due_date < today();
     let h = `<div class="kv2">
       <div><span>客户</span><b>${esc(o.customer || '-')}</b></div>
@@ -714,6 +725,27 @@
       });
       h += '</tbody></table>';
     }
+    if (vas.length) {
+      const open = vas.filter(v => v.status === 'pending' || v.status === 'working');
+      h += `<div class="sec-t">增值服务 <span class="mx-sub">客户出库前要求的作业；没做完的这里会挂着，做完才跟着这批发运走</span></div>
+        <table class="lines"><thead><tr><th>工单</th><th>服务</th><th>SKU</th>
+        <th class="num">数量</th><th>状态</th><th>完成</th><th>作业人</th><th></th></tr></thead><tbody>`;
+      vas.forEach(v => {
+        h += `<tr><td class="mono">${esc(v.no || '')}</td>
+          <td>${esc(VAS_CN[v.service_type] || v.service_type || '-')}</td>
+          <td class="mono">${esc(v.sku || '-')}</td>
+          <td class="num">${num(v.qty)}</td>
+          <td>${vasPill(v.status)}</td>
+          <td class="sub">${esc(String(v.done_at || v.finished_at || '').slice(0, 16) || '-')}</td>
+          <td class="sub">${esc(v.assignee || v.done_by || '-')}</td>
+          <td>${(v.status === 'pending' || v.status === 'working') && !isRO()
+            ? `<button class="btn-dash mini" data-v3="vasdetail" data-id="${v.id}">处理</button>` : ''}</td></tr>`;
+      });
+      h += '</tbody></table>';
+      if (open.length) {
+        h += `<div class="note-warn">这张单还有 ${open.length} 项增值服务没完成，发运前先确认做完，否则客户收到的不是他要的样子。</div>`;
+      }
+    }
     if (ships.length) {
       h += `<div class="sec-t">已发运 <span class="mx-sub">一张发运单对应一次装车发运</span></div>
         <table class="lines"><thead><tr><th>发运单</th><th>发运日</th><th>方式</th><th>承运商</th>
@@ -732,8 +764,8 @@
       <button class="btn-dash" data-v3="printdoc" data-id="${o.id}" data-doc="invoice">Invoice</button>
       <button class="btn-dash" data-v3="printdoc" data-id="${o.id}" data-doc="packing">Packing List</button>
       <button class="btn-dash" data-v3="printdoc" data-id="${o.id}" data-doc="pick">Pick Ticket</button>
-      ${o.status === 'created' || o.status === 'partial'
-        && !isRO() ? `<button class="btn-green" data-v3="shipfrom" data-id="${o.id}">🚚 去发运</button>` : ''}
+      ${(o.status === 'created' || o.status === 'partial') && !isRO()
+        ? `<button class="btn-green" data-v3="shipfrom" data-id="${o.id}">🚚 去发运</button>` : ''}
       ${(o.status === 'created' || o.status === 'partial')
         && !isRO() ? `<button class="btn-o danger" data-v3="voidorder" data-id="${o.id}">作废</button>` : ''}`);
   }
@@ -750,13 +782,13 @@
         <div class="field"><span>发运日 *</span><input id="s_date" type="date" value="${today()}"></div>
         <div class="field"><span>运输方式 *</span><select id="s_mode">${MODES.map(([k, t]) =>
           `<option value="${k}">${t}</option>`).join('')}</select></div>
-        <div class="field"><span>承运商</span><input id="s_carrier" placeholder="OOCL / CX / 顺丰"></div>
+        <div class="field"><span>承运商</span><input id="s_carrier" placeholder="Old Dominion / XPO / FedEx Freight"></div>
         <div class="field"><span>主运单号 B/L·AWB</span><input id="s_doc" placeholder="OOCL-HK-88921"></div>
-        <div class="field"><span>柜号</span><input id="s_ctr" placeholder="OOCL1234567"></div>
+        <div class="field"><span>柜号</span><input id="s_ctr" placeholder="MSKU 4712 883"></div>
         <div class="field"><span>封条号</span><input id="s_seal" placeholder="HK998877"></div>
         <div class="field"><span>船名航次</span><input id="s_vessel" placeholder="EVER GIVEN 052W"></div>
         <div class="field"><span>航班号</span><input id="s_flight" placeholder="CX880"></div>
-        <div class="field"><span>车牌 / 司机</span><input id="s_plate" placeholder="例如：粤B12345 / 司机姓名"></div>
+        <div class="field"><span>卡车 / 挂车号 · 司机</span><input id="s_plate" placeholder="例如：TX 8842 / Trailer 5517 · J. Smith"></div>
         <div class="field"><span>目的地</span><input id="s_dest" placeholder="Los Angeles"></div>
         <div class="field" style="grid-column:1/-1"><span>备注</span><input id="s_rm" placeholder="首批发运"></div>
       </div>
@@ -840,6 +872,7 @@
 
   /* 暴露给 ACT 用 */
   window.V3UI = {
+    openDrawer, closeDrawer,
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
     drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, DIFFS, DIFF_CN, MODES, MODE_CN,
@@ -1394,12 +1427,52 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
 
   /* ---------------- 覆盖 PAGES ---------------- */
   PAGES.home = () => U.pageHome();
+
+  /* ================================================================
+     页面：使用指南（办公室版）
+     写的是这套系统真实要做的事，不是功能列表堆砌
+     ================================================================ */
+  function pageGuide() {
+    const step = (n, t, d) => `<div class="step"><b>${n}</b><div><b>${t}</b><br><i>${d}</i></div></div>`;
+    const qa = (q, a) => `<div class="qa"><b>${q}</b><br>${a}</div>`;
+    let h = head('📖 使用指南 <span class="mx-sub">办公室 8 个人照着这个就能把货管起来；打印出来贴在墙上也行</span>',
+      `<button class="btn-o" onclick="window.print()">🖨 打印这份指南</button>`);
+    h += `<div class="guide">
+      <h3>一、一票货从进仓到出仓，系统里走这 7 步</h3>
+      ${step(1, '到货前：建客户、建款', '主数据 → 客户 建客户（地址、联系人、默认收货仓）；主数据 → 商品 建款号（款 → 颜色 → 尺码一次建成矩阵）。客户第一次下单前建好，之后下单直接选。')}
+      ${step(2, '货到仓：建入库单，建单即入账', '入库 → 入库单 → ＋ 新建入库单。填客户、供应商（下拉，没有就当场建）、来货批次号（默认带 Invoice 号）、柜号、到货日，按「款 × 颜色 × 尺码」填数量，提交后库存立刻加。短装、破箱、颜色不对就在行上标差异，剩下的挂「待确认」，客户确认后再放行。')}
+      ${step(3, '上架：贴着库位标签把货放进去', '入库单 → 上架单 打印，上面写了每款建议放的库位；实际放哪就在入库单里把库位改成实际库位（库位可以随便命名 A-01、C区-3架-2层，改名不会断历史）。库位标签只印库位码和二维码，扫码就看这一位放了什么。')}
+      ${step(4, '客户下单：建出库单，零校验', '出库 → 出库单 → ＋ 新建出库单。客户订单是 Excel 的话可以用「粘贴导入」，把客户原表直接贴进来，系统自动对款号/颜色/尺码。库存不够也能建单——能发的先发，发不了的挂缺口，绝不拦你。')}
+      ${step(5, '客户要换吊牌、换包装：先开增值工单', '增值服务 → 新建工单，选到对应的出库单和款。工单没做完，出库单里会红字提醒，发运确认时也会弹提示——这样就不会出现「包装换了但出库单没记录」的事。')}
+      ${step(6, '发运：一张发运单 = 一次装车', '出库单 → 行尾「发运」→ 填发运日、运输方式（海运整柜 FCL / 拼箱 LCL / 空运 / 卡车整车 FTL / 零担 LTL）、承运商、柜号、封条号。确认发运才扣库存；库存不足的自动记短装挂未发，可以再建一张补发。')}
+      ${step(7, '收钱与对账：仓储费按月看', '结算 → 仓储费结算。仓储费按到货批次一次性预收，USD 手填金额；一个批次全部出完才算结束，只剩一件也按原金额计。批次余量在入库单列表和批次库存里都能看到。')}
+
+      <h3>二、每个菜单是干什么的</h3>
+      ${qa('主数据 → 供应商', '来货的厂。一张供应商 Invoice = 一个来货批次。改联系方式会留痕，历史单据存的是当时的快照，改档案不会改到已发生的单据。')}
+      ${qa('主数据 → 库位', '货架位。可改名、可增删；改名会把在库、流水、盘点记录一起迁过去。标签只印库位码 + 二维码。')}
+      ${qa('入库 → 来货批次', '点开任意一条能看到这批货的来龙去脉：哪个供应商、哪张 Invoice、进了多少、出了多少、还剩多少、已经出到哪几张发运单。')}
+      ${qa('库存 → 库存查询', '按款 × 库位看在库、可用、已分配。供应商和到货日是按这批货背后的批次筛的，数量仍是合计。')}
+      ${qa('库存 → 批次库存', '同一个款在同一个库位放着两个批次时，这里分开显示，出库时可以指定出哪一批。')}
+      ${qa('增值服务', '客户出库前要求的换吊牌、换包装、重贴标、开箱检验。挂在出库单上，做完才算完。')}
+      ${qa('结算 → 导出记录', '每次导出都留档：导了什么、按什么条件筛的、多少行、谁导的，随时可以重新下载同一个文件。')}
+
+      <h3>三、几条必须知道的口径</h3>
+      ${qa('库存不够会不会拦我建单？', '不会。建单零校验，发运时按实际能发的量扣，剩下的挂未发，系统不会整单回滚。')}
+      ${qa('出库会自己按先进先出配批吗？', '不会。出库必须人工点批次，点了哪批就只扣哪批；那批不够就记短装，不会偷偷拿别的批次。')}
+      ${qa('客户邮件说「货发了」要不要在系统里操作？', '不用。系统的流程从「收柜入库」开始，客户邮件不触发任何动作。')}
+      ${qa('箱唛、扫箱整箱入库、在途运输呢？', '这套办公室版不做，已经下掉了；不要在这上面找按钮。')}
+      ${qa('导出的文件在哪？', '结算 → 导出记录，每条都能下载；文件同时在服务器 exports 目录留底。')}
+    </div>`;
+    return h;
+  }
+
   PAGES.asn = () => U.pageAsn();
   PAGES.order = () => U.pageOrder();
   PAGES.cust = () => pageCust();
   PAGES.item = () => pageItem();
   PAGES.ship = () => pageShipList();
   PAGES.settle = () => pageSettle();
+  PAGES.guide = () => pageGuide();
   PAGES.sup = () => pageSup();
   PAGES.lot = () => pageLot();
   PAGES.invlot = () => pageInvLot();
@@ -1467,7 +1540,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <div><span>封条</span><b>${esc(s.seal_no || '-')}</b></div>
       <div><span>船名航次</span><b>${esc(s.vessel_voyage || '-')}</b></div>
       <div><span>航班</span><b>${esc(s.flight_no || '-')}</b></div>
-      <div><span>车牌 / 司机</span><b>${esc(s.plate_no || '-')} ${esc(s.driver || '')}</b></div>
+      <div><span>卡车 / 挂车号 · 司机</span><b>${esc(s.plate_no || '-')} ${esc(s.driver || '')}</b></div>
       <div><span>状态</span><b>${v3Status(s.status)}</b></div>
       ${Number(s.short_qty || 0) > 0 ? `<div><span>短装（挂未发）</span><b style="color:#c0392b">${num(s.short_qty)} 件</b></div>` : ''}
     </div>`;
@@ -2110,11 +2183,14 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         closeDrawer(); U.drop(); openPage('order');
       } catch (e) { toast(e.message, 'err'); }
     },
+    vasdetail: (el) => (typeof vasDrawer === 'function' ? vasDrawer(el.dataset.id) : openPage('vas')),
     shipconfirm: async (el) => {
       if (!confirm('确认发运后将扣减库存，且不可撤销，是否继续？')) return;
       try {
         const r = await api('/api/wms/shipments/' + el.dataset.id + '/confirm', { method: 'POST', body: {} });
         toast(r.msg || '发运单已确认');
+        const vo = (r.data || {}).vas_open;
+        if (vo) setTimeout(() => toast('注意：这批货还有 ' + vo + ' 项增值服务没做完', 'err'), 400);
         U.drop(); closeDrawer(); openPage(S.cur);
       } catch (e) { toast(e.message, 'err'); }
     },
@@ -2201,11 +2277,14 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }] },
     { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Lot' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
     { key: 'vas', label: '增值服务', ge: 'Value-Added', icon: '🔧', items: [{ k: 'vas', t: '换吊牌 / 换包装', te: 'Re-tag / Re-pack' }] },
-    { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出任务', te: 'Export Tasks' }] },
+    { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出记录', te: 'Export History' }] },
+    { key: 'help', label: '帮助', ge: 'Help', icon: '📖', items: [{ k: 'guide', t: '使用指南', te: 'User Guide' }] },
     { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
   );
   TITLES.cust = '客户'; TITLES.cust_en = 'Customers';
   TITLES.sup = '供应商'; TITLES.sup_en = 'Suppliers';
+  TITLES.guide = '使用指南'; TITLES.guide_en = 'User Guide';
+  RO_PAGES.add('guide');
   TITLES.lot = '来货批次'; TITLES.lot_en = 'Lots';
   TITLES.invlot = '批次库存'; TITLES.invlot_en = 'Stock by Lot';
   TITLES.item = '商品'; TITLES.item_en = 'Items';

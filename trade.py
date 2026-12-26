@@ -414,22 +414,30 @@ def packing_html(conn, oid):
         if i.get("no_to"):
             g["no_to"] = max(g["no_to"], i["no_to"])
 
-    head_sizes = "".join("<th>%s</th>" % s for s in SIZE_ORDER)
+    # 只出现真的有数量的尺码列：整列空白的尺码不印，版面才干净
+    used_sizes = [z for z in SIZE_ORDER if any(groups[k]["sizes"].get(z) for k in order_keys)]
+    head_sizes = "".join("<th>%s</th>" % z for z in used_sizes)
     rows = []
     for k in order_keys:
         g = groups[k]
-        cells = "".join("<td class='num'>%s</td>" % (g["sizes"].get(s, "") if g["sizes"].get(s) else "")
-                        for s in SIZE_ORDER)
+        cells = "".join("<td class='num'>%s</td>" % (g["sizes"].get(z, "") if g["sizes"].get(z) else "")
+                        for z in used_sizes)
         ctn_no = ("%s-%s" % (g["no_from"], g["no_to"])) if g["no_from"] or g["no_to"] else ""
         rows.append("""<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>
 <td>%s</td>%s<td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td>
 <td class='num'>%s</td><td class='num'>%s</td><td class='num'>%s</td></tr>""" % (
             prints.e(k[0]), prints.e(k[1]), prints.e(o.get("customer")), prints.e(k[2]), prints.e(k[3]),
             prints.e(k[4]), prints.e(ctn_no), cells,
-            g["pcs"] or "", g["cartons"], "{:,}".format(g["qty"]),
-            _money(g["nw"]), _money(g["gw"]), _money(g["m3"])))
+            g["pcs"] or "", g["cartons"] or "-", "{:,}".format(g["qty"]),
+            _money(g["nw"]) if g["nw"] else "-",
+            _money(g["gw"]) if g["gw"] else "-",
+            _money(g["m3"]) if g["m3"] else "-"))
     body = """
 <div class="sheet">
+<style>@page{size:A4 landscape;margin:10mm}
+.pl2 th,.pl2 td{white-space:nowrap}
+.pl2 td:nth-child(3),.pl2 td:nth-child(6){white-space:normal}
+</style>
   <div class="doc-h"><div class="t">PACKING LIST<small>%s</small></div>
     <div class="no"><b>%s</b></div></div>
   <table class="kv">
@@ -437,9 +445,9 @@ def packing_html(conn, oid):
     <tr><td>Ship to</td><td>%s<br>%s</td><td>DESTINATION</td><td>%s</td></tr>
     <tr><td>Invoice date</td><td>%s</td><td>ETD</td><td>%s</td></tr>
   </table>
-  <table class="grid small">
+  <table class="grid small pl2">
     <thead>
-      <tr><th>SF PO#</th><th>STYLE#</th><th>CUSTOMER</th><th>PO#</th><th>STYLE/SKU#</th><th>COLOR</th>
+      <tr><th>SF PO#</th><th>STYLE#</th><th>CUSTOMER</th><th>PO#</th><th>STYLE/SKU#</th><th class="nw">COLOR</th>
       <th>CARTON NO.</th>%s<th class='num'>PCS/CTN</th><th class='num'>CTNS</th><th class='num'>PCS</th>
       <th class='num'>N.W.(KG)</th><th class='num'>G.W.(KG)</th><th class='num'>M3</th></tr>
     </thead>
@@ -448,17 +456,18 @@ def packing_html(conn, oid):
       <td></td><td class='num'><b>%s</b></td><td class='num'><b>%s</b></td>
       <td class='num'><b>%s</b></td><td class='num'><b>%s</b></td><td class='num'><b>%s</b></td></tr></tfoot>
   </table>
-  <div class="note">TOTAL CARTONS: %s &nbsp;&nbsp; NET WEIGHT: %s KG &nbsp;&nbsp; GROSS WEIGHT: %s KG &nbsp;&nbsp; VOLUME: %s CBM</div>
+  <div class="note">TOTAL CARTONS: %s &nbsp;&nbsp; NET WEIGHT: %s &nbsp;&nbsp; GROSS WEIGHT: %s &nbsp;&nbsp; VOLUME: %s</div>
 </div>""" % (
         prints.e(SELLER["addr"]), prints.e(SELLER["name"]),
         prints.e(o.get("customer")), prints.e(o.get("cust_addr")),
         prints.e(o.get("invoice_no") or o.get("no")),
         prints.e(o.get("ship_wh") or o.get("customer")), prints.e(o.get("ship_addr")),
         prints.e(o.get("dest_country") or ""),
-        prints.e(o.get("order_date") or o.get("created_at")), prints.e(o.get("etd") or ""),
-        head_sizes, "".join(rows), 7 + len(SIZE_ORDER),
+        prints.e(str(o.get("order_date") or o.get("created_at") or "")[:10]), prints.e(str(o.get("etd") or "")[:10]),
+        head_sizes, "".join(rows), 7 + len(used_sizes),
         t["cartons"], "{:,}".format(t["qty"]), _money(t["nw"]), _money(t["gw"]), _money(t["m3"]),
-        t["cartons"], _money(t["nw"]), _money(t["gw"]), _money(t["m3"]))
+        t["cartons"] or "-", (_money(t["nw"]) + " KG") if t["nw"] else "-",
+        (_money(t["gw"]) + " KG") if t["gw"] else "-", (_money(t["m3"]) + " CBM") if t["m3"] else "-")
     return prints.page("Packing List " + str(o.get("no")), body)
 
 

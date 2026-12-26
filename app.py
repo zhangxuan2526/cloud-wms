@@ -682,6 +682,36 @@ def migrate(conn):
                              WHERE i.lot_id IS NULL""").fetchall():
         conn.execute("UPDATE asn_items SET lot_id=? WHERE id=?", (r["lid"], r["id"]))
 
+    # 历史批次的货要从「未分批次(lot 0)」挪到各自批次里，否则批次页全是 0，追溯等于没有。
+    # 依据是入库流水：同一张入库单、同一个库位进了多少，就是这批货的切片；只挪 lot 0 里真有的量。
+    for lt in conn.execute("""SELECT l.id, l.asn_id, IFNULL(a.no,'') no, IFNULL(a.arrived_date,'') ad
+                              FROM lots l JOIN asns a ON a.id=l.asn_id
+                              WHERE l.remark='历史单据自动补批次'
+                                AND NOT EXISTS (SELECT 1 FROM stock_lots sl
+                                                WHERE sl.lot_id=l.id AND sl.qty>0)""").fetchall():
+        for mv in conn.execute("""SELECT m.product_id, m.location, SUM(m.qty) q
+                                  FROM movements m
+                                  WHERE m.reference_no=? AND m.type IN ('in','inbound')
+                                    AND m.location IS NOT NULL
+                                  GROUP BY m.product_id, m.location""", (lt["no"],)).fetchall():
+            have = conn.execute("""SELECT IFNULL(SUM(qty),0) q FROM stock_lots
+                                   WHERE product_id=? AND location=? AND lot_id=0""",
+                                (mv["product_id"], mv["location"])).fetchone()["q"]
+            take = min(int(mv["q"] or 0), int(have or 0))
+            if take <= 0:
+                continue
+            conn.execute("""UPDATE stock_lots SET qty=qty-? WHERE product_id=? AND location=? AND lot_id=0""",
+                         (take, mv["product_id"], mv["location"]))
+            ex = conn.execute("""SELECT id FROM stock_lots WHERE product_id=? AND location=? AND lot_id=?""",
+                              (mv["product_id"], mv["location"], lt["id"])).fetchone()
+            if ex:
+                conn.execute("UPDATE stock_lots SET qty=qty+? WHERE id=?", (take, ex["id"]))
+            else:
+                conn.execute("""INSERT INTO stock_lots(product_id,location,lot_id,qty,updated_at)
+                                VALUES(?,?,?,?,?)""",
+                             (mv["product_id"], mv["location"], lt["id"], take, now()))
+    conn.execute("DELETE FROM stock_lots WHERE qty=0 AND lot_id<>0")
+
     # ---- 索引补齐（J1）：单号 / 客户 / 供应商 / 批次 / 日期 / 款号 / 库位 / 状态 ----
     for sql in (
         "CREATE INDEX IF NOT EXISTS ix_stock_prod ON stock(product_id)",
@@ -2616,6 +2646,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/wms/vas":
                 st = (qs.get("status") or [""])[0]
+                oid = (qs.get("order_id") or [""])[0].strip()
                 sql = """SELECT v.*, IFNULL(c.name,'') customer, IFNULL(o.no,'') order_no,
                            IFNULL(p.name,'') product_name, IFNULL(p.color,'') color, IFNULL(p.size,'') size
                          FROM vas_orders v
@@ -2623,6 +2654,9 @@ class Handler(BaseHTTPRequestHandler):
                          LEFT JOIN orders o ON o.id=v.order_id
                          LEFT JOIN products p ON p.sku=v.sku WHERE 1=1"""
                 args = []
+                if oid:
+                    sql += " AND v.order_id=?"
+                    args.append(int(oid))
                 if st == "open":
                     sql += " AND v.status IN ('pending','working')"
                 elif st:
@@ -4709,7 +4743,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
 
             if path == "/api/wms/inventory":
                 q = (qs.get("q") or [""])[0].strip()
-                sql = """SELECT p.sku, p.name, p.color, p.size, IFNULL(c.name,'') customer,
+                sql = """SELECT p.id product_id, p.sku, p.name, p.color, p.size, IFNULL(c.name,'') customer,
                            st.location, st.qty total, IFNULL(loc.description_en,'') loc_desc
                          FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
                          LEFT JOIN spus s ON s.id=p.spu_id LEFT JOIN customers c ON c.id=s.customer_id
@@ -4720,6 +4754,21 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     sql += " AND (p.sku LIKE ? OR st.location LIKE ?)"
                     args = ["%%%s%%" % q] * 2
                 sql += " ORDER BY p.sku LIMIT 2000"
+                # 每个「款 × 库位」背后压着哪几家供应商、哪段到货日：给库存查询按供应商/日期筛用
+                agg = {}
+                for lr in conn.execute("""SELECT sl.product_id, sl.location, l.arrived_date,
+                                                 IFNULL(sup.name,'') supplier
+                                          FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
+                                          LEFT JOIN suppliers sup ON sup.id=l.supplier_id
+                                          WHERE sl.qty>0"""):
+                    key = (lr["product_id"], lr["location"])
+                    a = agg.setdefault(key, {"sup": [], "from": "", "to": ""})
+                    if lr["supplier"] and lr["supplier"] not in a["sup"]:
+                        a["sup"].append(lr["supplier"])
+                    ad = (lr["arrived_date"] or "")[:10]
+                    if ad:
+                        a["from"] = ad if not a["from"] or ad < a["from"] else a["from"]
+                        a["to"] = ad if not a["to"] or ad > a["to"] else a["to"]
                 rows = []
                 seen = {}
                 for r in conn.execute(sql, args):
@@ -4733,6 +4782,10 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     d["allocated"] = alloc
                     d["available"] = max(0, (r["total"] or 0) - alloc)
                     d["status"] = "Good"
+                    a = agg.get((r["product_id"], r["location"])) or {}
+                    d["suppliers"] = " / ".join(a.get("sup") or [])
+                    d["arrived_from"] = a.get("from") or ""
+                    d["arrived_to"] = a.get("to") or ""
                     rows.append(d)
                 return self.send_json({"ok": True, "data": rows}) or True
 
@@ -5540,10 +5593,14 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                       "%s out=%d short=%d%s" % (s["no"], moved, short, " partial" if short else ""))
                 conn.execute("COMMIT")
                 msg_key = "ship_confirmed_short" if short > 0 else "ship_confirmed"
+                vas_open = conn.execute("""SELECT COUNT(*) c FROM vas_orders v
+                        WHERE v.status IN ('pending','working') AND v.order_id IN
+                          (SELECT DISTINCT order_id FROM shipment_items
+                            WHERE shipment_id=? AND order_id IS NOT NULL)""", (sid,)).fetchone()["c"]
                 return self.send_json({"ok": True,
                                        "msg": tr(self.lang(), msg_key, no=s["no"], qty=moved, short=short),
                                        "data": {"qty": moved, "short": short, "status": ship_st,
-                                                "closed_batches": closed}}) or True
+                                                "closed_batches": closed, "vas_open": vas_open}}) or True
             except Exception:
                 try:
                     conn.execute("ROLLBACK")

@@ -109,7 +109,7 @@ const ZH = {
   'Pick Done': '拣货完成', 'Pack Done': '打包完成', 'Allocate': '分配库存',
   'Create Batch': '生成波次', 'Mark Reviewed': '标记已复核', 'Restock to good': '转回良品',
   'Scrap': '报废', 'Back': '返回', 'Open stocktake': '打开盘点单', 'Export CSV': '导出 CSV',
-  'Add line': '添加行', 'More Filters': '更多筛选', 'Reset': '重置', 'Search': '查询',
+  'Add line': '添加行', 'More Filters': '更多筛选', 'Reset': '重置', 'Clear Filters': '清空筛选', 'Search': '查询',
   'Batching Mode': '波次模式', 'Run Batching': '执行波次', 'Print ASN Label': '打印入库标签',
   'Settlement': '月度结算', 'Export Task': '导出任务', 'Closing Units': '期末在库',
   'Closing CBM': '期末体积', 'Closing N.W.(kg)': '期末净重(kg)', 'Avg Units/day': '日均在库',
@@ -399,7 +399,7 @@ function head(title, actions) {
 function filterBar(rows, page) {
   return `<div class="filters">${rows.join('')}
     <div class="f-actions">
-      <button class="btn-ghost" data-act="reset" data-page="${page}">Reset</button>
+      <button class="btn-ghost" data-act="reset" data-page="${page}">Clear Filters</button>
       <button class="btn-green" data-act="search" data-page="${page}">Search</button>
       <button class="btn-dash" data-act="more" data-page="${page}">More Filters</button>
     </div>
@@ -688,7 +688,7 @@ const PAGES = {
     const rows = filt(d.data, q, [['code', (r, v) => (r.code || '').toLowerCase().includes(v.toLowerCase())]]);
     let h = head('Location', `<button class="btn-o" data-act="printDoc" data-url="/print/location?all=1&auto=1">🖨 打印全部库位标签</button>
       <button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>
-      <button class="btn-o" data-act="locBatchAdd">⧉ 批量新增</button>
+
       <button class="btn-solid" data-act="locAdd">＋ 新增库位</button>`);
     h += filterBar([fText('Location', 'code', 'Fuzzy search', 200)], 'location');
     h += `<div style="padding:0 22px 10px;font-size:12.5px;color:#64748b">
@@ -970,30 +970,42 @@ Object.assign(PAGES, {
   /* ---------------- Inventory Query ---------------- */
   async invq() {
     const d = await load('invq');
+    const sup = ((await api('/api/wms/suppliers')).data || []);
     const q = S.q.invq || {};
     const rows = filt(d.data, q, [
       ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase()) || (r.name || '').toLowerCase().includes(v.toLowerCase())],
       ['location', (r, v) => (r.location || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
+      ['supplier', (r, v) => (r.suppliers || '').includes(v)],
+      // 日期按「批次到货日」筛：只要这堆货里有落在这个区间的批次就出来，数量仍是合计
+      ['df', (r, v) => !r.arrived_to || (r.arrived_to || '') >= v],
+      ['dt', (r, v) => !r.arrived_from || (r.arrived_from || '') <= v],
     ]);
-    let h = head('Inventory Query', `<button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>`);
-    h += filterBar([fText('SKU', 'sku', 'Fuzzy search', 170), fText('Location', 'location', 'Fuzzy search', 150),
-      fSel('Customer', 'customer', ['- All -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
+    let h = head('库存查询 <span class="mx-sub">按款 × 库位看在库量；供应商和到货日按背后的来货批次筛</span>',
+      `<button class="btn-o" data-act="export" data-kind="inventory">⬇ 导出</button>`);
+    h += filterBar([
+      fText('SKU / 品名', 'sku', '模糊搜索', 170),
+      fText('库位', 'location', '模糊搜索', 150),
+      fSel('客户', 'customer', ['- 全部 -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
+      fSel('供应商', 'supplier', ['- 全部 -', ...sup.map(x => x.name)]),
+      fDate('到货日 从', 'df'), fDate('到', 'dt'),
     ], 'invq');
     h += table({
-      id: 'invq', rows, key: 'sku', select: true, selLabel: 'rows selected',
+      id: 'invq', rows, key: 'sku', select: true, selLabel: '行已选',
       cols: [
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
-        { t: 'Item', k: 'name', render: r => `${esc(r.name)}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
-        { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
-        { t: 'Location', k: 'location', render: r => esc(r.location) },
-        { t: 'Status', k: 'status', render: r => statusPill('Good') },
-        { t: 'Total', k: 'total', cls: 'num', render: r => num(r.total) },
-        { t: 'Available', k: 'available', cls: 'num', render: r => `<b>${num(r.available)}</b>` },
-        { t: 'Allocated', k: 'allocated', cls: 'num', render: r => num(r.allocated) },
-        { t: 'Blocked', k: 'blocked', cls: 'num', render: r => '0' },
+        { t: '品名', k: 'name', render: r => `${esc(r.name)}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
+        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '供应商', k: 'suppliers', render: r => esc(r.suppliers || '-') },
+        { t: '库位', k: 'location', render: r => esc(r.location) },
+        { t: '批次到货', k: 'arrived_from', render: r => r.arrived_from
+            ? `<span class="sub">${esc(r.arrived_from)}${r.arrived_to && r.arrived_to !== r.arrived_from ? ' ~ ' + esc(r.arrived_to) : ''}</span>`
+            : '<span class="sub">-</span>' },
+        { t: '在库', k: 'total', cls: 'num', render: r => num(r.total) },
+        { t: '可用', k: 'available', cls: 'num', render: r => `<b>${num(r.available)}</b>` },
+        { t: '已分配', k: 'allocated', cls: 'num', render: r => num(r.allocated) },
       ],
-      actions: r => `<button class="kebab" data-act="kebab" data-t="invq">⋮</button><span class="chev" data-act="itemDetail" data-sku="${esc(r.sku)}">›</span>`,
+      actions: r => `<span class="chev" data-act="itemDetail" data-sku="${esc(r.sku)}">›</span>`,
     });
     return h;
   },

@@ -475,3 +475,17 @@ table.mx .mx-in:focus{background:#fff}
 .newspu.hidden{display:none}
 .ns-foot{display:flex;align-items:center;gap:10px;margin-top:8px}
 .note-line{display:flex;gap:10px;margin:2px 0 8px}
+
+/* 提示条：增值服务没做完之类的「别忽略」提醒 */
+.note-warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:9px;
+  padding:9px 12px;font-size:12.5px;line-height:1.6;margin:8px 0}
+/* 使用指南 */
+.guide{max-width:980px}
+.guide h3{font-size:15px;margin:22px 0 8px;color:#1e293b}
+.guide .step{display:flex;gap:12px;padding:10px 0;border-bottom:1px dashed #e8edf5}
+.guide .step b{flex:0 0 26px;height:26px;border-radius:50%;background:#eef2ff;color:#4f46e5;
+  font-size:12.5px;display:flex;align-items:center;justify-content:center}
+.guide .step div{flex:1;font-size:13px;line-height:1.7;color:#334155}
+.guide .step i{font-style:normal;color:#64748b}
+.guide .qa{font-size:13px;line-height:1.8;color:#334155;margin:6px 0}
+.guide .qa b{color:#0f172a}
