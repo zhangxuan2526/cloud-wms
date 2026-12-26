@@ -1551,10 +1551,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <table class="hd-tb">
         <thead><tr><th style="width:22%">项目</th><th style="width:24%">说明</th><th>使用要点</th></tr></thead>
         <tbody>
-          <tr><td class="hd-mod">使用者</td><td>办公室账号</td><td class="hd-dim">最多 8 人同时在线；管理员、操作员、财务三种角色，财务只能查看与导出</td></tr>
-          <tr><td class="hd-mod">作业范围</td><td>收柜入库至批次出清</td><td class="hd-dim">基于客户 Invoice 与 Packing List 建单，不接入客户系统，客户不登录</td></tr>
+          <tr><td class="hd-mod">账号角色</td><td>管理员、操作员、财务</td><td class="hd-dim">财务为只读，可查看与导出，不能修改单据</td></tr>
+          <tr><td class="hd-mod">作业范围</td><td>收柜入库至批次出清</td><td class="hd-dim">以客户 Invoice 与 Packing List 为原始依据建单</td></tr>
           <tr><td class="hd-mod">计量单位</td><td>箱、英寸、磅、CBM</td><td class="hd-dim">托盘 48 × 40 英寸；装载高度 80 英寸，可改为 64 英寸</td></tr>
-          <tr><td class="hd-mod">数据留存</td><td>3 至 5 年</td><td class="hd-dim">每季度约 30 万行；导入与导出均留档</td></tr>
+          <tr><td class="hd-mod">数据留存</td><td>5 年</td><td class="hd-dim">单据与库存流水保存 5 年，按 5 年容量设计（约 500 万行），系统不自动清理</td></tr>
         </tbody>
       </table>
 
@@ -1647,14 +1647,30 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${faq('出库会按先进先出自动选批次吗？', '不会。批次由人工指定，只扣指定批次；该批不足记为短装，不会挪用其他批次。')}
       ${faq('客户邮件说货已发出，需要在系统里操作吗？', '不需要。流程从收柜入库开始，客户邮件不作为系统输入。')}
       ${faq('箱唛、扫箱整箱入库、在途运输在哪里？', '本版本不包含这三项，系统内没有对应入口。')}
-      ${faq('导出文件在哪里找？', '在<b>结算 → 导出记录</b>，可按原筛选条件重新下载；服务器 exports 目录同时留底。')}
+      ${faq('导出文件在哪里找？', '在<b>结算 → 导出记录</b>，列表内可直接下载，历史文件可重复下载。可导出库存、库存流水、出库单、入库单、检验记录、不良品与结算数据。')}
+      ${faq('误删了单据怎么恢复？', '系统不提供回收站，删除后不能恢复。需要留存的记录请先导出，或按备份流程从服务器还原。')}
+
+      <h3 class="hd-h3">数据导出与留存 <span class="hd-en">Exports and retention</span></h3>
+      <p class="hd-lede">单据与库存流水在系统内保存 5 年，不自动清理。需要留档或交给客户、财务的数据，按下表位置导出。</p>
+      <table class="hd-tb">
+        <thead><tr><th style="width:26%">导出位置</th><th style="width:30%">可导出内容</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="hd-mod">结算 → 导出记录</td><td>库存、库存流水、出库单、入库单、检验记录、不良品、仓储费、月度结算</td>
+            <td class="hd-dim">点「新建导出」选择类型，生成 CSV 后在本页下载；历史文件可重复下载</td></tr>
+          <tr><td class="hd-mod">结算 → 仓储费结算</td><td>当月仓储费明细</td>
+            <td class="hd-dim">右上「导出 CSV」，按所选月份导出</td></tr>
+          <tr><td class="hd-mod">库存 → 库存查询</td><td>在库明细</td>
+            <td class="hd-dim">右上「导出」生成 CSV，输出全部在库记录</td></tr>
+        </tbody>
+      </table>
+      <div class="hd-note">导出的 CSV 为 UTF-8 编码，Excel 可直接打开。文件头记录导出类型、条数、操作人与时间；同一份文件另存于服务器 exports 目录。</div>
 
       <h3 class="hd-h3">使用限制 <span class="hd-en">Limits</span></h3>
       <ul class="hd-ul">
-        <li>仅办公室账号使用，最多 8 人同时在线；不提供仓管扫码端与客户端。</li>
-        <li>系统中不保存原始 Excel、Invoice 与图片，只保留录入后的单据与流水。</li>
-        <li>删除为物理删除，误删需从备份恢复；关键数据请定期导出。</li>
-        <li>单批次金额由人工填写，系统不做计费规则推算。</li>
+        <li>系统中不保存原始 Excel、Invoice 与图片，只保留录入后的单据与流水；原始文件请自行归档。</li>
+        <li>单据与库存流水为直接删除，系统不提供回收站，删除后不能恢复；需要留存的记录请先导出。</li>
+        <li>仓储费金额由人工填写，系统不做计费规则推算。</li>
+        <li>导出按所选数据类型输出全部记录，暂不支持在导出时自选字段或时间区间。</li>
       </ul>
     </div>`;
     return h;
@@ -1670,6 +1686,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   PAGES.sup = () => pageSup();
   PAGES.lot = () => pageLot();
   PAGES.invlot = () => pageInvLot();
+  PAGES.export = () => pageExport();
 
   /* 出库单上的「发运记录」抽屉：把已发生的发运集中看，不必再开一个菜单 */
   async function shipLog() {
@@ -1754,6 +1771,51 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${s.status === 'draft' && !isRO() ? `<button class="btn-green" data-v3="shipconfirm" data-id="${s.id}">确认发运</button>` : ''}`);
   }
 
+  /* ---------------- 导出记录：中文源，按类型生成 CSV ---------------- */
+  const EXP_KINDS = {
+    inventory: '库存（库位明细）',
+    movements: '库存流水',
+    orders: '出库单',
+    asn: '入库单',
+    qc: '货品检验记录',
+    defect: '不良品',
+    billing: '仓储费（按月）',
+    settlement: '月度结算（按月）',
+  };
+
+  async function pageExport() {
+    const d = await api('/api/wms/exports');
+    const rows = (d.data || []).slice().reverse();
+    let h = head('导出记录 <span class="mx-sub">Export history · 生成 CSV 后可下载</span>',
+      `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
+       ${isRO() ? '' : `<button class="btn-solid" data-v3="newexport">＋ 新建导出</button>`}`);
+    h += `<p class="hd-what" style="max-width:820px">导出文件为 UTF-8 CSV，可在 Excel 中直接打开。文件头记录导出类型、条数、操作人与时间，便于归档核对。文件同时保存在服务器 exports 目录。</p>`;
+    if (!rows.length) {
+      h += '<div class="mx-hint">暂无导出记录。点击「新建导出」，选择数据类型后生成。</div>';
+      return h;
+    }
+    h += `<table class="mini-tb"><thead><tr><th>文件名</th><th>类型</th><th class="r">行数</th>
+        <th>生成人</th><th>生成时间</th><th class="act"></th></tr></thead><tbody>
+      ${rows.map(r => `<tr>
+        <td class="mono">${esc(r.filename)}</td>
+        <td>${esc(EXP_KINDS[r.kind] || r.kind)}</td>
+        <td class="r">${num(r.rows)}</td>
+        <td>${esc(r.created_by || '-')}</td>
+        <td>${esc(r.created_at || '-')}</td>
+        <td class="act"><a class="link" href="/api/wms/exports/${r.id}/file">下载</a></td></tr>`).join('')}
+      </tbody></table>`;
+    return h;
+  }
+
+  function newExportDrawer() {
+    openDrawer('新建导出 <span class="mx-sub">选择数据类型，生成 CSV</span>', `
+      <div class="field"><span>数据类型 <i class="u no-i18n">Data set</i></span>
+        <select id="v3_expkind">${Object.keys(EXP_KINDS).map(k => `<option value="${k}">${EXP_KINDS[k]}</option>`).join('')}</select></div>
+      <div class="hd-note">导出的时间范围与筛选条件在对应列表页先筛好再导出；本页按所选类型导出全部记录。</div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-v3="doexport">生成并下载</button>`);
+  }
+
   /* ---------------- ACT 覆盖 ---------------- */
   const A = {
     newin: () => { if (S.cur !== 'asn') openPage('asn'); U.openBuilder('in'); },
@@ -1762,6 +1824,20 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     refresh: () => { U.drop(); clearCache(); openPage(S.cur); },
     month: (el) => { S.settleMonth = el.value; S.cache.settle = null; openPage('settle'); },
     exportbilling: () => doExport('billing', S.settleMonth || U.today().slice(0, 7)),
+    newexport: () => newExportDrawer(),
+    doexport: async () => {
+      const k = (document.getElementById('v3_expkind') || {}).value || 'inventory';
+      if (typeof closeDrawer === 'function') closeDrawer();
+      try {
+        const r = await api('/api/wms/exports', { method: 'POST', body: { kind: k } });
+        toast('已生成 ' + r.data.filename + '（' + r.data.rows + ' 行）');
+        const a = document.createElement('a');
+        a.href = '/api/wms/exports/' + r.data.id + '/file';
+        a.download = r.data.filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        U.drop(); clearCache(); openPage('export');
+      } catch (e) { toast(e.message || '导出失败', 'err'); }
+    },
 
     /* ---- 就地改款名 / 改颜色名 ---- */
     rnspu: async (el) => {
