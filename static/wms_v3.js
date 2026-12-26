@@ -414,6 +414,7 @@
       <div id="v3mx"></div>
       ${mode === 'in' ? `
       <div class="sec-t">③ 实收到货 <span class="mx-sub">按现场实测填写：箱数、外箱尺寸（英寸）、毛重（磅）</span></div>
+      <div class="hd-note" style="grid-column:1/-1;margin:0 0 4px">明细行「处理」为「已入库」时按实收数量入账；「待客户确认」「已拒收」只登记差异，不占用可用库存，确认后在入库单里放行或拒收。</div>
       <div class="f2">
         <div class="field"><span>实收箱数 <i class="u no-i18n">Cartons</i></span>
           <input id="v3_rc_ctn" type="number" min="0" placeholder="例如 116"></div>
@@ -454,7 +455,7 @@
       </div>
       <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>`}
       <div class="note-row"><span>整单备注 <i class="u no-i18n">Remarks</i></span>
-        <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>`,
+        <input id="v3_rm" placeholder="例：缺箱 2 件，待下批补发；外箱受潮，已拍照存档" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
     paintMatrix(mode);
@@ -1607,7 +1608,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
          '填写实际板数；装载高度默认 80 英寸，可改为 64 英寸。',
          '点击<b>建单并入库</b>，核对确认页后提交。'],
         '库存立即入账，同时生成一个来货批次，可在<b>入库 → 来货批次</b>查看。',
-        '数量与客户单据不符时，在该行标注差异，未确认的部分挂「待确认」，确认后再放行。')}
+        '差异按实收入账：只有「已入库」行计入库存；「待客户确认」「已拒收」只登记数量与差异类型，不占用可用库存，客户确认后在该入库单点「放行」或「拒收」。')}
 
       ${howto('put', '上架与库位', 'Putaway',
         '用于把入库的货放到具体货位，并把货位记录到单据上。',
@@ -1648,6 +1649,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         '批次未出清不计入应收；仅剩一件仍按原金额计，没有免租期。')}
 
       <h3 class="hd-h3">常见问题 <span class="hd-en">FAQ</span></h3>
+      ${faq('到货数量与客户单据不一致，按哪个数量入账？', '按实收数量入账：实到多少记多少，差异填「短装 / 多装 / 破箱 / 颜色不符 / 尺码不符」，系统不按票面数量虚增库存。')}
+      ${faq('待客户确认的货算不算可用库存？', '不算。该类行只登记，不进入可用库存，也不会被出库单占用；客户确认后放行才入账，拒收则结束该行。')}
       ${faq('库存不足，还能建出库单吗？', '可以。建单不做库存校验，发运时只扣实际可发数量，余量留在本单。')}
       ${faq('出库会按先进先出自动选批次吗？', '不会。批次由人工指定，只扣指定批次；该批不足记为短装，不会挪用其他批次。')}
       ${faq('客户邮件说货已发出，需要在系统里操作吗？', '不需要。流程从收柜入库开始，客户邮件不作为系统输入。')}

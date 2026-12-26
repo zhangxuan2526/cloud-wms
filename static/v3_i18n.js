@@ -572,6 +572,20 @@
     '请先填写款号，再点击「载入款式」': 'Enter a style code first, then click "Load Style"',
     '，填数量即可入库': ', enter quantities to receive',
 
+    /* 来货差异口径（A 实收入账 + 待确认不入账） */
+    '明细行「处理」为「已入库」时按实收数量入账；「待客户确认」「已拒收」只登记差异，不占用可用库存，确认后在入库单里放行或拒收。':
+      'Lines marked Received post at the actual quantity. Pending customer confirmation or Rejected lines record the variance only and never occupy available stock; release or reject them from the inbound order once confirmed.',
+    '差异按实收入账：只有「已入库」行计入库存；「待客户确认」「已拒收」只登记数量与差异类型，不占用可用库存，客户确认后在该入库单点「放行」或「拒收」。':
+      'Variances post at the actual quantity: only Received lines enter stock. Pending or Rejected lines record quantity and variance type without occupying available stock; release or reject them from the inbound order once the customer confirms.',
+    '到货数量与客户单据不一致，按哪个数量入账？':
+      'Which quantity is posted when the arrival differs from the customer document?',
+    '按实收数量入账：实到多少记多少，差异填「短装 / 多装 / 破箱 / 颜色不符 / 尺码不符」，系统不按票面数量虚增库存。':
+      'The actual received quantity is posted. Record the variance as short, over, damaged, wrong color or wrong size; the system never inflates stock to the documented quantity.',
+    '待客户确认的货算不算可用库存？':
+      'Does goods pending customer confirmation count as available stock?',
+    '不算。该类行只登记，不进入可用库存，也不会被出库单占用；客户确认后放行才入账，拒收则结束该行。':
+      'No. Such lines are recorded only, never enter available stock and cannot be allocated to outbound orders. Release posts them once confirmed; reject closes the line.',
+
     /* 库位 / 扫码 / 结算补充 */
     '库位码随便起：A-01、C区-3架-2层、COLD-01 都行；改名会把在库、流水、盘点记录一起迁过去，不会断历史。':
       'Code freely: A-01, C-3-2, COLD-01 all work. Renaming migrates stock, movements and stocktake records, so history stays intact.',
