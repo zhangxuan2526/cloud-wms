@@ -238,7 +238,12 @@
     const st = palletMix(ps, hEl.value, gEl.value);
     palHint(st);
     const c = D.getElementById('v3_calcout');
-    if (c) c.value = st.cartons ? (st.cartons + ' 箱 · 毛重 ' + num(Math.round(st.gw * 10) / 10) + ' kg · ' + (Math.round(st.m3 * 1000) / 1000) + ' m³') : '';
+    if (c) {
+      const txt = st.cartons
+        ? (st.cartons + ' 箱 · 毛重 ' + num(Math.round(st.gw * 10) / 10) + ' kg · ' + (Math.round(st.m3 * 1000) / 1000) + ' m³')
+        : (c.dataset.blank || '按商品主数据汇总');
+      if (c.tagName === 'INPUT') c.value = txt; else c.textContent = txt;
+    }
   }
 
   function paintLines() {
@@ -424,7 +429,7 @@
           <input id="v3_rc_cbm" type="number" min="0" step="0.001" placeholder="按箱数 × 长 × 宽 × 高自动算">
           <div class="mx-sub">自动计算，可手改</div></div>
         <div class="field" style="grid-column:1/-1"><span>系统估算 <i class="u no-i18n">Estimate</i></span>
-          <input id="v3_calcout" disabled placeholder="按商品主数据推算 · 仅供参考"></div>
+          <div id="v3_calcout" class="mx-hint" style="padding-top:4px" data-blank="按商品主数据推算，仅供参考">按商品主数据推算，仅供参考</div></div>
       </div>
       <div class="sec-t">④ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
       <div class="f2">
@@ -433,7 +438,7 @@
         <div class="field"><span>合并口径 <i class="u no-i18n">Grouping</i></span><select id="v3_palg">
           <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
         <div class="field"><span>实际板数 <i class="u no-i18n">Pallets</i></span>
-          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填，可不用系统建议"></div>
+          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填写；留空取系统建议"></div>
       </div>
       <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>` : `
       <div class="sec-t">③ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
@@ -443,9 +448,9 @@
         <div class="field"><span>合并口径 <i class="u no-i18n">Grouping</i></span><select id="v3_palg">
           <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
         <div class="field"><span>实际板数 <i class="u no-i18n">Pallets</i></span>
-          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填，可不用系统建议"></div>
+          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填写；留空取系统建议"></div>
         <div class="field"><span>箱数 · 毛重 · 体积 <i class="u no-i18n">Cartons / GW / Volume</i></span>
-          <input id="v3_calcout" disabled placeholder="按商品主数据汇总"></div>
+          <div id="v3_calcout" class="mx-hint" style="padding-top:6px" data-blank="按商品主数据汇总">按商品主数据汇总</div></div>
       </div>
       <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>`}
       <div class="note-row"><span>整单备注 <i class="u no-i18n">Remarks</i></span>
@@ -506,7 +511,7 @@
         hits.innerHTML = out.slice(0, 6).map(h => `<div class="hit" data-v3="pickhit" data-code="${esc(h.spu)}">
             <b class="mono">${esc(h.spu)}</b> <span>${esc(h.name || '')}</span>
             <span class="sub">${mode === 'out' ? '在库 ' + num(h.on_hand || 0) + (h.loc ? ' · ' + esc(h.loc) : '') : ''}</span></div>`).join('')
-          || `<div class="hit muted">没有匹配的款，可点「＋ 新建款号」直接建一个</div>`;
+          || `<div class="hit muted">无匹配款号。可点击「＋ 新建款号」现场建档。</div>`;
       };
       inp.addEventListener('input', renderHits);
       inp.addEventListener('focus', renderHits);
@@ -1051,7 +1056,7 @@ Cotton Tee	Navy	L	5"></textarea>
       <div id="im_map"></div>
       <div id="im_rows"></div>`,
       `<button class="btn-ghost" data-v3="imback">返回明细</button>
-       <button class="btn-green" data-v3="imapply">把识别结果加进明细</button>`);
+       <button class="btn-green" data-v3="imapply">将识别结果加入明细</button>`);
     V3.im = { rows: [], mapping: {}, headers: [] };
   }
 
@@ -1098,7 +1103,7 @@ Cotton Tee	Navy	L	5"></textarea>
           <div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div></td>
         <td class="num"><input type="number" min="0" class="im-qty" data-i="${i}" value="${r.qty || 0}" style="width:70px"></td>
         <td>${r.sku ? `<b class="mono">${esc(r.sku)}</b> <span class="sub">${esc(r.name || '')}</span>
-            <div class="sub">依据：${esc({ sku: '款号直接命中', alias: '客户别名记忆', 'style+color+size': '款号+色+码',
+            <div class="sub">匹配依据：${esc({ sku: '款号命中', alias: '客户别名记忆', 'style+color+size': '款号+色+码',
               'name+color+size': '品名+色+码' }[r.how] || (r.match === 'ok' ? '精确' : '模糊候选'))}</div>`
           : ((r.candidates || []).length ? '<span class="pill amber">模糊候选</span>'
             : '<span class="pill red">未匹配</span>')}</td>
@@ -1222,8 +1227,8 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>从库位</span><select id="ie_from">${locOpts(allLocs, locOne.location || '')}</select></div>
         <div class="field"><span>移到库位</span><select id="ie_to">${locOpts(allLocs, locOne.location || '')}</select></div>
         <div class="field"><span>移库数量</span><input id="ie_moveqty" type="number" min="0" value="${locOne.qty || 0}"></div>
-        <div class="field"><span>不改库位就留 0</span><input id="ie_movenone" value="移库只在「从」「到」不同且数量>0 时执行" disabled></div>
-      </div>`,
+      </div>
+      <div class="hd-note">移库在「从」「到」不同且数量大于 0 时执行；仅改资料时无需填写移库数量。</div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="itemsave" data-sku="${esc(sku)}" data-pid="${v ? v.id : ''}" data-spu="${spu ? spu.id : ''}">保存</button>`);
   }
@@ -1481,7 +1486,7 @@ Cotton Tee	Navy	L	5"></textarea>
 
   function openOpening() {
     U.openDrawer('期初库存导入（老系统余额转进来）', `
-      <div class="mx-hint">一行一件货：<b>款号、批次号（原 Invoice 号）、库位、数量</b>；库位留空则入默认库位。
+      <div class="mx-hint">一行一件货：<b>款号、批次号（原 Invoice 号）、库位、数量</b>；库位留空时入默认库位。
         同一批次号会归到同一个批次，重复导入会再叠加一次，导之前先核对。</div>
       <div class="field" style="margin-top:10px"><span>客户（可选，便于按客户查批次）</span>
         <select id="op_cust">${U.custOpts(U.V3.cache.cust || [], '')}</select></div>
@@ -1554,7 +1559,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           <tr><td class="hd-mod">账号角色</td><td>管理员、操作员、财务</td><td class="hd-dim">财务为只读，可查看与导出，不能修改单据</td></tr>
           <tr><td class="hd-mod">作业范围</td><td>收柜入库至批次出清</td><td class="hd-dim">以客户 Invoice 与 Packing List 为原始依据建单</td></tr>
           <tr><td class="hd-mod">计量单位</td><td>箱、英寸、磅、CBM</td><td class="hd-dim">托盘 48 × 40 英寸；装载高度 80 英寸，可改为 64 英寸</td></tr>
-          <tr><td class="hd-mod">数据留存</td><td>5 年</td><td class="hd-dim">单据与库存流水保存 5 年，按 5 年容量设计（约 500 万行），系统不自动清理</td></tr>
+          <tr><td class="hd-mod">数据留存</td><td>3 至 5 年</td><td class="hd-dim">单据与库存流水保存 3 至 5 年，容量按 5 年设计（约 500 万行），期内不自动清理</td></tr>
         </tbody>
       </table>
 
@@ -1577,7 +1582,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <li>在<b>主数据</b>里建立客户与款号。</li>
         <li>货到仓，在<b>入库 → 入库单</b>按供应商 Invoice 建单，同时录入实收数据。</li>
         <li>打印<b>上架单</b>上架，回到入库单把库位改为实际货位。</li>
-        <li>客户下单，在<b>出库 → 出库单</b>建单，Excel 可直接粘贴导入。</li>
+        <li>客户下单，在<b>出库 → 出库单</b>建单，客户 Excel 可粘贴导入。</li>
         <li>有换吊牌、换包装等作业，先在<b>增值服务</b>开工单。</li>
         <li>出库单行尾点<b>发运</b>，登记柜号、封条与运输方式，确认后扣库存。</li>
         <li>批次出清后在<b>结算</b>核对仓储费。</li>
@@ -1598,7 +1603,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         ['选择<b>入库 → 入库单</b>，点击<b>新建入库单</b>。',
          '选择客户与供应商；填写发票号、柜号、B/L、到货日。批次号默认取发票号，可改。',
          '在<b>实收到货</b>区填写实收箱数、外箱长宽高（英寸）、毛重（磅），体积按箱数与尺寸自动算出，可手改。',
-         '输入款号并点击<b>载入款式</b>，在矩阵里按颜色 × 尺码填数量；也可用<b>粘贴导入</b>直接贴 Excel。',
+         '输入款号并点击<b>载入款式</b>，在矩阵里按颜色 × 尺码填数量；也可用<b>粘贴导入</b>导入客户 Excel。',
          '填写实际板数；装载高度默认 80 英寸，可改为 64 英寸。',
          '点击<b>建单并入库</b>，核对确认页后提交。'],
         '库存立即入账，同时生成一个来货批次，可在<b>入库 → 来货批次</b>查看。',
@@ -1651,7 +1656,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${faq('误删了单据怎么恢复？', '系统不提供回收站，删除后不能恢复。需要留存的记录请先导出，或按备份流程从服务器还原。')}
 
       <h3 class="hd-h3">数据导出与留存 <span class="hd-en">Exports and retention</span></h3>
-      <p class="hd-lede">单据与库存流水在系统内保存 5 年，不自动清理。需要留档或交给客户、财务的数据，按下表位置导出。</p>
+      <p class="hd-lede">单据与库存流水在系统内保存 3 至 5 年，期内不自动清理。需要留档或交给客户、财务的数据，按下表位置导出。</p>
       <table class="hd-tb">
         <thead><tr><th style="width:26%">导出位置</th><th style="width:30%">可导出内容</th><th>说明</th></tr></thead>
         <tbody>

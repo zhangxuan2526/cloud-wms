@@ -692,7 +692,7 @@ const PAGES = {
       <button class="btn-solid" data-act="locAdd">＋ 新增库位</button>`);
     h += filterBar([fText('Location', 'code', 'Fuzzy search', 200)], 'location');
     h += `<div style="padding:0 22px 10px;font-size:12.5px;color:#64748b">
-      库位码随便起：A-01、C区-3架-2层、COLD-01 都行；改名会把在库、流水、盘点记录一起迁过去，不会断历史。</div>`;
+      库位码可自定义，如 A-01、C-3-2、COLD-01；改名时在库、流水与盘点记录同步迁移，历史记录保持连续。</div>`;
     h += table({
       id: 'location', rows, key: 'code', select: true, selLabel: 'locations selected',
       selTools: n => `<button class="btn-ghost" data-act="printLocations">🖨 打印标签 (${n})</button>`,
@@ -833,7 +833,7 @@ Object.assign(PAGES, {
       <div class="f-item"><label>Batch Limit · CBM ≤</label><input data-b="cbm" value="20.0" style="width:90px"></div>
       <div class="f-item"><label>Priority</label><select data-b="priority"><option value="Normal">Normal</option><option value="Urgent">Urgent</option><option value="Critical">Critical</option></select></div>
       <div style="font-size:12px;color:#64748b;max-width:360px;line-height:1.5">
-        分配策略：<b style="color:#334155">先进先出 FIFO</b>（按入库时间，先到的货先走）</div>
+        发运批次：<b style="color:#334155">按批次人工指定</b>（默认取最早到货批次，可改选）</div>
       <div style="margin-left:auto;display:flex;align-items:center;gap:14px">
         <span style="font-size:12px;color:#64748b">Simulation: <b style="color:#047857">${selN} orders selected</b></span>
         <button class="btn-green" data-act="runBatch" ${selN ? '' : 'disabled style="opacity:.5"'}>Run Batching</button>
@@ -981,7 +981,7 @@ Object.assign(PAGES, {
       ['df', (r, v) => !r.arrived_to || (r.arrived_to || '') >= v],
       ['dt', (r, v) => !r.arrived_from || (r.arrived_from || '') <= v],
     ]);
-    let h = head('库存查询 <span class="mx-sub">按款 × 库位看在库量；供应商和到货日按背后的来货批次筛</span>',
+    let h = head('库存查询 <span class="mx-sub">按款与库位查看在库量；供应商与到货日按来货批次筛选</span>',
       `<button class="btn-o" data-act="export" data-kind="inventory">⬇ 导出</button>`);
     h += filterBar([
       fText('SKU / 品名', 'sku', '模糊搜索', 170),
@@ -2164,7 +2164,7 @@ Object.assign(PAGES, {
         <button class="btn-o" data-act="scanLookup">Look up</button>
       </div>`;
     if (!d) {
-      h += `<div class="empty" style="margin-top:18px">点「开始扫码」拉出摄像头，把吊牌条码横向铺满框里（框是扁长条，专门照吊牌做的）；没有摄像头就直接输条码回车。</div></div>`;
+      h += `<div class="empty" style="margin-top:18px">点击「开始扫码」调用摄像头，将吊牌条码横向置于取景框内；未接摄像头时可直接输入条码后回车查询。</div></div>`;
       return h;
     }
     const p = d.data, vs = d.variants || [], mv = d.moves || [];
