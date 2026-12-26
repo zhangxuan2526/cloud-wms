@@ -12,7 +12,7 @@ sys.path.insert(0, HERE)
 os.chdir(HERE)
 
 import trade
-from app import db as _db, now, migrate
+from app import db as _db, now, migrate, init_db
 
 XLSX = [
     "/tmp/real_docs/ESSF26137 INVOICE AND PACKING LIST-116CTNS.xlsx",
@@ -21,7 +21,7 @@ XLSX = [
 
 USER = {"username": "admin", "role": "admin", "user_id": 1}
 
-BUSINESS_TABLES = ["receipts", "carton_items", "cartons", "movements", "shipment_items", "shipments", "order_items", "orders",
+BUSINESS_TABLES = ["stock_lots", "lots", "receipts", "carton_items", "cartons", "movements", "shipment_items", "shipments", "order_items", "orders",
                    "asn_items", "asns", "vas_orders", "stock", "products", "spus",
                    "customers", "locations", "audits", "stock_snapshots", "defect_stock", "qc_records", "returns"]
 
@@ -148,6 +148,7 @@ def import_pick_ticket(conn, pt):
 
 
 def main():
+    init_db()          # 空库时先把表和演示账号建起来，再灌真实单据
     conn = _db()
     try:
         migrate(conn)

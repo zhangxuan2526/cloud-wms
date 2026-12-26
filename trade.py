@@ -896,6 +896,34 @@ def _commit_invoice(h, body, user):
                             hd.get("etd") or "", hd.get("price_term") or "", hd.get("payment_term") or "",
                             wh, hd.get("invoice_no") or ""))
         asn_id = cur.lastrowid
+        # 供应商档案 + 单据快照：档案之后改了，这张单重打还是原样
+        sup_name = (hd.get("supplier") or "").strip() or "SUPPLIER"
+        srow = conn.execute("SELECT * FROM suppliers WHERE UPPER(name)=UPPER(?)", (sup_name,)).fetchone()
+        if not srow:
+            c4 = conn.execute("""INSERT INTO suppliers(code,name,status,created_by,created_at)
+                                 VALUES(?,?,'active',?,?)""",
+                              ("SUP-%04d" % (conn.execute("SELECT COUNT(*) c FROM suppliers").fetchone()["c"] + 1),
+                               sup_name, user["username"], now()))
+            srow = conn.execute("SELECT * FROM suppliers WHERE id=?", (c4.lastrowid,)).fetchone()
+        conn.execute("""UPDATE asns SET supplier_id=?, supplier=?, supplier_name=?,
+                          supplier_contact=IFNULL(supplier_contact,?), supplier_phone=IFNULL(supplier_phone,?),
+                          supplier_address=IFNULL(supplier_address,?) WHERE id=?""",
+                     (srow["id"], srow["name"], srow["name"], srow["contact"], srow["phone"],
+                      srow["address"], asn_id))
+        # 来货批次：一张 Invoice = 一个批次，批次号默认用 Invoice 号
+        lot_no = (hd.get("invoice_no") or "").strip() or asn_no
+        lrow = conn.execute("SELECT * FROM lots WHERE no=? AND (customer_id=? OR ? IS NULL)",
+                            (lot_no, cust, cust)).fetchone()
+        if lrow:
+            lot_id = lrow["id"]
+        else:
+            c5 = conn.execute("""INSERT INTO lots(no,supplier_id,asn_id,customer_id,invoice_no,arrived_date,
+                                    container_no,origin_country,status,created_by,created_at)
+                                 VALUES(?,?,?,?,?,?,?,?,'open',?,?)""",
+                              (lot_no, srow["id"], asn_id, cust, (hd.get("invoice_no") or "") or lot_no,
+                               hd.get("etd") or now()[:10], hd.get("container") or "",
+                               hd.get("origin") or "", user["username"], now()))
+            lot_id = c5.lastrowid
         created, total = [], 0
         for ln in lines:
             code = (ln.get("style") or "").strip().upper()
@@ -960,10 +988,10 @@ def _commit_invoice(h, body, user):
                               ln.get("gw_ctn") or 0, ln.get("l") or 0, ln.get("w") or 0,
                               ln.get("h") or 0, pid))
                 conn.execute("""INSERT INTO asn_items(asn_id,product_id,expected_qty,received_qty,
-                                  line_status,shipped_qty,want_color,want_size,location)
-                                VALUES(?,?,?,?,'ok',0,?,?,?)""", (asn_id, pid, q, q, color, sz, loc))
-                move_stock(user, "inbound", sku_code, loc, q,
-                           "", "ASN " + asn_no, reference_no=asn_no, channel="asn", _conn=conn)
+                                  line_status,shipped_qty,want_color,want_size,location,lot_id)
+                                VALUES(?,?,?,?,'ok',0,?,?,?,?)""", (asn_id, pid, q, q, color, sz, loc, lot_id))
+                move_stock(user, "inbound", sku_code, loc, q, lot_no,
+                           "ASN " + asn_no, reference_no=asn_no, channel="asn", _conn=conn, lot_id=lot_id)
                 total += q
             created.append(code)
         conn.execute("UPDATE asns SET status='closed', closed_at=? WHERE id=?", (now(), asn_id))

@@ -42,6 +42,9 @@
   async function customers() { return v3get('cust', async () => (await api('/api/customers')).data || []); }
   async function locations() { return v3get('loc', async () => (await api('/api/wms/locations')).data || []); }
   async function items() { return v3get('items', async () => (await api('/api/wms/items')).data || []); }
+  async function suppliers() { return v3get('sup', async () => (await api('/api/wms/suppliers')).data || []); }
+  const supOpts = (list, selId) => ['<option value="">— 不指定 / 未建档 —</option>'].concat((list || []).map(c =>
+    `<option value="${c.id}" ${String(c.id) === String(selId) ? 'selected' : ''}>${esc(c.name)}${c.code ? ' · ' + esc(c.code) : ''}</option>`)).join('');
   async function spuOf(code) {
     const s = String(code || '').trim().toUpperCase();
     if (!s) return null;
@@ -297,7 +300,7 @@
   }
 
   async function drawBuilder() {
-    const [cs, locs, its] = await Promise.all([customers(), locations(), items()]);
+    const [cs, locs, its, sups] = await Promise.all([customers(), locations(), items(), suppliers()]);
     const mode = V3.b.mode;
     const V = V3.b.hdr || {};
     const sel = (k, dflt) => (V[k] == null ? dflt : V[k]);
@@ -321,6 +324,13 @@
            <div class="field"><span>船名</span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
            <div class="field"><span>航次</span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
            <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
+           <div class="field"><span>供应商 *</span>
+             <div class="pick-inline">
+               <select id="v3_sup">${supOpts(sups, sel('v3_sup', ''))}</select>
+               <button class="btn-dash mini" data-v3="newsup">＋ 新建</button>
+             </div></div>
+           <div class="field"><span>来货批次号 *</span>
+             <input id="v3_lotno" placeholder="默认带发票号，可改" value="${esc(sel('v3_lotno', ''))}"></div>
          </div>`;
     const headOut = `<div class="f2">
            <div class="field"><span>客户 *</span>
@@ -383,6 +393,17 @@
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
     paintMatrix(mode);
+    // 批次号默认跟着发票号走（一张 Invoice = 一个批次），人改过就不再覆盖
+    const invEl = D.getElementById('v3_inv'), lotEl = D.getElementById('v3_lotno');
+    if (mode === 'in' && invEl && lotEl) {
+      invEl.addEventListener('change', () => {
+        if (!lotEl.value.trim() || lotEl.dataset.auto === '1') {
+          lotEl.value = invEl.value.trim();
+          lotEl.dataset.auto = '1';
+        }
+      });
+      lotEl.addEventListener('input', () => { lotEl.dataset.auto = '0'; });
+    }
     ['v3_palh', 'v3_palg'].forEach(id => {
       const el = D.getElementById(id);
       if (el) el.addEventListener('change', mxSum);
@@ -475,6 +496,14 @@
     return h;
   }
 
+  /* 快捷日期区间：点一下就把「从 / 到」填好并重新筛，不用算日期 */
+  function quickBar(page) {
+    const b = (r, t) => `<button class="btn-dash mini" data-v3="quickdate" data-p="${page}" data-r="${r}">${t}</button>`;
+    return `<div class="pick-row" style="margin:-6px 0 10px">
+      <span class="mx-sub">快捷区间</span>${b('today', '今天')}${b('y1', '昨天')}${b('d7', '近 7 天')}
+      ${b('d30', '近 30 天')}${b('m', '本月')}${b('lm', '上月')}${b('y', '本年')}${b('clear', '不限')}</div>`;
+  }
+
   /* ================================================================
      页面：入库单
      ================================================================ */
@@ -487,6 +516,9 @@
       ['number', (r, v) => (r.no || '').toLowerCase().includes(v.toLowerCase()) || (r.container_no || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
       ['status', (r, v) => ((r.voided_at ? 'void' : r.status) || '') === v],
+      // 日期区间按「业务日期」算：入库看看到货日，不是建单日
+      ['df', (r, v) => String(r.arrived_date || r.created_at || '').slice(0, 10) >= v],
+      ['dt', (r, v) => String(r.arrived_date || r.created_at || '').slice(0, 10) <= v],
     ]);
     let h = head('📥 入库单 <span class="mx-sub">按到货批次建立入库单，确认后自动入账</span>',
       `${isRO() ? '' : `<button class="btn-dash" data-v3="impxls">⇪ Excel 导单</button>
@@ -495,7 +527,9 @@
       fText('单号 / 柜号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
       fSel('状态', 'status', ['- 全部 -', 'open|待入库', 'closed|已完成', 'void|已作废']),
+      fDate('到货日 从', 'df'), fDate('到', 'dt'),
     ], 'asn');
+    h += quickBar('asn');
     h += table({
       id: 'asn', rows, key: 'id',
       cols: [
@@ -588,6 +622,8 @@
       ['number', (r, v) => (r.no || '').toLowerCase().includes(v.toLowerCase()) || (r.customer_ref || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
       ['status', (r, v) => (r.status || '') === v],
+      ['df', (r, v) => String(r.created_at || '').slice(0, 10) >= v],
+      ['dt', (r, v) => String(r.created_at || '').slice(0, 10) <= v],
     ]);
     let h = head('📤 出库单 <span class="mx-sub">库存不足的行自动记为缺口；发运时在行尾点「发运」，填柜号、封条和运输方式</span>',
       `<button class="btn-ghost" data-v3="shiplog">🚚 发运记录</button>
@@ -596,7 +632,9 @@
       fText('单号 / 客户单号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
       fSel('状态', 'status', ['- 全部 -', 'created|待发运', 'partial|部分发出', 'shipped|已发完', 'cancelled|已作废']),
+      fDate('下单日 从', 'df'), fDate('到', 'dt'),
     ], 'order');
+    h += quickBar('order');
     h += table({
       id: 'order', rows, key: 'id',
       rowClass: r => (r.priority === 'critical' ? 'row-critical' : r.priority === 'urgent' ? 'row-urgent' : ''),
@@ -739,16 +777,17 @@
   async function addOrderLines(oid) {
     const r = await api('/api/wms/orders/' + oid);
     const o = r.data || {};
-    (r.items || []).forEach(i => {
-      if (!(i.remain > 0)) return;
+    for (const i of (r.items || [])) {
+      if (!(i.remain > 0)) continue;
       const k = (i.sku || '') + '#' + i.id;
-      if (V3.sh.picks.some(p => p.k === k)) return;
+      if (V3.sh.picks.some(p => p.k === k)) continue;
       V3.sh.picks.push({ k, order_id: o.id, order_no: o.no, item_id: i.id, product_id: i.product_id, sku: i.sku || i.raw_text,
-        name: i.name, color: i.color, size: i.size, remain: i.remain,
+        name: i.name, color: i.color, size: i.size, remain: i.remain, lot_id: 0, lot_no: '',
+        lots: await lotOptions(i.product_id, i.sku),
         // 默认按「未发」填，但不能超过在库；系统里没有的款（在库 0）先填 0，避免白扣一次缺口
         qty: i.product_id ? Math.min(i.remain, i.on_hand || 0) : 0,
         on_hand: i.on_hand });
-    });
+    }
     paintShipLines();
   }
 
@@ -760,20 +799,43 @@
     let tot = 0;
     ps.forEach(p => { tot += Number(p.qty) || 0; });
     let h = `<table class="lines"><thead><tr><th>出库单</th><th>SKU</th><th>品名</th><th>色 / 码</th>
-      <th class="num">未发</th><th class="num">在库</th><th class="num">本次发</th><th></th></tr></thead><tbody>`;
+      <th>批次 Lot</th><th class="num">未发</th><th class="num">在库</th><th class="num">本次发</th><th></th></tr></thead><tbody>`;
     ps.forEach((p, i) => {
+      const lotSel = (p.lots && p.lots.length)
+        ? `<select class="sh-lot" data-i="${i}" style="min-width:150px">` +
+          `<option value="0">最早的批次（系统按到货日先扣）</option>` +
+          p.lots.map(l => `<option value="${l.lot_id}" ${String(l.lot_id) === String(p.lot_id) ? 'selected' : ''}>` +
+            `${esc(l.lot_no || '未分批次')} · ${esc(l.location)} · ${num(l.qty)} 件${l.supplier ? ' · ' + esc(l.supplier) : ''}` +
+            `</option>`).join('') + `</select>`
+        : '<span class="sub">无批次</span>';
       h += `<tr><td class="mono">${esc(p.order_no)}</td><td class="mono">${esc(p.sku)}</td>
         <td>${esc(p.name || '-')}</td><td>${esc([p.color, p.size].filter(Boolean).join(' / ') || '-')}</td>
+        <td>${lotSel}</td>
         <td class="num">${num(p.remain)}</td><td class="num ${p.on_hand < p.qty ? 'warn' : ''}">${num(p.on_hand)}</td>
         <td class="num"><input type="number" min="0" class="sh-qty" data-i="${i}" value="${p.qty}" style="width:74px"></td>
         <td><button class="xmini" data-v3="delpick" data-i="${i}">✕</button></td></tr>`;
     });
-    h += `</tbody><tfoot><tr><td colspan="6">合计 ${ps.length} 行</td><td class="num">${num(tot)}</td><td></td></tr></tfoot></table>
-      <div class="mx-hint">库存不足时优先扣减可用库存，未满足部分计入未发，不影响整张发运单确认。</div>`;
+    h += `</tbody><tfoot><tr><td colspan="7">合计 ${ps.length} 行</td><td class="num">${num(tot)}</td><td></td></tr></tfoot></table>
+      <div class="mx-hint">批次由你点：默认拿最早到货的那一批；要发特定一批（例如客户指定厂）就在这里选。库存不足的部分计入未发，不影响整张发运单确认。</div>`;
     box.innerHTML = h;
     $$v('#s_lines .sh-qty').forEach(x => x.addEventListener('input', () => {
       V3.sh.picks[Number(x.dataset.i)].qty = Math.max(0, Number(x.value) || 0);
     }));
+    $$v('#s_lines .sh-lot').forEach(x => x.addEventListener('change', () => {
+      const p = V3.sh.picks[Number(x.dataset.i)];
+      p.lot_id = Number(x.value) || 0;
+      const l = (p.lots || []).find(y => String(y.lot_id) === String(p.lot_id));
+      p.lot_no = l ? l.lot_no : '';
+      if (l) p.on_hand = Number(l.qty) || 0;
+      paintShipLines();
+    }));
+  }
+
+  async function lotOptions(product_id, sku) {
+    try {
+      const q = product_id ? ('product_id=' + product_id) : ('sku=' + encodeURIComponent(sku || ''));
+      return (await api('/api/wms/stock/lots?' + q)).data || [];
+    } catch (e) { return []; }
   }
 
   /* 暴露给 ACT 用 */
@@ -782,6 +844,7 @@
     paintMatrix, paintLines, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
     drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
+    supOpts, suppliers, lotOptions,
   };
 })();
 
@@ -1151,6 +1214,184 @@ Cotton Tee	Navy	L	5"></textarea>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="custedit" data-id="${c.id}">编辑资料</button>`}`);
   }
 
+  /* ================================================================
+     供应商档案 / 来货批次 / 批次库存（办公室版 A 组）
+     ================================================================ */
+  async function pageSup() {
+    const list = (await api('/api/wms/suppliers')).data || [];
+    const q = S.q.sup || {};
+    const kw = (q.kw || '').toLowerCase();
+    const rows = (list || []).filter(c => {
+      if (q.status && (c.status || 'active') !== q.status) return false;
+      if (!kw) return true;
+      return [c.code, c.name, c.alias, c.contact, c.phone, c.country].join(' ').toLowerCase().includes(kw);
+    });
+    let h = head('🏭 供应商 <span class="mx-sub">来货的厂（供货方）在这里建档；入库建单时下拉选它，之后改档案不会改到历史单据</span>',
+      `${isRO() ? '' : `<button class="btn-solid" data-v3="supnew">＋ 新建供应商</button>`}`);
+    h += filterBar([
+      fText('名称 / 编号 / 联系人 / 电话', 'kw', '模糊搜索', 260),
+      fSel('状态', 'status', ['- 全部 -', 'active|合作中', 'inactive|已停用']),
+    ], 'sup');
+    h += table({
+      id: 'sup', rows, key: 'id',
+      cols: [
+        { t: '编号', k: 'code', render: r => `<span class="mono">${esc(r.code || '')}</span>` },
+        { t: '供应商名称', k: 'name', render: r => `<b>${esc(r.name || '')}</b>` },
+        { t: '联系人', k: 'contact', render: r => esc(r.contact || '-') },
+        { t: '电话', k: 'phone', render: r => esc(r.phone || '-') },
+        { t: '国家 / 地区', k: 'country', render: r => esc(r.country || '-') },
+        { t: '批次', k: 'lot_count', render: r => num(r.lot_count || 0) + ' 批' },
+        { t: '在库件数', k: 'in_stock', render: r => num(r.in_stock || 0) },
+        { t: '状态', k: 'status', render: r => (r.status === 'inactive'
+            ? '<span class="pill grey">已停用</span>' : '<span class="pill green">合作中</span>') },
+      ],
+      actions: r => `${isRO() ? '' : `<button class="btn-dash mini" data-v3="supedit" data-id="${r.id}">编辑</button>`}
+        <button class="chev" data-v3="supopen" data-id="${r.id}">›</button>`,
+    });
+    return h;
+  }
+
+  function openSup(row) {
+    const c = row || {};
+    const v = k => esc(c[k] || '');
+    U.openDrawer(row ? '编辑供应商' : '新建供应商', `
+      <div class="f2">
+        <div class="field"><span>供应商名称 *</span><input id="sp_name" placeholder="例如：North Peak Garment Factory" value="${v('name')}"></div>
+        <div class="field"><span>编号</span><input id="sp_code" placeholder="留空自动生成" value="${v('code')}"></div>
+        <div class="field"><span>简称 / 别名</span><input id="sp_alias" placeholder="客户习惯叫法" value="${v('alias')}"></div>
+        <div class="field"><span>联系人</span><input id="sp_contact" placeholder="张三 / Mr. Wong" value="${v('contact')}"></div>
+        <div class="field"><span>电话</span><input id="sp_phone" placeholder="+86 000 0000 0000" value="${v('phone')}"></div>
+        <div class="field"><span>邮箱</span><input id="sp_email" placeholder="name@factory.com" value="${v('email')}"></div>
+        <div class="field"><span>国家 / 地区</span><input id="sp_country" placeholder="CN / VN / HK" value="${v('country')}"></div>
+        <div class="field"><span>付款条件</span><input id="sp_pay" placeholder="T/T 30 天" value="${v('payment_term')}"></div>
+        <div class="field" style="grid-column:1/-1"><span>地址</span><input id="sp_addr" placeholder="工厂地址" value="${v('address')}"></div>
+        <div class="field"><span>状态</span><select id="sp_status">
+          <option value="active"${!row || c.status !== 'inactive' ? ' selected' : ''}>合作中</option>
+          <option value="inactive"${row && c.status === 'inactive' ? ' selected' : ''}>已停用（不影响历史单据）</option></select></div>
+        <div class="field" style="grid-column:1/-1"><span>备注</span><input id="sp_remark" placeholder="擅长品类 / 交期习惯" value="${v('remark')}"></div>
+      </div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-v3="supsave" data-id="${row ? row.id : ''}">保存</button>`);
+  }
+
+  async function pageLot() {
+    const d = (await api('/api/wms/lots')).data || [];
+    const q = S.q.lot || {};
+    const kw = (q.kw || '').toLowerCase();
+    const rows = d.filter(r => !kw || [r.no, r.invoice_no, r.container_no, r.supplier, r.customer]
+      .join(' ').toLowerCase().includes(kw));
+    let h = head('🎫 来货批次 <span class="mx-sub">一张供应商 Invoice = 一个批次；点进去能看到这批货的来龙去脉</span>',
+      `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
+    h += filterBar([fText('批次号 / 发票号 / 柜号 / 供应商', 'kw', '模糊搜索', 280)], 'lot');
+    h += table({
+      id: 'lot', rows, key: 'id',
+      cols: [
+        { t: '批次号', k: 'no', render: r => `<b class="mono">${esc(r.no || '')}</b>` },
+        { t: '供应商', k: 'supplier', render: r => esc(r.supplier || '未建档') },
+        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '发票号', k: 'invoice_no', render: r => `<span class="mono">${esc(r.invoice_no || '-')}</span>` },
+        { t: '到货日', k: 'arrived_date', render: r => esc(r.arrived_date || '-') },
+        { t: '柜号', k: 'container_no', render: r => esc(r.container_no || '-') },
+        { t: '入库单', k: 'asn_no', render: r => esc(r.asn_no || '-') },
+        { t: '已出', k: 'out_qty', render: r => num(r.out_qty || 0) },
+        { t: '在库', k: 'in_stock', render: r => `<b>${num(r.in_stock || 0)}</b>` },
+      ],
+      actions: r => `<button class="chev" data-v3="lotopen" data-id="${r.id}">›</button>`,
+    });
+    return h;
+  }
+
+  async function lotDetail(id) {
+    const r = await api('/api/wms/lots/' + id);
+    const d = r.data || {};
+    const cell = (k, v) => `<div class="field"><span>${k}</span><div class="ro-val">${esc(String(v == null || v === '' ? '-' : v))}</div></div>`;
+    let h = `<div class="f2">
+      ${cell('批次号', d.no)}${cell('供应商', d.supplier)}${cell('客户', d.customer)}
+      ${cell('发票号', d.invoice_no)}${cell('到货日', d.arrived_date)}${cell('柜号', d.container_no)}
+      ${cell('原产国', d.origin_country)}${cell('入库单', d.asn_no)}${cell('当前在库', num(d.in_stock))}
+    </div>`;
+    h += `<div class="sec-t">这批货现在还在哪 <span class="mx-sub">同款可跨多库位、多批次，这里只列属于本批次的部分</span></div>`;
+    h += (d.stock || []).length ? `<table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th><th>库位</th><th class="r">件数</th></tr></thead><tbody>
+      ${d.stock.map(x => `<tr><td class="mono">${esc(x.sku)}</td><td>${esc(x.name || '')}</td>
+        <td>${esc([x.color, x.size].filter(Boolean).join(' / '))}</td><td>${esc(x.location)}</td>
+        <td class="r">${num(x.qty)}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="mx-hint">这批货已经全部出库了。</div>';
+    h += `<div class="sec-t">已出到哪些发运单</div>`;
+    h += (d.outbound || []).length ? `<table class="mini-tb"><thead><tr><th>发运单</th><th>出库单</th><th>客户</th><th>发运日</th><th class="r">件数</th><th>状态</th></tr></thead><tbody>
+      ${d.outbound.map(x => `<tr><td class="mono">${esc(x.no)}</td><td class="mono">${esc(x.order_no || '-')}</td>
+        <td>${esc(x.customer || '-')}</td><td>${esc(x.ship_date || '-')}</td><td class="r">${num(x.qty)}</td>
+        <td>${esc(x.status || '')}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="mx-hint">还没有出货记录。</div>';
+    h += `<div class="sec-t">这批次的所有库存动作</div>`;
+    h += (d.moves || []).length ? `<table class="mini-tb"><thead><tr><th>时间</th><th>方向</th><th>SKU</th><th>库位</th><th class="r">件数</th><th>单据</th><th>经手</th></tr></thead><tbody>
+      ${d.moves.slice(0, 80).map(x => `<tr><td class="sub">${esc(String(x.created_at || '').slice(0, 16))}</td>
+        <td>${x.type === 'inbound' ? '入库' : '出库'}</td><td class="mono">${esc(x.sku)}</td>
+        <td>${esc(x.location || '')}</td><td class="r">${num(x.qty)}</td>
+        <td class="mono">${esc(x.reference_no || '-')}</td><td>${esc(x.operator || '-')}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="mx-hint">没有动作记录。</div>';
+    U.openDrawer('批次追溯 · ' + (d.no || ''), h,
+      `<button class="btn-ghost" data-act="closeDrawer">关闭</button>
+       ${d.asn_no ? `<a class="btn-o" href="/print/putaway?no=${encodeURIComponent(d.asn_no)}" target="_blank">🖨 打上架单</a>` : ''}`);
+  }
+
+  async function pageInvLot() {
+    const kw = (S.q.invlot || {}).kw || '';
+    const rows = (await api('/api/wms/inventory/by-lot?q=' + encodeURIComponent(kw))).data || [];
+    let h = head('📦 批次库存 <span class="mx-sub">同一个款来自不同批次的货分开列；出库时按批次挑货</span>',
+      `<button class="btn-o" data-v3="opening">⬆ 期初库存导入</button>
+       <button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
+    h += filterBar([fText('款号 / 批次号 / 库位', 'kw', '模糊搜索', 280)], 'invlot');
+    h += table({
+      id: 'invlot', rows, key: 'lot_id',
+      cols: [
+        { t: 'SKU', k: 'sku', render: r => `<b class="mono">${esc(r.sku || '')}</b>` },
+        { t: '品名', k: 'name', render: r => esc(r.name || '') },
+        { t: '颜色 / 尺码', k: 'color', render: r => esc([r.color, r.size].filter(Boolean).join(' / ') || '-') },
+        { t: '批次号', k: 'lot_no', render: r => (r.lot_no ? `<span class="mono">${esc(r.lot_no)}</span>` : '<span class="sub">历史/未分批次</span>') },
+        { t: '供应商', k: 'supplier', render: r => esc(r.supplier || '-') },
+        { t: '到货日', k: 'arrived_date', render: r => esc(r.arrived_date || '-') },
+        { t: '库位', k: 'location', render: r => `<span class="mono">${esc(r.location || '')}</span>` },
+        { t: '件数', k: 'qty', render: r => `<b>${num(r.qty || 0)}</b>` },
+      ],
+      actions: r => (r.lot_id ? `<button class="chev" data-v3="lotopen" data-id="${r.lot_id}">›</button>` : ''),
+    });
+    return h;
+  }
+
+  function openOpening() {
+    U.openDrawer('期初库存导入（老系统余额转进来）', `
+      <div class="mx-hint">一行一件货：<b>款号, 批次号(原 Invoice 号), 库位, 数量</b>。库位不填就落到默认库位。
+        同一批次号会归到同一个批次，重复导入会再叠加一次，导之前先核对。</div>
+      <div class="field" style="margin-top:10px"><span>客户（可选，便于按客户查批次）</span>
+        <select id="op_cust">${U.custOpts(U.V3.cache.cust || [], '')}</select></div>
+      <div class="field"><span>默认库位</span><select id="op_loc">${locOpts(U.V3.cache.loc || [], '')}</select></div>
+      <div class="field" style="margin-top:8px"><span>粘贴区</span>
+        <textarea id="op_txt" rows="10" placeholder="J1D0484J-BLK-M, ESSF26166, TBD-01, 102
+J1D0484J-BLK-L, ESSF26166, TBD-01, 102
+J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menlo,monospace"></textarea></div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-v3="openingsave">开始导入</button>`);
+  }
+
+  async function doOpening() {
+    const txt = gv('op_txt');
+    if (!txt) return toast('请先粘贴数据', 'err');
+    const lines = [];
+    txt.split(/\r?\n/).forEach(ln => {
+      if (!ln.trim()) return;
+      const p = ln.split(/[\t,]+/).map(x => x.trim());
+      if (p.length < 4) return;
+      lines.push({ sku: p[0], lot_no: p[1], location: p[2] || gv('op_loc'), qty: Number(p[3]) || 0 });
+    });
+    if (!lines.length) return toast('没有解析到有效行，格式是：款号, 批次号, 库位, 数量', 'err');
+    try {
+      const r = await api('/api/wms/stock/opening', { method: 'POST', body: {
+        customer_id: Number(gv('op_cust')) || null, location: gv('op_loc'), lines } });
+      toast(r.msg || ('已导入 ' + lines.length + ' 行'));
+      U.drop(); closeDrawer(); openPage(S.cur);
+    } catch (e) { toast(e.message, 'err'); }
+  }
+
   /* ---------------- 覆盖 PAGES ---------------- */
   PAGES.home = () => U.pageHome();
   PAGES.asn = () => U.pageAsn();
@@ -1159,6 +1400,9 @@ Cotton Tee	Navy	L	5"></textarea>
   PAGES.item = () => pageItem();
   PAGES.ship = () => pageShipList();
   PAGES.settle = () => pageSettle();
+  PAGES.sup = () => pageSup();
+  PAGES.lot = () => pageLot();
+  PAGES.invlot = () => pageInvLot();
 
   /* 出库单上的「发运记录」抽屉：把已发生的发运集中看，不必再开一个菜单 */
   async function shipLog() {
@@ -1179,10 +1423,16 @@ Cotton Tee	Navy	L	5"></textarea>
 
   async function pageShipList() {
     const d = await api('/api/wms/shipments');
-    const rows = d.data || [];
+    const q = S.q.ship || {};
+    const rows = filt(d.data || [], q, [
+      ['df', (r, v) => String(r.ship_date || r.created_at || '').slice(0, 10) >= v],
+      ['dt', (r, v) => String(r.ship_date || r.created_at || '').slice(0, 10) <= v],
+    ]);
     let h = head('🚚 发运单 <span class="mx-sub">一张发运单对应一次装车发运，可分批发运订单</span>',
       `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>
        ${isRO() ? '' : `<button class="btn-solid" data-v3="newship">＋ 新建发运单</button>`}`);
+    h += filterBar([fDate('发运日 从', 'df'), fDate('到', 'dt')], 'ship');
+    h += quickBar('ship');
     h += table({
       id: 'ship', rows, key: 'id',
       cols: [
@@ -1455,6 +1705,67 @@ Cotton Tee	Navy	L	5"></textarea>
     },
 
     /* ---- 客户主数据 ---- */
+    quickdate: (el) => {
+      const r = el.dataset.r, page = el.dataset.p;
+      const iso = d => { const x = new Date(d); return x.getFullYear() + '-' +
+        String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+      const now = new Date();
+      let df = '', dt = '';
+      if (r === 'today') { df = dt = iso(now); }
+      else if (r === 'y1') { const d = new Date(now); d.setDate(d.getDate() - 1); df = dt = iso(d); }
+      else if (r === 'd7') { const d = new Date(now); d.setDate(d.getDate() - 6); df = iso(d); dt = iso(now); }
+      else if (r === 'd30') { const d = new Date(now); d.setDate(d.getDate() - 29); df = iso(d); dt = iso(now); }
+      else if (r === 'm') { df = iso(new Date(now.getFullYear(), now.getMonth(), 1));
+        dt = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0)); }
+      else if (r === 'lm') { df = iso(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+        dt = iso(new Date(now.getFullYear(), now.getMonth(), 0)); }
+      else if (r === 'y') { df = now.getFullYear() + '-01-01'; dt = now.getFullYear() + '-12-31'; }
+      const set = (name, v) => { const x = document.querySelector('#page [data-f="' + name + '"]'); if (x) x.value = v; };
+      set('df', df); set('dt', dt);
+      S.q[page] = (typeof readFilters === 'function') ? readFilters() : (S.q[page] || {});
+      openPage(page);
+    },
+    supnew: () => openSup(null),
+    supopen: async (el) => {
+      const list = (await api('/api/wms/suppliers')).data || [];
+      const c = (list || []).find(x => String(x.id) === String(el.dataset.id));
+      if (c) openSup(c);
+    },
+    supedit: async (el) => {
+      const list = (await api('/api/wms/suppliers')).data || [];
+      openSup((list || []).find(x => String(x.id) === String(el.dataset.id)) || null);
+    },
+    supsave: async (el) => {
+      const name = gv('sp_name');
+      if (!name) return toast('供应商名称必填', 'err');
+      const body = { id: Number(el.dataset.id) || null, name, code: gv('sp_code'), alias: gv('sp_alias'),
+                     contact: gv('sp_contact'), phone: gv('sp_phone'), email: gv('sp_email'),
+                     country: gv('sp_country'), payment_term: gv('sp_pay'), address: gv('sp_addr'),
+                     status: gv('sp_status') || 'active', remark: gv('sp_remark') };
+      try {
+        await api('/api/wms/suppliers', { method: 'POST', body });
+        U.drop('sup'); closeDrawer();
+        toast(body.id ? '供应商已更新' : ('已新建供应商：' + name));
+        if (S.cur === 'sup') openPage('sup', true);
+      } catch (e) { toast(e.message || '保存失败', 'err'); }
+    },
+    // 入库建单里就地新建供应商：建完立刻选中它，不用退出当前单
+    newsup: async () => {
+      const name = (prompt('新供应商名称（来货的厂）', '') || '').trim();
+      if (!name) return;
+      try {
+        const r = await api('/api/wms/suppliers', { method: 'POST', body: { name: name } });
+        U.drop('sup');
+        const list = (await api('/api/wms/suppliers')).data || [];
+        const sel = document.getElementById('v3_sup');
+        if (sel) sel.innerHTML = U.supOpts ? U.supOpts(list, r.data.id) : sel.innerHTML;
+        toast('已建档：' + name + '（已帮你选中）');
+      } catch (e) { toast(e.message || '新建失败', 'err'); }
+    },
+    lotopen: (el) => lotDetail(el.dataset.id),
+    opening: () => openOpening(),
+    openingsave: () => doOpening(),
+
     custnew: () => openCust(null),
     custopen: (el) => custDetail(el.dataset.id),
     custedit: async (el) => {
@@ -1639,6 +1950,8 @@ Cotton Tee	Navy	L	5"></textarea>
       if (st.mode === 'in') {
         body = {
           customer_id: Number(gv('v3_cust')) || null, arrived_date: gv('v3_arrived') || U.today(),
+          supplier_id: Number(gv('v3_sup')) || null, lot_no: (gv('v3_lotno') || '').trim(),
+          invoice_no: (gv('v3_inv') || '').trim(),
           location: gv('v3_loc'), container_no: gv('v3_ctr'), bl_no: gv('v3_bl'),
           trade_mode: gv('v3_tm'), charge_usd: gv('v3_charge'), charge_note: gv('v3_chargenote'),
           remark: gv('v3_rm'),
@@ -1671,7 +1984,10 @@ Cotton Tee	Navy	L	5"></textarea>
       const sumRow = ['箱数 / 毛重 / 体积', mix.cartons + ' 箱 · ' + (Math.round(mix.gw * 10) / 10) + ' kg · ' + (Math.round(mix.m3 * 1000) / 1000) + ' m³',
                       '板数', pal + ' 板（' + (gv('v3_pal') ? '手填' : '系统建议 ' + mix.pallets) + '，' + trade.pallet_height + '″）'];
       const head2 = (st.mode === 'in'
-        ? [['客户', custName], ['到货日', body.arrived_date], ['柜号', body.container_no || '-'],
+        ? [['客户', custName],
+           ['供应商', (D.getElementById('v3_sup') || {}).selectedOptions ? D.getElementById('v3_sup').selectedOptions[0].textContent : '-'],
+           ['来货批次', body.lot_no || body.invoice_no || '（自动用单号）'],
+           ['到货日', body.arrived_date], ['柜号', body.container_no || '-'],
            ['B/L', body.bl_no || '-'], ['贸易方式', (U.TRADE_CN && U.TRADE_CN[body.trade_mode]) || body.trade_mode || '-'],
            ['仓储费 USD', body.charge_usd || '0'],
            ['发票号', trade.invoice_no || '-'], ['船名 / 航次', (trade.vessel || '-') + ' / ' + (trade.voyage || '-')],
@@ -1778,7 +2094,8 @@ Cotton Tee	Navy	L	5"></textarea>
       const byOrder = {};
       ps.forEach(p => {
         byOrder[p.order_id] = byOrder[p.order_id] || { order_id: p.order_id, items: [] };
-        byOrder[p.order_id].items.push({ item_id: p.item_id, sku: p.sku, product_id: p.product_id, qty: Number(p.qty) });
+        byOrder[p.order_id].items.push({ item_id: p.item_id, sku: p.sku, product_id: p.product_id,
+                                          qty: Number(p.qty), lot_id: Number(p.lot_id) || 0 });
       });
       try {
         const r = await api('/api/wms/shipments', { method: 'POST', body: {
@@ -1879,17 +2196,21 @@ Cotton Tee	Navy	L	5"></textarea>
   /* ---------------- 菜单：办公室版精简 ---------------- */
   MENU.length = 0;
   MENU.push(
-    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'location', t: '库位', te: 'Locations' }] },
-    { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }] },
+    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Locations' }] },
+    { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Lots' }] },
     { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }] },
-    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
+    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Lot' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
     { key: 'vas', label: '增值服务', ge: 'Value-Added', icon: '🔧', items: [{ k: 'vas', t: '换吊牌 / 换包装', te: 'Re-tag / Re-pack' }] },
     { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出任务', te: 'Export Tasks' }] },
     { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
   );
   TITLES.cust = '客户'; TITLES.cust_en = 'Customers';
+  TITLES.sup = '供应商'; TITLES.sup_en = 'Suppliers';
+  TITLES.lot = '来货批次'; TITLES.lot_en = 'Lots';
+  TITLES.invlot = '批次库存'; TITLES.invlot_en = 'Stock by Lot';
   TITLES.item = '商品'; TITLES.item_en = 'Items';
   RO_PAGES.add('cust');
+  RO_PAGES.add('sup'); RO_PAGES.add('lot'); RO_PAGES.add('invlot');
   TITLES.ship = '发运单';
   TITLES.asn = '入库单';
   TITLES.order = '出库单';

@@ -95,9 +95,13 @@ def seed():
     conn = sqlite3.connect(DB)
     try:
         conn.execute("DELETE FROM stock WHERE product_id IN (SELECT id FROM products WHERE sku LIKE 'REG-%')")
+        conn.execute("DELETE FROM stock_lots WHERE product_id IN (SELECT id FROM products WHERE sku LIKE 'REG-%')")
         conn.execute("DELETE FROM movements WHERE product_id IN (SELECT id FROM products WHERE sku LIKE 'REG-%')")
         conn.execute("DELETE FROM products WHERE sku LIKE 'REG-%'")
         conn.execute("DELETE FROM spus WHERE code LIKE 'REG-%'")
+        # 清掉上一轮跑剩的回归库位，否则「改名到新名」会被上一次的结果挡住
+        for code in ("REG-01", "REG-02", "REG-01X", "REG-02X", "REG-NEW", "REG-FRZ"):
+            conn.execute("DELETE FROM locations WHERE code=?", (code,))
         for code, desc in (("REG-01", "回归测试区"), ("REG-02", "回归测试区2"),
                            ("REG-FRZ", "冻结测试区"), ("REG-NEW", "改名目标区")):
             if not conn.execute("SELECT 1 FROM locations WHERE code=?", (code,)).fetchone():
@@ -113,6 +117,9 @@ def seed():
             qty = 10 if sku == "REG-Z" else 100
             conn.execute("""INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?, '2026-12-26 10:00:00')""",
                          (c2.lastrowid, loc, qty))
+            # 期初货挂 0 号批次（历史/未分批次），与 stock 合计保持恒等
+            conn.execute("""INSERT INTO stock_lots(product_id,location,lot_id,qty,updated_at)
+                            VALUES(?,?,0,?, '2026-12-26 10:00:00')""", (c2.lastrowid, loc, qty))
             conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,remark,channel,created_at)
                             VALUES('inbound',?,?,?,'',1,'期初','seed','2026-12-26 10:00:00')""",
                          (c2.lastrowid, loc, qty))
@@ -269,6 +276,9 @@ def main():
     conn = sqlite3.connect(DB)
     pid_a = conn.execute("SELECT id FROM products WHERE sku='REG-A'").fetchone()[0]
     conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?, '2026-12-26 10:00:00')",
+                 (pid_a, "REG-02", 7))
+    # 直接落库也要同步批次切片，否则「切片合计 = 库存合计」会被这条测试数据打破
+    conn.execute("INSERT INTO stock_lots(product_id,location,lot_id,qty) VALUES(?,?,0,?) ON CONFLICT DO NOTHING",
                  (pid_a, "REG-02", 7))
     conn.commit()
     conn.close()

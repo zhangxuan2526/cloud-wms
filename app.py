@@ -49,6 +49,13 @@ def _session_gc():
 LOW_STOCK_SQL = "s.qty < p.safety_stock"
 # SQLite 靠 BEGIN IMMEDIATE 拿写锁；Postgres 是行级 MVCC，必须显式 SELECT ... FOR UPDATE
 LOCK_SQL = " FOR UPDATE" if pgdb.ENABLED else ""
+# 导出文件落盘：不进数据库（数据量大了会把库撑爆），库里只存路径
+EXPORT_DIR = os.environ.get("WMS_EXPORT_DIR") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "exports")
+try:
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+except Exception:
+    pass
 
 # 出库分配策略：先进先出（FIFO）——按该库位最早一次入库时间排序，先到先走。
 # 换库位不再看「哪个位货多」，因为那会把老货永远压在仓里。
@@ -112,6 +119,62 @@ CREATE TABLE IF NOT EXISTS stock (
     qty INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT,
     UNIQUE (product_id, location)
+);
+-- 库存的「批次切片」：stock.qty 仍是某个款×库位的合计，这张表记这堆货各来自哪个来货批次。
+-- 两者由 move_stock 一处同步维护，任何时刻 SUM(stock_lots.qty) 必须等于 stock.qty。
+-- lot_id = 0 表示「历史库存 / 未分批次」（导入期初前的旧数据）。
+CREATE TABLE IF NOT EXISTS stock_lots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    location TEXT NOT NULL,
+    lot_id INTEGER NOT NULL DEFAULT 0,
+    qty INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    UNIQUE (product_id, location, lot_id)
+);
+-- 供应商档案：独立建档，不写自由文本；联系人/电话改了历史单据不受影响（单据里存快照）
+CREATE TABLE IF NOT EXISTS suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE,
+    name TEXT NOT NULL,
+    alias TEXT,
+    contact TEXT,
+    phone TEXT,
+    email TEXT,
+    address TEXT,
+    country TEXT,
+    payment_term TEXT,
+    status TEXT DEFAULT 'active',
+    remark TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS supplier_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    supplier_id INTEGER NOT NULL,
+    field TEXT,
+    old_value TEXT,
+    new_value TEXT,
+    changed_by TEXT,
+    changed_at TEXT NOT NULL
+);
+-- 来货批次：一张供应商 Invoice = 一个批次（已定口径）。批次号人工填，默认带 Invoice 号。
+CREATE TABLE IF NOT EXISTS lots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    no TEXT NOT NULL,
+    supplier_id INTEGER,
+    asn_id INTEGER,
+    customer_id INTEGER,
+    invoice_no TEXT,
+    arrived_date TEXT,
+    container_no TEXT,
+    origin_country TEXT,
+    status TEXT DEFAULT 'open',
+    remark TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS movements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -544,6 +607,113 @@ def migrate(conn):
         cur = conn.execute("INSERT INTO spus(code,name,category,brand,unit,created_at) VALUES(?,?,?,?,?,?)",
                            (code, r["name"], r["category"], None, r["unit"] or "件", r["created_at"] or now()))
         conn.execute("UPDATE products SET spu_id=? WHERE id=?", (cur.lastrowid, r["id"]))
+
+    # ================= 供应商与来货批次（A 组） =================
+    # 单据存供应商快照：之后改档案、改联系人，历史 Invoice 重打还是原样
+    a_c2 = _cols("asns")
+    for col, decl in [("supplier_id", "INTEGER"), ("supplier_name", "TEXT"), ("supplier_contact", "TEXT"),
+                      ("supplier_phone", "TEXT"), ("supplier_address", "TEXT")]:
+        if col not in a_c2:
+            conn.execute("ALTER TABLE asns ADD COLUMN %s %s" % (col, decl))
+    ai_c2 = _cols("asn_items")
+    if "lot_id" not in ai_c2:
+        conn.execute("ALTER TABLE asn_items ADD COLUMN lot_id INTEGER")
+    si_c2 = _cols("shipment_items")
+    if "lot_id" not in si_c2:
+        conn.execute("ALTER TABLE shipment_items ADD COLUMN lot_id INTEGER")
+    e_c = _cols("exports")
+    for col, decl in [("path", "TEXT"), ("filters", "TEXT")]:
+        if col not in e_c:
+            conn.execute("ALTER TABLE exports ADD COLUMN %s %s" % (col, decl))
+    mv_c2 = _cols("movements")
+    for col, decl in [("lot_id", "INTEGER"), ("supplier_id", "INTEGER")]:
+        if col not in mv_c2:
+            conn.execute("ALTER TABLE movements ADD COLUMN %s %s" % (col, decl))
+
+    # 老数据回填：库里已有的库存全部挂到「历史库存」批次（lot_id=0），数量不变。
+    # 之后 stock.qty 恒等于该款×库位所有批次之和，一致性校验以这个为准。
+    missing = conn.execute("""SELECT s.product_id, s.location, s.qty FROM stock s
+                              WHERE s.qty <> 0 AND NOT EXISTS (
+                                  SELECT 1 FROM stock_lots l
+                                  WHERE l.product_id=s.product_id AND l.location=s.location
+                                    AND l.lot_id=0)""").fetchall()
+    for r in missing:
+        covered = conn.execute("""SELECT IFNULL(SUM(qty),0) q FROM stock_lots
+                                  WHERE product_id=? AND location=?""",
+                               (r["product_id"], r["location"])).fetchone()["q"]
+        gap = int(r["qty"] or 0) - int(covered or 0)
+        if gap != 0:
+            conn.execute("""INSERT INTO stock_lots(product_id,location,lot_id,qty,updated_at)
+                            VALUES(?,?,0,?,?)""", (r["product_id"], r["location"], gap, now()))
+    # 供应商名字：老 asns 上的自由文本，能对上档案的就挂上 id（对不上就留在快照字段里）
+    if conn.execute("SELECT COUNT(*) c FROM suppliers").fetchone()["c"] == 0:
+        names = conn.execute("""SELECT DISTINCT supplier FROM asns
+                                WHERE supplier IS NOT NULL AND TRIM(supplier) <> ''""").fetchall()
+        for i, r in enumerate(names, 1):
+            conn.execute("""INSERT INTO suppliers(code,name,status,remark,created_at,created_by)
+                            VALUES(?,?,'active',?,?,?)""",
+                         ("SUP-%04d" % i, r["supplier"].strip(), "由历史入库单自动建档", now(), "system"))
+    for r in conn.execute("""SELECT id, supplier FROM asns
+                             WHERE supplier_id IS NULL AND supplier IS NOT NULL
+                               AND TRIM(supplier) <> ''""").fetchall():
+        s = conn.execute("SELECT * FROM suppliers WHERE name=?", (r["supplier"].strip(),)).fetchone()
+        if s:
+            conn.execute("""UPDATE asns SET supplier_id=?, supplier_name=IFNULL(supplier_name,?),
+                                     supplier_contact=IFNULL(supplier_contact,?),
+                                     supplier_phone=IFNULL(supplier_phone,?),
+                                     supplier_address=IFNULL(supplier_address,?)
+                            WHERE id=?""",
+                         (s["id"], s["name"], s["contact"], s["phone"], s["address"], r["id"]))
+    # 老入库单没有批次：给每张有货的入库单补一个「历史批次」，号用入库单号，便于追溯页能用
+    for r in conn.execute("""SELECT a.id, a.no, a.customer_id, a.supplier_id, a.arrived_date,
+                                    IFNULL(a.eta,'') eta, IFNULL(a.container_no,'') cno,
+                                    IFNULL(a.origin_country,'') oc
+                             FROM asns a
+                             WHERE NOT EXISTS (SELECT 1 FROM lots l WHERE l.asn_id=a.id)
+                               AND EXISTS (SELECT 1 FROM asn_items i WHERE i.asn_id=a.id)""").fetchall():
+        conn.execute("""INSERT INTO lots(no,supplier_id,asn_id,customer_id,invoice_no,arrived_date,
+                                    container_no,origin_country,status,remark,created_by,created_at)
+                        VALUES(?,?,?,?,?,?,?,?,'open',?,?,?)""",
+                     (r["no"], r["supplier_id"], r["id"], r["customer_id"], r["no"],
+                      r["arrived_date"] or r["eta"], r["cno"], r["oc"], "历史单据自动补批次",
+                      "system", now()))
+    # 批次明细行：老单据的行挂到自己单据的批次上
+    for r in conn.execute("""SELECT i.id, l.id lid FROM asn_items i JOIN lots l ON l.asn_id=i.asn_id
+                             WHERE i.lot_id IS NULL""").fetchall():
+        conn.execute("UPDATE asn_items SET lot_id=? WHERE id=?", (r["lid"], r["id"]))
+
+    # ---- 索引补齐（J1）：单号 / 客户 / 供应商 / 批次 / 日期 / 款号 / 库位 / 状态 ----
+    for sql in (
+        "CREATE INDEX IF NOT EXISTS ix_stock_prod ON stock(product_id)",
+        "CREATE INDEX IF NOT EXISTS ix_stock_loc ON stock(location)",
+        "CREATE INDEX IF NOT EXISTS ix_stocklots_lot ON stock_lots(lot_id)",
+        "CREATE INDEX IF NOT EXISTS ix_stocklots_prod ON stock_lots(product_id, location)",
+        "CREATE INDEX IF NOT EXISTS ix_mv_product ON movements(product_id)",
+        "CREATE INDEX IF NOT EXISTS ix_mv_lot ON movements(lot_id)",
+        "CREATE INDEX IF NOT EXISTS ix_mv_ref ON movements(reference_no)",
+        "CREATE INDEX IF NOT EXISTS ix_mv_type_time ON movements(type, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_lots_no ON lots(no)",
+        "CREATE INDEX IF NOT EXISTS ix_lots_asn ON lots(asn_id)",
+        "CREATE INDEX IF NOT EXISTS ix_lots_sup ON lots(supplier_id)",
+        "CREATE INDEX IF NOT EXISTS ix_lots_cust ON lots(customer_id)",
+        "CREATE INDEX IF NOT EXISTS ix_sup_code ON suppliers(code)",
+        "CREATE INDEX IF NOT EXISTS ix_sup_name ON suppliers(name)",
+        "CREATE INDEX IF NOT EXISTS ix_asn_cust ON asns(customer_id, arrived_date)",
+        "CREATE INDEX IF NOT EXISTS ix_asn_sup ON asns(supplier_id)",
+        "CREATE INDEX IF NOT EXISTS ix_asn_inv ON asns(invoice_no)",
+        "CREATE INDEX IF NOT EXISTS ix_oi_order ON order_items(order_id)",
+        "CREATE INDEX IF NOT EXISTS ix_oi_product ON order_items(product_id)",
+        "CREATE INDEX IF NOT EXISTS ix_orders_cust ON orders(customer_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_orders_status ON orders(status)",
+        "CREATE INDEX IF NOT EXISTS ix_orders_sfpo ON orders(sf_po)",
+        "CREATE INDEX IF NOT EXISTS ix_shipments_cust ON shipments(customer_id, ship_date)",
+        "CREATE INDEX IF NOT EXISTS ix_shipitems_product ON shipment_items(product_id)",
+    ):
+        try:
+            conn.execute(sql)
+        except Exception:
+            pass
+
     trade.migrate(conn)
 
 
@@ -903,6 +1073,19 @@ MSG = {
         "ship_over_remain": "这行只能再发 {remain} 件（总数 {qty}，已发 {shipped}），请把数量改小",
         "ship_cancel_only_draft": "只有草稿发运单能取消；已确认的请用「补发」或冲销处理",
         "ship_no_stock": "这张发运单一件库存都取不到（全部不足），请先补货或改小数量再确认",
+        "lot_insufficient": "{name} 在库位 {loc} 的批次 {lot} 只剩 {have} {unit}，发不了 {want}，请改批次或改小数量",
+        "lot_split_broken": "{name} 在库位 {loc} 合计数量够，但批次明细缺口 {gap} {unit}，账已不一致，请先做一次盘点校正",
+        "lot_required": "请填批次号",
+        "lot_dup": "这个客户的批次号 {no} 已存在，请换一个号",
+        "supplier_required": "请选择供应商，或就地新建一个",
+        "supplier_dup": "供应商名称 {name} 已存在，请直接选用或改个名字",
+        "supplier_saved": "供应商已保存",
+        "supplier_missing": "找不到这个供应商",
+        "lot_created": "已建批次 {no}",
+        "lot_missing": "找不到这个批次",
+        "opening_imported": "期初库存导入完成：{n} 行，共 {qty} 件",
+        "opening_empty": "期初库存没有可导入的行",
+        "opening_lot_hint": "期初库存的行需要填批次号（没有就填原 Invoice 号）",
         "order_line_missing": "订单行已不存在（可能被改动），请刷新后重新选择",
         "ship_empty": "这张发运单没有可发的数量",
         "ship_cancelled": "发运单 {no} 已取消",
@@ -1043,6 +1226,19 @@ MSG = {
         "ship_over_remain": "Only {remain} pcs remain shippable on this line (ordered {qty}, shipped {shipped}). Please reduce the quantity.",
         "ship_cancel_only_draft": "Only draft shipments can be cancelled; for a confirmed one, ship the remainder or reverse it",
         "ship_no_stock": "No stock could be taken for this shipment at all; top up the stock or reduce the quantity, then confirm again",
+        "lot_insufficient": "Lot {lot} of {name} at {loc} has only {have} {unit}; cannot ship {want}. Pick another lot or reduce the quantity.",
+        "lot_split_broken": "{name} at {loc} has enough total quantity, but the lot detail is short by {gap} {unit}. Stock records are out of sync — run a stocktake first.",
+        "lot_required": "Lot number is required",
+        "lot_dup": "Lot number {no} already exists for this customer; use a different one",
+        "supplier_required": "Choose a supplier, or create one on the spot",
+        "supplier_dup": "Supplier {name} already exists; pick it or use another name",
+        "supplier_saved": "Supplier saved",
+        "supplier_missing": "Supplier not found",
+        "lot_created": "Lot {no} created",
+        "lot_missing": "Lot not found",
+        "opening_imported": "Opening stock imported: {n} rows, {qty} pcs in total",
+        "opening_empty": "No opening-stock rows to import",
+        "opening_lot_hint": "Each opening-stock row needs a lot number (use the original invoice number if there is none)",
         "order_line_missing": "The order line no longer exists (it may have changed); refresh and pick again",
         "mode_required": "Transport mode is required",
         "ship_date_required": "Ship date is required",
@@ -1154,11 +1350,16 @@ def auto_location(sku, mtype):
 
 
 def move_stock(user, mtype, sku, location, qty, batch="", remark="",
-               reference_no=None, channel="warehouse", courier="", tracking_no="", _conn=None):
-    """入库/出库统一入口：写入流水 + 更新库存。
+               reference_no=None, channel="warehouse", courier="", tracking_no="", _conn=None,
+               lot_id=None):
+    """入库/出库统一入口：写入流水 + 更新库存（含批次切片）。
 
     传入 _conn 时复用调用方的事务（装车、订单发运这类批量动作必须整体成功或整体回滚），
     由调用方负责 commit / rollback。
+
+    lot_id：来货批次。入库时指定批次，这堆货就记在该批次名下；出库时指定批次只扣该批次，
+    不指定（None）就按到货日先后从最早批次扣——系统仍不做自动配批，这只是没点批次时的兜底。
+    stock.qty 是款×库位的合计，stock_lots 是它的批次拆分，两者在这里一并改，恒等。
     """
     if mtype not in ("inbound", "outbound"):
         raise BizError("type_error")
@@ -1218,26 +1419,141 @@ def move_stock(user, mtype, sku, location, qty, batch="", remark="",
             conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?,?)",
                          (p["id"], location, new_qty, now()))
 
+        # ---------------- 批次切片：与合计同步增删 ----------------
+        # 先对齐一次：stock.qty 是权威值，切片少了/多了的差额归到 0 号「历史/未分批次」。
+        # （老数据、外部脚本直接写 stock 时会出现这种差额，不能让一笔正常出入库因此失败）
+        _cv = conn.execute("""SELECT IFNULL(SUM(qty),0) q FROM stock_lots
+                              WHERE product_id=? AND location=?""",
+                           (p["id"], location)).fetchone()
+        covered = int(_cv["q"]) if _cv else 0
+        gap = int(current) - int(covered)
+        if gap:
+            conn.execute("""INSERT INTO stock_lots(product_id,location,lot_id,qty,updated_at)
+                            VALUES(?,?,0,?,?)
+                            ON CONFLICT (product_id, location, lot_id) DO NOTHING""",
+                         (p["id"], location, 0, now()))
+            conn.execute("""UPDATE stock_lots SET qty=qty+?, updated_at=?
+                            WHERE product_id=? AND location=? AND lot_id=0""",
+                         (gap, now(), p["id"], location))
+        # lot_id=None 的入库记到 0 号批次（历史/未分批次库存），出库按最早批次先扣。
+        cur_lot = int(lot_id) if lot_id not in (None, "", 0, "0") else 0
+        if mtype == "inbound":
+            conn.execute("""INSERT INTO stock_lots(product_id,location,lot_id,qty,updated_at)
+                            VALUES(?,?,?,?,?)
+                            ON CONFLICT (product_id, location, lot_id) DO NOTHING""",
+                         (p["id"], location, cur_lot, 0, now()))
+            conn.execute("""UPDATE stock_lots SET qty=qty+?, updated_at=?
+                            WHERE product_id=? AND location=? AND lot_id=?""",
+                         (qty, now(), p["id"], location, cur_lot))
+            used_lot = cur_lot
+        else:
+            # 出库：指定批次只动这一批；未指定就按最早批次依次扣
+            if lot_id not in (None, "", 0, "0"):
+                sl = conn.execute("""SELECT qty FROM stock_lots
+                                     WHERE product_id=? AND location=? AND lot_id=?""",
+                                  (p["id"], location, cur_lot)).fetchone()
+                have = int(sl["qty"]) if sl else 0
+                if have < qty:
+                    _abort()
+                    lot_no = (conn.execute("SELECT no FROM lots WHERE id=?",
+                                           (cur_lot,)).fetchone() or {"no": ""})["no"]
+                    raise BizError("lot_insufficient", name=p["name"], lot=lot_no or str(cur_lot),
+                                   loc=location, have=have, want=qty, unit=p["unit"])
+                conn.execute("""UPDATE stock_lots SET qty=qty-?, updated_at=?
+                                WHERE product_id=? AND location=? AND lot_id=?""",
+                             (qty, now(), p["id"], location, cur_lot))
+                used_lot = cur_lot
+            else:
+                left = qty
+                used_lot = 0
+                rows = conn.execute("""SELECT sl.id, sl.lot_id, sl.qty FROM stock_lots sl
+                                       LEFT JOIN lots l ON l.id=sl.lot_id
+                                       WHERE sl.product_id=? AND sl.location=? AND sl.qty>0
+                                       ORDER BY IFNULL(l.arrived_date,'9999') , sl.lot_id""",
+                                    (p["id"], location)).fetchall()
+                for r2 in rows:
+                    if left <= 0:
+                        break
+                    take = min(left, int(r2["qty"]))
+                    conn.execute("UPDATE stock_lots SET qty=qty-?, updated_at=? WHERE id=?",
+                                 (take, now(), r2["id"]))
+                    left -= take
+                    if used_lot == 0:
+                        used_lot = int(r2["lot_id"])
+                if left > 0:
+                    # 合计够但切片不够：说明切片与合计已经不一致，宁可报错也不写坏账
+                    _abort()
+                    raise BizError("lot_split_broken", name=p["name"], loc=location,
+                                   gap=left, unit=p["unit"])
+
         # 快递信息只允许管理员填写；非管理员传了也丢掉
         if user["role"] != "admin":
             courier, tracking_no = "", ""
+        sup_id = None
+        if used_lot:
+            lr = conn.execute("SELECT supplier_id FROM lots WHERE id=?", (used_lot,)).fetchone()
+            sup_id = lr["supplier_id"] if lr else None
         conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
-                        reference_no,remark,channel,created_at,courier,tracking_no)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        reference_no,remark,channel,created_at,courier,tracking_no,lot_id,supplier_id)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                      (mtype, p["id"], location, qty, batch, user["user_id"], reference_no, remark,
-                      channel, now(), courier or None, tracking_no or None))
+                      channel, now(), courier or None, tracking_no or None, used_lot, sup_id))
         if own_tx:
             conn.execute("COMMIT")
         return {"sku": p["sku"], "name": p["name"], "location": location,
-                "before": current, "after": new_qty, "qty": qty, "type": mtype}
+                "before": current, "after": new_qty, "qty": qty, "type": mtype,
+                "lot_id": used_lot}
     except BizError:
         raise
     except Exception as e:
         _abort()
+        traceback.print_exc()
         raise BizError("stock_fail", err=e)
     finally:
         if own_tx:
             conn.close()
+
+
+def apply_stock_delta(conn, product_id, location, delta, remark=""):
+    """把「直接改库存」的动作同步到批次切片上（盘点调账、库位核对这类走这里）。
+
+    规则：盈余记到该款×库位现有量最大的批次（没有就记 0 号「历史/未分批次」）；
+    亏损先扣最早批次，扣不干净的余数留在 0 号批次上（可为负，用来提示「这批货没批次归属」）。
+    目的只有一个：SUM(stock_lots.qty) 永远等于 stock.qty。
+    """
+    delta = int(delta or 0)
+    if not delta:
+        return 0
+    if delta > 0:
+        r = conn.execute("""SELECT lot_id FROM stock_lots WHERE product_id=? AND location=?
+                            ORDER BY qty DESC, lot_id LIMIT 1""", (product_id, location)).fetchone()
+        lot_id = int(r["lot_id"]) if r else 0
+        conn.execute("""INSERT INTO stock_lots(product_id,location,lot_id,qty,updated_at)
+                        VALUES(?,?,?,?,?) ON CONFLICT (product_id, location, lot_id) DO NOTHING""",
+                     (product_id, location, lot_id, 0, now()))
+        conn.execute("""UPDATE stock_lots SET qty=qty+?, updated_at=?
+                        WHERE product_id=? AND location=? AND lot_id=?""",
+                     (delta, now(), product_id, location, lot_id))
+        return delta
+    left = -delta
+    for r in conn.execute("""SELECT sl.id, sl.qty FROM stock_lots sl
+                             LEFT JOIN lots l ON l.id=sl.lot_id
+                             WHERE sl.product_id=? AND sl.location=? AND sl.qty>0
+                             ORDER BY IFNULL(l.arrived_date,'9999'), sl.lot_id""",
+                          (product_id, location)).fetchall():
+        if left <= 0:
+            break
+        take = min(left, int(r["qty"]))
+        conn.execute("UPDATE stock_lots SET qty=qty-?, updated_at=? WHERE id=?", (take, now(), r["id"]))
+        left -= take
+    if left > 0:
+        conn.execute("""INSERT INTO stock_lots(product_id,location,lot_id,qty,updated_at)
+                        VALUES(?,?,0,?,?) ON CONFLICT (product_id, location, lot_id) DO NOTHING""",
+                     (product_id, location, -left, now()))
+        conn.execute("""UPDATE stock_lots SET qty=qty-?, updated_at=?
+                        WHERE product_id=? AND location=? AND lot_id=0""",
+                     (left, now(), product_id, location))
+    return delta
 
 
 def take_snapshot(conn, day=None):
@@ -2001,11 +2317,36 @@ class Handler(BaseHTTPRequestHandler):
                                   "color": r["color"], "size": r["size"],
                                   "qty": r["qty"], "shipped": r["shipped"],
                                   "remain": max(0, (r["qty"] or 0) - (r["shipped"] or 0)),
-                                  "remark": r["remark"]})
+                                  "remark": r["remark"],
+                                  "lot_no": "", "supplier": ""})
+                # 批次与供应商：只取「确实发过货」的那几批，按款号汇总（一单可跨多批次）
+                lot_map = {}
+                for r in conn.execute("""SELECT si.product_id, IFNULL(l.no,'') lot_no,
+                                                IFNULL(sup.name,'') supplier
+                                         FROM shipment_items si
+                                         LEFT JOIN lots l ON l.id=si.lot_id
+                                         LEFT JOIN suppliers sup ON sup.id=l.supplier_id
+                                         WHERE si.order_id=? AND IFNULL(si.shipped_qty,0)>0""", (o["id"],)).fetchall():
+                    d = lot_map.setdefault(int(r["product_id"]),
+                                           {"lot": [], "sup": []})
+                    if r["lot_no"] and r["lot_no"] not in d["lot"]:
+                        d["lot"].append(r["lot_no"])
+                    if r["supplier"] and r["supplier"] not in d["sup"]:
+                        d["sup"].append(r["supplier"])
+                for it in items:
+                    pr = conn.execute("SELECT id FROM products WHERE sku=?", (it["sku"],)).fetchone()
+                    if not pr:
+                        continue
+                    d = lot_map.get(int(pr["id"]))
+                    if d:
+                        it["lot_no"] = ", ".join(d["lot"])
+                        it["supplier"] = ", ".join(d["sup"])
                 info = {k: _v(o, k) for k in ("no", "customer_ref", "created_at", "due_date", "dest_country",
                                               "incoterm", "status", "ship_date", "remark")}
                 info["customer"] = c["name"] if c else ""
                 info["status"] = self._order_status_map(info.get("status") or "")
+                sups = sorted({x["supplier"] for x in items if x["supplier"]})
+                info["supplier"] = " / ".join(sups)
                 self.send_html(prints.order_sheet(info, items))
                 return True
 
@@ -2022,14 +2363,18 @@ class Handler(BaseHTTPRequestHandler):
                 done = (s["status"] or "") in ("confirmed", "partial")
                 items = [{"order_no": r["order_no"], "sku": r["sku"], "name": r["name"],
                           "color": r["color"], "size": r["size"],
+                          "lot_no": r["lot_no"], "supplier": r["supplier"],
                           "qty": (r["shipped_qty"] or 0) if done else (r["qty"] or 0),
                           "plan": r["qty"] or 0}
                          for r in conn.execute("""SELECT si.sku, si.qty, si.shipped_qty, IFNULL(o.no,'') order_no,
                                                          IFNULL(p.name,'') name, IFNULL(p.color,'') color,
-                                                         IFNULL(p.size,'') size
+                                                         IFNULL(p.size,'') size,
+                                                         IFNULL(l.no,'') lot_no, IFNULL(sup.name,'') supplier
                                                   FROM shipment_items si
                                                   LEFT JOIN orders o ON o.id=si.order_id
                                                   LEFT JOIN products p ON p.id=si.product_id
+                                                  LEFT JOIN lots l ON l.id=si.lot_id
+                                                  LEFT JOIN suppliers sup ON sup.id=l.supplier_id
                                                   WHERE si.shipment_id=? ORDER BY o.no, si.sku""", (s["id"],)).fetchall()]
                 info = {k: _v(s, k) for k in ("no", "ship_date", "mode", "carrier", "doc_no", "container_no",
                                               "seal_no", "vessel_voyage", "flight_no", "plate_no", "driver",
@@ -2050,15 +2395,19 @@ class Handler(BaseHTTPRequestHandler):
                     return True
                 c = conn.execute("SELECT name FROM customers WHERE id=?", (_v(a, "customer_id") or -1,)).fetchone()
                 items = [{"sku": r["sku"], "name": r["name"], "color": r["color"], "size": r["size"],
-                          "qty": r["received_qty"], "location": r["location"], "remark": r["remark"]}
+                          "qty": r["received_qty"], "location": r["location"], "remark": r["remark"],
+                          "lot_no": r["lot_no"]}
                          for r in conn.execute("""SELECT i.received_qty, IFNULL(i.location,'') location,
                                                          IFNULL(i.remark,'') remark, p.sku, p.name,
-                                                         IFNULL(p.color,'') color, IFNULL(p.size,'') size
+                                                         IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                                                         IFNULL(l.no,'') lot_no
                                                   FROM asn_items i JOIN products p ON p.id=i.product_id
+                                                  LEFT JOIN lots l ON l.id=i.lot_id
                                                   WHERE i.asn_id=? AND IFNULL(i.line_status,'ok')='ok'
                                                   ORDER BY p.sku""", (a["id"],)).fetchall()]
                 info = {k: _v(a, k) for k in ("no", "arrived_date", "supplier", "container_no",
                                               "bl_no", "trade_mode")}
+                info["supplier"] = _v(a, "supplier_name") or _v(a, "supplier")
                 info["customer"] = c["name"] if c else ""
                 self.send_html(prints.putaway_sheet(info, items))
                 return True
@@ -2658,8 +3007,11 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     if it["diff"] == 0:
                         continue
+                    before = int(it["system_qty"] or 0)
                     conn.execute("UPDATE stock SET qty=?, updated_at=? WHERE product_id=? AND location=?",
                                  (it["counted_qty"], now(), it["product_id"], it["location"]))
+                    apply_stock_delta(conn, it["product_id"], it["location"],
+                                      int(it["counted_qty"]) - before)
                     conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,reference_no,remark,channel,created_at)
                                     VALUES('adjust',?,?,?,?,?,?,?,?,?)""",
                                  (it["product_id"], it["location"], int(it["diff"]), "stocktake",
@@ -3342,6 +3694,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 else:
                     conn.execute("INSERT INTO stock(product_id,location,qty,updated_at) VALUES(?,?,?,?)",
                                  (p["id"], loc, qty, now()))
+                apply_stock_delta(conn, p["id"], loc, diff)
                 conn.execute("""INSERT INTO movements(type,product_id,location,qty,batch,operator_id,
                                 reference_no,remark,channel,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                              ("adjust", p["id"], loc, diff, "", user["user_id"], "STOCKTAKE",
@@ -4223,6 +4576,137 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     ORDER BY l.id DESC""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
+            if path == "/api/wms/suppliers":
+                q = (qs.get("q") or [""])[0].strip()
+                st = (qs.get("status") or [""])[0].strip()
+                sql = """SELECT s.*,
+                          (SELECT COUNT(*) FROM lots l WHERE l.supplier_id=s.id) lot_count,
+                          (SELECT IFNULL(SUM(sl.qty),0) FROM stock_lots sl
+                             JOIN lots l2 ON l2.id=sl.lot_id WHERE l2.supplier_id=s.id) in_stock,
+                          (SELECT COUNT(*) FROM asns a WHERE a.supplier_id=s.id) asn_count
+                         FROM suppliers s WHERE 1=1"""
+                args = []
+                if q:
+                    sql += (" AND (s.name LIKE ? OR IFNULL(s.code,'') LIKE ? OR IFNULL(s.alias,'') LIKE ?"
+                            " OR IFNULL(s.contact,'') LIKE ?)")
+                    args = ["%%%s%%" % q] * 4
+                if st:
+                    sql += " AND s.status=?"
+                    args.append(st)
+                sql += " ORDER BY s.status, s.name"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            if path == "/api/wms/lots":
+                q = (qs.get("q") or [""])[0].strip()
+                sid = (qs.get("supplier_id") or [""])[0].strip()
+                cid = (qs.get("customer_id") or [""])[0].strip()
+                sql = """SELECT l.*, IFNULL(s.name,'') supplier, IFNULL(c.name,'') customer,
+                          IFNULL(a.no,'') asn_no,
+                          (SELECT IFNULL(SUM(sl.qty),0) FROM stock_lots sl WHERE sl.lot_id=l.id) in_stock,
+                          (SELECT IFNULL(SUM(m.qty),0) FROM movements m
+                             WHERE m.lot_id=l.id AND m.type='outbound') out_qty
+                         FROM lots l
+                         LEFT JOIN suppliers s ON s.id=l.supplier_id
+                         LEFT JOIN customers c ON c.id=l.customer_id
+                         LEFT JOIN asns a ON a.id=l.asn_id
+                         WHERE 1=1"""
+                args = []
+                if q:
+                    sql += (" AND (l.no LIKE ? OR IFNULL(l.invoice_no,'') LIKE ?"
+                            " OR IFNULL(l.container_no,'') LIKE ? OR IFNULL(s.name,'') LIKE ?)")
+                    args = ["%%%s%%" % q] * 4
+                if sid:
+                    sql += " AND l.supplier_id=?"
+                    args.append(int(sid))
+                if cid:
+                    sql += " AND l.customer_id=?"
+                    args.append(int(cid))
+                sql += " ORDER BY IFNULL(l.arrived_date,'') DESC, l.id DESC LIMIT 500"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            m = re.match(r"^/api/wms/lots/(\d+)$", path)
+            if m:
+                lid = int(m.group(1))
+                lot = conn.execute("""SELECT l.*, IFNULL(s.name,'') supplier,
+                                             IFNULL(s.contact,'') supplier_contact,
+                                             IFNULL(c.name,'') customer, IFNULL(a.no,'') asn_no,
+                                             IFNULL(a.invoice_no,'') asn_invoice
+                                      FROM lots l
+                                      LEFT JOIN suppliers s ON s.id=l.supplier_id
+                                      LEFT JOIN customers c ON c.id=l.customer_id
+                                      LEFT JOIN asns a ON a.id=l.asn_id
+                                      WHERE l.id=?""", (lid,)).fetchone()
+                if not lot:
+                    raise BizError("lot_missing")
+                d = dict(lot)
+                d["lines"] = [dict(r) for r in conn.execute("""
+                    SELECT p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                           i.expected_qty, i.received_qty, IFNULL(i.shipped_qty,0) shipped_qty,
+                           IFNULL(i.line_status,'ok') line_status, IFNULL(i.location,'') location
+                    FROM asn_items i JOIN products p ON p.id=i.product_id
+                    WHERE i.lot_id=? ORDER BY p.sku""", (lid,))]
+                d["stock"] = [dict(r) for r in conn.execute("""
+                    SELECT p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                           sl.location, sl.qty
+                    FROM stock_lots sl JOIN products p ON p.id=sl.product_id
+                    WHERE sl.lot_id=? AND sl.qty<>0 ORDER BY p.sku, sl.location""", (lid,))]
+                d["moves"] = [dict(r) for r in conn.execute("""
+                    SELECT m.created_at, m.type, m.qty, m.location, IFNULL(m.reference_no,'') reference_no,
+                           IFNULL(m.remark,'') remark, p.sku, IFNULL(u.name,'') operator
+                    FROM movements m JOIN products p ON p.id=m.product_id
+                    LEFT JOIN users u ON u.id=m.operator_id
+                    WHERE m.lot_id=? ORDER BY m.id DESC LIMIT 300""", (lid,))]
+                d["outbound"] = [dict(r) for r in conn.execute("""
+                    SELECT sh.no, sh.ship_date, sh.status, IFNULL(o.no,'') order_no, IFNULL(c.name,'') customer,
+                           IFNULL(SUM(si.shipped_qty),0) qty
+                    FROM shipment_items si
+                    JOIN shipments sh ON sh.id=si.shipment_id
+                    LEFT JOIN orders o ON o.id=si.order_id
+                    LEFT JOIN customers c ON c.id=sh.customer_id
+                    WHERE si.lot_id=?
+                    GROUP BY sh.id, sh.no, sh.ship_date, sh.status, o.no, c.name
+                    ORDER BY sh.id DESC""", (lid,))]
+                d["in_stock"] = sum(int(x["qty"] or 0) for x in d["stock"])
+                return self.send_json({"ok": True, "data": d}) or True
+
+            if path == "/api/wms/stock/lots":
+                sku = (qs.get("sku") or [""])[0].strip()
+                pid = (qs.get("product_id") or [""])[0].strip()
+                if not sku and not pid:
+                    return self.send_json({"ok": True, "data": []}) or True
+                if pid:
+                    where, args = "sl.product_id=?", [int(pid)]
+                else:
+                    where, args = "p.sku=?", [sku]
+                rows = conn.execute("""
+                    SELECT sl.lot_id, sl.location, sl.qty, p.sku, p.name,
+                           IFNULL(l.no,'') lot_no, IFNULL(l.invoice_no,'') invoice_no,
+                           IFNULL(l.arrived_date,'') arrived_date, IFNULL(s.name,'') supplier
+                    FROM stock_lots sl JOIN products p ON p.id=sl.product_id
+                    LEFT JOIN lots l ON l.id=sl.lot_id
+                    LEFT JOIN suppliers s ON s.id=l.supplier_id
+                    WHERE %s AND sl.qty>0
+                    ORDER BY IFNULL(l.arrived_date,'9999'), sl.lot_id, sl.location""" % where, args).fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+
+            if path == "/api/wms/inventory/by-lot":
+                q = (qs.get("q") or [""])[0].strip()
+                sql = """SELECT p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                           sl.lot_id, IFNULL(l.no,'') lot_no, IFNULL(l.invoice_no,'') invoice_no,
+                           IFNULL(l.arrived_date,'') arrived_date, IFNULL(s.name,'') supplier,
+                           IFNULL(c.name,'') customer, sl.location, sl.qty
+                         FROM stock_lots sl JOIN products p ON p.id=sl.product_id AND p.status='active'
+                         LEFT JOIN lots l ON l.id=sl.lot_id
+                         LEFT JOIN suppliers s ON s.id=l.supplier_id
+                         LEFT JOIN customers c ON c.id=l.customer_id
+                         WHERE sl.qty>0"""
+                args = []
+                if q:
+                    sql += " AND (p.sku LIKE ? OR IFNULL(l.no,'') LIKE ? OR sl.location LIKE ?)"
+                    args = ["%%%s%%" % q] * 3
+                sql += " ORDER BY p.sku, IFNULL(l.arrived_date,'9999'), sl.location LIMIT 2000"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
             if path == "/api/wms/inventory":
                 q = (qs.get("q") or [""])[0].strip()
                 sql = """SELECT p.sku, p.name, p.color, p.size, IFNULL(c.name,'') customer,
@@ -4285,7 +4769,13 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 e = conn.execute("SELECT * FROM exports WHERE id=?", (int(m.group(1)),)).fetchone()
                 if not e:
                     return self.send_error(404)
-                data = e["content"].encode("utf-8-sig") if e["content"] else b""
+                data = b""
+                p = e["path"] if "path" in e.keys() else None
+                if p and os.path.exists(p):
+                    with open(p, "rb") as fh:
+                        data = fh.read()
+                elif e["content"]:
+                    data = e["content"].encode("utf-8-sig")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
                 self.send_header("Content-Disposition", 'attachment; filename="%s"' % e["filename"])
@@ -4310,6 +4800,144 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             return True
         if self.wms_qc_post(path, body, user):
             return True
+
+        # ------------------------------------------------ 供应商档案（A 组）
+        if path == "/api/wms/suppliers":
+            conn = db()
+            try:
+                sid = body.get("id")
+                fields = ("code", "name", "alias", "contact", "phone", "email", "address",
+                          "country", "payment_term", "status", "remark")
+                vals = {k: (body.get(k) or "").strip() for k in fields}
+                if not vals["name"]:
+                    raise BizError("supplier_required")
+                if not vals["status"]:
+                    vals["status"] = "active"
+                dup = conn.execute("SELECT id FROM suppliers WHERE name=? AND id<>?",
+                                   (vals["name"], int(sid) if sid else -1)).fetchone()
+                if dup:
+                    raise BizError("supplier_dup", name=vals["name"])
+                if sid:
+                    old = conn.execute("SELECT * FROM suppliers WHERE id=?", (int(sid),)).fetchone()
+                    if not old:
+                        raise BizError("supplier_missing")
+                    # 前端只改联系方式时不传编码：沿用原编码，别把 code 覆盖成空串撞唯一键
+                    if not vals["code"]:
+                        vals["code"] = (old["code"] or "").strip()
+                    if not vals["code"]:
+                        n = int(sid)
+                        vals["code"] = "SUP-%04d" % n
+                        while conn.execute("SELECT 1 FROM suppliers WHERE code=? AND id<>?",
+                                           (vals["code"], int(sid))).fetchone():
+                            n += 1
+                            vals["code"] = "SUP-%04d" % n
+                    conn.execute("BEGIN")
+                    try:
+                        conn.execute("""UPDATE suppliers SET code=?,name=?,alias=?,contact=?,phone=?,
+                                          email=?,address=?,country=?,payment_term=?,status=?,remark=?,
+                                          updated_by=?,updated_at=? WHERE id=?""",
+                                     (vals["code"], vals["name"], vals["alias"], vals["contact"],
+                                      vals["phone"], vals["email"], vals["address"], vals["country"],
+                                      vals["payment_term"], vals["status"], vals["remark"],
+                                      user["username"], now(), int(sid)))
+                        # 联系方式类字段改了要留痕：谁、什么时候、从什么改成什么
+                        for k in ("code", "name", "contact", "phone", "email", "address",
+                                  "country", "payment_term", "status"):
+                            o, n = (old[k] or ""), vals[k]
+                            if o != n:
+                                conn.execute("""INSERT INTO supplier_history(supplier_id,field,old_value,
+                                                  new_value,changed_by,changed_at)
+                                                VALUES(?,?,?,?,?,?)""",
+                                             (int(sid), k, o, n, user["username"], now()))
+                        audit(conn, user, "update", "supplier", int(sid), vals["name"])
+                        conn.execute("COMMIT")
+                    except Exception:
+                        try:
+                            conn.execute("ROLLBACK")
+                        except Exception:
+                            pass
+                        raise
+                    return self.send_json({"ok": True, "msg": tr(self.lang(), "supplier_saved"),
+                                           "data": {"id": int(sid)}}) or True
+                if not vals["code"]:
+                    n = conn.execute("SELECT COUNT(*) c FROM suppliers").fetchone()["c"] + 1
+                    vals["code"] = "SUP-%04d" % n
+                    while conn.execute("SELECT 1 FROM suppliers WHERE code=?", (vals["code"],)).fetchone():
+                        n += 1
+                        vals["code"] = "SUP-%04d" % n
+                cur = conn.execute("""INSERT INTO suppliers(code,name,alias,contact,phone,email,address,
+                                        country,payment_term,status,remark,created_by,created_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                   (vals["code"], vals["name"], vals["alias"], vals["contact"],
+                                    vals["phone"], vals["email"], vals["address"], vals["country"],
+                                    vals["payment_term"], vals["status"], vals["remark"],
+                                    user["username"], now()))
+                nid = cur.lastrowid
+                audit(conn, user, "create", "supplier", nid, vals["name"])
+                conn.commit()
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "supplier_saved"),
+                                       "data": {"id": nid, "code": vals["code"]}}) or True
+            finally:
+                conn.close()
+
+        # ------------------------------------------------ 期初库存导入（F6）
+        # 一年历史里凡是没出库的余额，全部按 Invoice 批次转进来：一行 = 款 × 批次 × 库位 × 数量。
+        if path == "/api/wms/stock/opening":
+            lines = [x for x in (body.get("lines") or []) if int(x.get("qty") or 0) > 0]
+            if not lines:
+                raise BizError("opening_empty")
+            cid = body.get("customer_id") or None
+            conn = db()
+            try:
+                dflt = (body.get("location") or "").strip() or \
+                       (_first(conn.execute("SELECT code FROM locations ORDER BY code LIMIT 1").fetchone()) or "")
+                if not dflt:
+                    raise BizError("need_location")
+                conn.execute("BEGIN")
+                try:
+                    n, total = 0, 0
+                    for ln in lines:
+                        sku = (ln.get("sku") or "").strip()
+                        lot_no = (ln.get("lot_no") or ln.get("invoice_no") or "").strip()
+                        if not lot_no:
+                            raise BizError("opening_lot_hint")
+                        p = conn.execute("""SELECT * FROM products
+                                            WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'""",
+                                         (sku, sku)).fetchone()
+                        if not p:
+                            raise BizError("product_not_found", sku=sku)
+                        qty = int(ln.get("qty") or 0)
+                        loc = (ln.get("location") or "").strip() or dflt
+                        lot = conn.execute("""SELECT * FROM lots WHERE no=? AND
+                                                (customer_id=? OR customer_id IS NULL)""",
+                                           (lot_no, cid or -1)).fetchone()
+                        if not lot:
+                            cur = conn.execute("""INSERT INTO lots(no,supplier_id,customer_id,invoice_no,
+                                                    arrived_date,status,remark,created_by,created_at)
+                                                  VALUES(?,?,?,?,?,'open',?,?,?)""",
+                                               (lot_no, ln.get("supplier_id") or None, cid, lot_no,
+                                                (ln.get("arrived_date") or "").strip() or None,
+                                                "期初库存导入", user["username"], now()))
+                            lid = cur.lastrowid
+                        else:
+                            lid = lot["id"]
+                        move_stock(user, "inbound", p["sku"], loc, qty, "", "期初库存 OPENING",
+                                   reference_no="OPENING", channel="opening", _conn=conn, lot_id=lid)
+                        n += 1
+                        total += qty
+                    audit(conn, user, "opening", "stock", 0, "%d rows / %d pcs" % (n, total))
+                    conn.execute("COMMIT")
+                except Exception:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                    raise
+                return self.send_json({"ok": True,
+                                       "msg": tr(self.lang(), "opening_imported", n=n, qty=total),
+                                       "data": {"rows": n, "qty": total}}) or True
+            finally:
+                conn.close()
 
         if path == "/api/wms/locations":
             if user["role"] != "admin":
@@ -4376,6 +5004,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 if new_code != old_code:
                     # 改名必须把库存 / 流水 / 盘点行一起搬，否则历史全断
                     conn.execute("UPDATE stock SET location=? WHERE location=?", (new_code, old_code))
+                    conn.execute("UPDATE stock_lots SET location=? WHERE location=?", (new_code, old_code))
+                    conn.execute("UPDATE movements SET location=? WHERE location=?", (new_code, old_code))
                     conn.execute("UPDATE movements SET location=? WHERE location=?", (new_code, old_code))
                     for tbl in ("stocktake_items", "qc_records", "defect_stock"):
                         cols = [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % tbl)]
@@ -4554,6 +5184,47 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                                     (body.get("port_of_loading") or "").strip(), arrived, charge,
                                     (body.get("charge_note") or "").strip()))
                 aid = cur.lastrowid
+                # ---- 供应商：下拉选档案（可就地新建），并把名称/联系人/电话/地址存成快照 ----
+                sup = None
+                if body.get("supplier_id"):
+                    sup = conn.execute("SELECT * FROM suppliers WHERE id=?",
+                                       (int(body["supplier_id"]),)).fetchone()
+                if not sup and (body.get("supplier_name") or body.get("supplier") or "").strip():
+                    sname = (body.get("supplier_name") or body.get("supplier") or "").strip()
+                    sup = conn.execute("SELECT * FROM suppliers WHERE name=?", (sname,)).fetchone()
+                    if not sup:
+                        cur2 = conn.execute("""INSERT INTO suppliers(code,name,status,created_by,created_at)
+                                               VALUES(?,?,'active',?,?)""",
+                                            ("SUP-%04d" % (conn.execute(
+                                                "SELECT COUNT(*) c FROM suppliers").fetchone()["c"] + 1),
+                                             sname, user["username"], now()))
+                        sup = conn.execute("SELECT * FROM suppliers WHERE id=?",
+                                           (cur2.lastrowid,)).fetchone()
+                if sup:
+                    conn.execute("""UPDATE asns SET supplier_id=?, supplier=?, supplier_name=?,
+                                      supplier_contact=?, supplier_phone=?, supplier_address=?
+                                    WHERE id=?""",
+                                 (sup["id"], sup["name"], sup["name"], sup["contact"], sup["phone"],
+                                  sup["address"], aid))
+                # ---- 来货批次：一张 Invoice 一个批次；批次号人工填，默认带 Invoice 号 ----
+                inv_no = (body.get("invoice_no") or "").strip()
+                lot_no = (body.get("lot_no") or "").strip() or inv_no or no
+                dup = conn.execute("SELECT id FROM lots WHERE no=? AND (customer_id=? OR ? IS NULL)",
+                                   (lot_no, body.get("customer_id") or None,
+                                    body.get("customer_id") or None)).fetchone()
+                if dup:
+                    raise BizError("lot_dup", no=lot_no)
+                cur3 = conn.execute("""INSERT INTO lots(no,supplier_id,asn_id,customer_id,invoice_no,
+                                          arrived_date,container_no,origin_country,status,created_by,created_at)
+                                        VALUES(?,?,?,?,?,?,?,?,'open',?,?)""",
+                                     (lot_no, sup["id"] if sup else None, aid,
+                                      body.get("customer_id") or None, inv_no or lot_no, arrived,
+                                      (body.get("container_no") or "").strip(),
+                                      (body.get("origin_country") or "").strip(),
+                                      user["username"], now()))
+                lot_id = cur3.lastrowid
+                conn.execute("UPDATE asns SET invoice_no=IFNULL(NULLIF(invoice_no,''),?) WHERE id=?",
+                             (inv_no or lot_no, aid))
                 total, lines = 0, 0
                 for it in items:
                     sku = (it.get("sku") or "").strip()
@@ -4569,22 +5240,23 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     loc = (it.get("location") or "").strip() or dflt
                     # 只有「确认收货」的货才真正进库存；待客户确认 / 拒收只登记，不占可用库存
                     if lstat == "ok":
-                        move_stock(user, "inbound", p["sku"], loc, qty, "", "ASN " + no,
-                                   reference_no=no, channel="asn", _conn=conn)
+                        move_stock(user, "inbound", p["sku"], loc, qty, lot_no, "ASN " + no,
+                                   reference_no=no, channel="asn", _conn=conn, lot_id=lot_id)
                         total += qty
                     conn.execute("""INSERT INTO asn_items(asn_id,product_id,expected_qty,received_qty,
-                                      remark,diff_type,diff_note,line_status,shipped_qty,want_color,want_size,location)
-                                    VALUES(?,?,?,?,?,?,?,?,0,?,?,?)""",
+                                      remark,diff_type,diff_note,line_status,shipped_qty,want_color,want_size,location,lot_id)
+                                    VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?)""",
                                  (aid, p["id"], int(it.get("expected_qty") or qty), qty,
                                   (it.get("remark") or "").strip(), (it.get("diff_type") or "none").strip(),
                                   (it.get("diff_note") or "").strip(), lstat,
                                   (it.get("want_color") or "").strip(), (it.get("want_size") or "").strip(),
-                                  loc if lstat == "ok" else ""))
+                                  loc if lstat == "ok" else "", lot_id))
                     lines += 1
-                audit(conn, user, "create", "asn", aid, "%s +%d pcs" % (no, total))
+                audit(conn, user, "create", "asn", aid, "%s +%d pcs lot %s" % (no, total, lot_no))
                 conn.execute("COMMIT")
                 return self.send_json({"ok": True, "msg": tr(self.lang(), "asn_created", no=no, lines=lines, qty=total),
-                                       "data": {"id": aid, "no": no, "qty": total, "lines": lines}}) or True
+                                       "data": {"id": aid, "no": no, "qty": total, "lines": lines,
+                                                "lot_id": lot_id, "lot_no": lot_no}}) or True
             except Exception:
                 try:
                     conn.execute("ROLLBACK")
@@ -4624,7 +5296,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                             break
                         take = min(left, L["qty"])
                         move_stock(user, "outbound", it["sku"], L["location"], take, "", "VOID " + a["no"],
-                                   reference_no=a["no"], channel="asn", _conn=conn)
+                                   reference_no=a["no"], channel="asn", _conn=conn,
+                                   lot_id=it["lot_id"] if "lot_id" in it.keys() else None)
                         left -= take
                     if left > 0:
                         raise BizError("insufficient", name=it["sku"], loc="-",
@@ -4660,7 +5333,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                           (_first(conn.execute("SELECT code FROM locations ORDER BY code LIMIT 1").fetchone()) or "")
                     conn.execute("BEGIN")
                     move_stock(user, "inbound", it["sku"], loc, int(it["received_qty"] or 0), "", "ASN release",
-                               reference_no="ASN", channel="asn", _conn=conn)
+                               reference_no="ASN", channel="asn", _conn=conn,
+                               lot_id=it["lot_id"] if "lot_id" in it.keys() else None)
                     conn.execute("UPDATE asn_items SET line_status='ok', location=? WHERE id=?", (loc, iid))
                     audit(conn, user, "release", "asn", aid, "line %s +%d" % (it["sku"], it["received_qty"] or 0))
                     conn.execute("COMMIT")
@@ -4747,7 +5421,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                             raise BizError("ship_over_remain", remain=remain,
                                            qty=have_qty, shipped=done_qty)
                         rows.append((oid, int(oi["product_id"] or 0),
-                                     (ln.get("sku") or "").strip(), q, int(oi["id"])))
+                                     (ln.get("sku") or "").strip(), q, int(oi["id"]),
+                                     int(ln.get("lot_id") or 0)))
                 if not rows:
                     raise BizError("ship_empty")
                 cust = body.get("customer_id") or \
@@ -4765,9 +5440,9 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                                     (body.get("driver") or "").strip(), (body.get("dest") or "").strip(),
                                     (body.get("remark") or "").strip(), user["username"], now()))
                 sid = cur.lastrowid
-                for oid, pid, sku, q, item_id in rows:
-                    conn.execute("""INSERT INTO shipment_items(shipment_id,order_id,item_id,product_id,sku,qty,shipped_qty)
-                                    VALUES(?,?,?,?,?,?,0)""", (sid, oid, item_id, pid, sku, q))
+                for oid, pid, sku, q, item_id, lot_id in rows:
+                    conn.execute("""INSERT INTO shipment_items(shipment_id,order_id,item_id,product_id,sku,qty,shipped_qty,lot_id)
+                                    VALUES(?,?,?,?,?,?,0,?)""", (sid, oid, item_id, pid, sku, q, lot_id or None))
                 audit(conn, user, "create", "shipment", sid, no)
                 conn.execute("COMMIT")
                 return self.send_json({"ok": True, "msg": tr(self.lang(), "ship_created", no=no),
@@ -4803,15 +5478,23 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     if not pid:
                         short += left          # 商品都认不出来，整行记缺口，不阻断
                         continue
-                    locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 " + FIFO_SQL,
-                                        (pid,)).fetchall()
+                    # 人工点过批次就只从那一批里拿货；没点就按到货日先后（不是自动配批，只是兜底）
+                    pick_lot = int(si["lot_id"]) if ("lot_id" in si.keys() and si["lot_id"]) else 0
+                    if pick_lot:
+                        locs = conn.execute("""SELECT location, qty FROM stock_lots
+                                                WHERE product_id=? AND lot_id=? AND qty>0
+                                                ORDER BY location""", (pid, pick_lot)).fetchall()
+                    else:
+                        locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 " + FIFO_SQL,
+                                            (pid,)).fetchall()
                     for L in locs:
                         if left <= 0:
                             break
                         take = min(left, L["qty"])
                         move_stock(user, "outbound", si["sku"], L["location"], take, "",
                                    "Ship " + s["no"], reference_no=s["no"], channel="order",
-                                   courier=s["carrier"] or "", tracking_no=s["doc_no"] or "", _conn=conn)
+                                   courier=s["carrier"] or "", tracking_no=s["doc_no"] or "", _conn=conn,
+                                   lot_id=pick_lot or None)
                         left -= take
                         got += take
                     if left > 0:            # 库存不足只记缺口，绝不整单回滚
@@ -5251,9 +5934,22 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                                            datetime.now().strftime("%Y%m%d_%H%M%S"))
                 else:
                     fn = "%s_%s.csv" % (kind, datetime.now().strftime("%Y%m%d_%H%M%S"))
-                cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at)
-                                      VALUES(?,?,?,'Done',?,?,?)""",
-                                   (kind, fn, len(rows), content, user["username"], now()))
+                # 文件头写清条件：打开就能看出这是按什么条件、谁、什么时候导的
+                flt = body.get("filters") or {}
+                flt_txt = "; ".join("%s=%s" % (k, v) for k, v in flt.items() if str(v).strip()) or "全部数据"
+                scope_line = "# Export %s | %s | %s rows | by %s | %s" % (
+                    kind, flt_txt, len(rows), user["username"], now())
+                payload = (scope_line + "\r\n" + content).encode("utf-8-sig")
+                fpath = os.path.join(EXPORT_DIR, fn)
+                try:
+                    with open(fpath, "wb") as fh:
+                        fh.write(payload)
+                except Exception:
+                    fpath = ""
+                cur = conn.execute("""INSERT INTO exports(kind,filename,rows,status,content,created_by,created_at,path,filters)
+                                      VALUES(?,?,?,'Done',?,?,?,?,?)""",
+                                   (kind, fn, len(rows), "" if fpath else content, user["username"], now(),
+                                    fpath or None, json.dumps(flt, ensure_ascii=False) if flt else ""))
                 audit(conn, user, "export", "export", cur.lastrowid, fn)
                 conn.commit()
                 return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "filename": fn, "rows": len(rows)}}) or True

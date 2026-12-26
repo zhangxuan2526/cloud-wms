@@ -412,6 +412,10 @@ function fText(label, name, ph, w) {
   return `<div class="f-item"><label>${label}<span class="sort">⇅</span></label>
     <input data-f="${name}" placeholder="${ph || ''}" style="min-width:${w || 150}px"></div>`;
 }
+function fDate(label, name) {
+  return `<div class="f-item"><label>${label}</label>
+    <input type="date" data-f="${name}" style="min-width:140px"></div>`;
+}
 function fSel(label, name, opts) {
   return `<div class="f-item"><label>${label}</label>
     <select data-f="${name}">${opts.map(o => {

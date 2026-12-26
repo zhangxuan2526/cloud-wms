@@ -426,21 +426,25 @@ def order_sheet(o, items, title="出库单"):
         ("要求交期 / Due", o.get("due_date")),
         ("目的地 / Destination", o.get("dest_country")), ("贸易条款 / Incoterm", o.get("incoterm")),
         ("状态 / Status", order_status_cn(o.get("status"))), ("发运日 / Shipped", o.get("ship_date")),
-    ]))
+    ] + ([("来源供应商 / Supplier", o.get("supplier"))] if o.get("supplier") else [])))
+    show_lot = any(it.get("lot_no") for it in items)
+    lot_th = '<th style="width:26mm">批次 Lot</th>' if show_lot else ""
     body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'
                 '<th>SKU</th><th>品名 / Item</th><th style="width:24mm">颜色/尺码</th>'
-                '<th class="num" style="width:16mm">订购</th><th class="num" style="width:16mm">已发</th>'
-                '<th class="num" style="width:16mm">未发</th><th style="width:40mm">备注</th></tr></thead><tbody>')
+                '<th style="width:16mm">订购</th><th style="width:16mm">已发</th>'
+                '<th style="width:16mm">未发</th>' + lot_th +
+                '<th style="width:40mm">备注</th></tr></thead><tbody>')
     for i, it in enumerate(items, 1):
         body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="num">%s</td>'
-                    '<td class="num">%s</td><td class="num">%s</td><td>%s</td></tr>' % (
+                    '<td class="num">%s</td><td class="num">%s</td>%s<td>%s</td></tr>' % (
                         i, e(it.get("sku") or "-"), e(it.get("name") or "-"),
                         e(" / ".join([x for x in [it.get("color"), it.get("size")] if x]) or "-"),
                         it.get("qty") or 0, it.get("shipped") or 0, it.get("remain") or 0,
+                        ('<td>%s</td>' % e(it.get("lot_no"))) if show_lot else "",
                         e(it.get("remark") or "")))
     body.append('</tbody><tfoot><tr><td colspan="4">合计 Total</td><td class="num">%d</td>'
-                '<td class="num">%d</td><td class="num">%d</td><td></td></tr></tfoot></table>' % (
-                    tq, ts, tq - ts))
+                '<td class="num">%d</td><td class="num">%d</td>%s<td></td></tr></tfoot></table>' % (
+                    tq, ts, tq - ts, "<td></td>" if show_lot else ""))
     if o.get("remark"):
         body.append('<div class="note">订单备注：%s</div>' % e(o["remark"]))
     body.append('<div class="note">未发数量为当前库存不足的部分；后续到货后可继续按本单发货，原订单不会自动作废。</div>')
@@ -475,18 +479,24 @@ def shipment_sheet(s, items, title="发运单"):
         ("目的地 / Dest", s.get("dest")),
         ("总件数 / Total pcs", total),
     ]))
+    show_lot = any(it.get("lot_no") or it.get("supplier") for it in items)
+    extra_th = ('<th style="width:26mm">批次 Lot</th><th style="width:32mm">供应商 Supplier</th>'
+                if show_lot else "")
     body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'
                 '<th style="width:26mm">出库单 Order</th><th>SKU</th><th>品名 / Item</th>'
-                '<th style="width:24mm">颜色/尺码</th><th class="num" style="width:18mm">件数</th>'
-                '<th style="width:26mm">核对 ✓</th></tr></thead><tbody>')
+                '<th style="width:24mm">颜色/尺码</th>' + extra_th +
+                '<th class="num" style="width:18mm">件数</th>'
+                '<th style="width:22mm">核对 ✓</th></tr></thead><tbody>')
     for i, it in enumerate(items, 1):
-        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>'
+        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>%s'
                     '<td class="num"><b>%s</b></td><td></td></tr>' % (
                         i, e(it.get("order_no") or "-"), e(it.get("sku") or "-"), e(it.get("name") or "-"),
                         e(" / ".join([x for x in [it.get("color"), it.get("size")] if x]) or "-"),
+                        (('<td>%s</td><td>%s</td>' % (e(it.get("lot_no") or "-"),
+                                                      e(it.get("supplier") or "-"))) if show_lot else ""),
                         it.get("qty") or 0))
-    body.append('</tbody><tfoot><tr><td colspan="5">合计 Total</td><td class="num">%d</td>'
-                '<td></td></tr></tfoot></table>' % total)
+    body.append('</tbody><tfoot><tr><td colspan="5">合计 Total</td>%s<td class="num">%d</td>'
+                '<td></td></tr></tfoot></table>' % ("<td></td><td></td>" if show_lot else "", total))
     if s.get("remark"):
         body.append('<div class="note">备注：%s</div>' % e(s["remark"]))
     if s.get("short_qty"):
@@ -503,26 +513,32 @@ def shipment_sheet(s, items, title="发运单"):
 
 
 def putaway_sheet(a, items, title="上架单"):
-    """a: 入库单；items: [{sku,name,color,size,qty,location,remark}]"""
+    """a: 入库单行（含 supplier / lot_no）；items: [{sku,name,color,size,qty,location,remark,lot_no}]"""
     body = ['<div class="sheet">']
     body.append(_head(title, "PUTAWAY LIST / 上架单",
                       "<b>%s</b><br>到货日 %s" % (e(a.get("no") or "-"), e(a.get("arrived_date") or "-"))))
     body.append(_meta([
         ("客户 / Customer", a.get("customer")), ("供应商 / Supplier", a.get("supplier")),
         ("柜号 / Container", a.get("container_no")), ("B/L", a.get("bl_no")),
+        ("来货批次 / Lot", a.get("lot_no")),
         ("贸易方式 / Trade mode", trade_cn(a.get("trade_mode"))),
         ("总件数 / Total pcs", sum(int(i.get("qty") or 0) for i in items)),
     ]))
+    show_lot = any(it.get("lot_no") for it in items)
+    lot_th = '<th style="width:24mm">批次 Lot</th>' if show_lot else ""
     body.append('<table style="margin-top:4mm"><thead><tr><th style="width:10mm">#</th>'
                 '<th>SKU</th><th>品名 / Item</th><th style="width:24mm">颜色/尺码</th>'
-                '<th class="num" style="width:16mm">件数</th><th style="width:28mm">库位</th>'
+                '<th style="width:16mm">件数</th>' + lot_th +
+                '<th style="width:28mm">库位</th>'
                 '<th style="width:22mm">上架 ✓</th><th style="width:32mm">备注</th></tr></thead><tbody>')
     for i, it in enumerate(items, 1):
-        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="num"><b>%s</b></td>'
+        body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="num"><b>%s</b></td>%s'
                     '<td>%s</td><td></td><td>%s</td></tr>' % (
                         i, e(it.get("sku") or "-"), e(it.get("name") or "-"),
                         e(" / ".join([x for x in [it.get("color"), it.get("size")] if x]) or "-"),
-                        it.get("qty") or 0, e(it.get("location") or "-"), e(it.get("remark") or "")))
+                        it.get("qty") or 0,
+                        ('<td>%s</td>' % e(it.get("lot_no"))) if show_lot else "",
+                        e(it.get("location") or "-"), e(it.get("remark") or "")))
     body.append('</tbody></table>')
     body.append('<div class="sign"><div>作业人 Operator</div><div>复核 Checker</div>'
                 '<div>日期 Date</div></div>')
