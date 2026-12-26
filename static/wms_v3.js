@@ -1523,97 +1523,139 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   function pageGuide() {
     const step = (n, t, d) => `<div class="step"><b>${n}</b><div><b>${t}</b><br><i>${d}</i></div></div>`;
     const qa = (q, a) => `<div class="qa"><b>${q}</b><br>${a}</div>`;
-    let h = head('📖 Operations Manual <span class="mx-sub">使用指南 · Standard operating procedure</span>',
+    let h = head('📖 使用指南 <span class="mx-sub">User Guide · 仓储作业说明</span>',
       `<button class="btn-o" onclick="window.print()">🖨 Print · 打印</button>`);
-    const row = (no, en, zh, out_en, out_zh) => `<tr>
-        <td class="gd-no">${no}</td>
-        <td class="gd-act">${en}<div class="gd-zh">${zh}</div></td>
-        <td class="gd-out">${out_en}<div class="gd-zh">${out_zh}</div></td></tr>`;
-    const mrow = (menu, en, zh) => `<tr><td class="gd-menu">${menu}</td>
-        <td class="gd-act">${en}<div class="gd-zh">${zh}</div></td></tr>`;
-    const qrow = (q_en, q_zh, a_en, a_zh) => `<tr><td class="gd-act">${q_en}<div class="gd-zh">${q_zh}</div></td>
-        <td class="gd-out">${a_en}<div class="gd-zh">${a_zh}</div></td></tr>`;
 
-    h += `<div class="guide">
-      <div class="gd-lead">
-        <p class="en">Operating procedure for a 3PL apparel transload warehouse. Scope: office users only (up to 8 concurrent), one screen, no scanner role, no customer portal.</p>
-        <p class="zh">服装外贸中转仓办公室作业规程。适用范围：仅办公室账号（最多 8 人同时操作），单一后台，无仓管扫码端、无客户自助端。</p>
-      </div>
+    const mod = (name, use, detail) => `<tr>
+        <td class="hd-mod">${name}</td>
+        <td>${use}</td>
+        <td class="hd-dim">${detail}</td></tr>`;
 
-      <h3 class="gd-h">1 &nbsp;End-to-end flow <span>全流程</span></h3>
-      <table class="gd-tb">
-        <thead><tr><th>#</th><th>What you do<span class="gd-zh">操作</span></th><th>What the system does<span class="gd-zh">系统结果</span></th></tr></thead>
+    // 操作指引块：说明 / 步骤 / 结果 / 提示
+    const howto = (id, title, en, what, steps, result, note) => `
+      <div class="hd-sec" id="hd-${id}">
+        <h4 class="hd-h4">${title} <span class="hd-en">${en}</span></h4>
+        <p class="hd-what">${what}</p>
+        <ol class="hd-steps">${steps.map((x, i) => `<li>${x}</li>`).join('')}</ol>
+        ${result ? `<p class="hd-res"><b>结果：</b>${result}</p>` : ''}
+        ${note ? `<div class="hd-note">${note}</div>` : ''}
+      </div>`;
+
+    const faq = (q, a) => `<div class="hd-faq"><p class="hd-q">${q}</p><p class="hd-a">${a}</p></div>`;
+
+    h += `<div class="hdoc">
+
+      <h3 class="hd-h3">产品概述 <span class="hd-en">Overview</span></h3>
+      <p class="hd-lede">云仓 WMS 用于管理服装外贸中转仓的收货、上架、出库、发运与仓储费结算。一批货从收柜到出清的全部单据在系统内录入或导入，库存随之更新，不再另记表格。</p>
+      <p class="hd-lede en-sub">A warehouse management system for apparel transload warehouses: receiving, putaway, outbound, shipping and storage billing.</p>
+      <table class="hd-tb">
+        <thead><tr><th style="width:22%">项目</th><th style="width:24%">说明</th><th>使用要点</th></tr></thead>
         <tbody>
-        ${row('01', 'Set up master data: create the customer (billing address, contact, default destination) and the style, with colors and sizes built as one matrix. Done once per new customer or style.',
-               '建立主数据：客户档案（地址、联系人、默认收货地）与款号（款 → 颜色 → 尺码一次建成矩阵）。每新增客户或款号各做一次。',
-               'The customer and style become selectable on every receipt and order form.',
-               '此后所有入库单、出库单可直接调用该客户与款号。')}
-        ${row('02', 'Receive: Inbound → ASNs → New. Record customer, vendor, lot no (defaults to the invoice no), container no, B/L, arrival date. Enter the physical receipt: cartons, carton L×W×H in inches, gross weight in lbs. Enter quantities by style × color × size.',
-               '收货入库：入库 → 入库单 → 新建。填写客户、供应商、批次号（默认取 Invoice 号）、柜号、B/L、到货日；录入实收箱数、外箱长宽高（英寸）与毛重（磅）；按款 × 颜色 × 尺码录入数量。',
-               'Stock posts on submit. Shortage, carton damage or color deviation is flagged on the line; the amount not yet agreed stays pending confirmation and is not posted until released.',
-               '提交即入账。短装、破箱、颜色不符在对应行标注；未经确认的部分挂「待确认」，放行后方入账。')}
-        ${row('03', 'Putaway: print the putaway list, place the goods, then correct the line location to the bin actually used. Locations may be renamed, added or retired; renaming does not break history.',
-               '上架：打印上架单，实物上架后把行上的库位改为实际货位。库位可改名、可新增、可停用，改名不影响历史记录。',
-               'Bin labels print the bin code and a QR code only; scanning a label shows what is stored in that bin.',
-               '库位标签只印库位码与二维码；扫码即显示该货位的在库内容。')}
-        ${row('04', 'Order: Outbound → Orders → New. Paste the customer Excel when one exists — style, color and size are matched automatically, including alias spellings previously confirmed for that customer.',
-               '出库建单：出库 → 出库单 → 新建。客户提供 Excel 时可直接粘贴导入，系统按款号、颜色、尺码自动匹配，并优先采用该客户此前确认过的写法。',
-               'Orders are never blocked by stock. Available quantity ships first; the remainder is carried as a shortage on the same order.',
-               '库存不足不阻断建单。可发数量先行发运，余量作为缺口留在本单。')}
-        ${row('05', 'Value-added: open a ticket before the work — retag, repack, relabel, inspection — tied to the order and SKU.',
-               '增值服务：作业前先开工单（换吊牌、换包装、重贴标、开箱检验），绑定对应出库单与 SKU。',
-               'Open tickets are listed on the order detail and counted again at shipping confirmation, so finished work cannot leave without a record.',
-               '未完成工单显示在出库单明细，并在发运确认时计数提示，避免作业完成但无单据记录。')}
-        ${row('06', 'Ship: on the order line choose Ship. Enter ship date, mode (FCL / LCL / Air / FTL / LTL / Rail / Courier), carrier, container, seal.',
-               '发运：在出库单行尾选择「发运」，填写发运日、运输方式（FCL / LCL / Air / FTL / LTL / Rail / Courier）、承运商、柜号、封条。',
-               'Stock is deducted at confirmation only. Quantity that cannot be shipped stays open on the order for a later shipment; nothing is rolled back.',
-               '仅在确认发运时扣减库存。无法发出的数量留在原单再建补发，不做整单回滚。')}
-        ${row('07', 'Bill: Settlement → Storage. Charge once per lot in USD, amount entered manually. No free period.',
-               '计费：结算 → 仓储费。按批次一次性预收，USD 手工填列，无免租期。',
-               'A lot stays billable until fully shipped; if one carton remains, the original amount still applies. Lot balance is visible on the ASN list and in lot stock.',
-               '批次未出清持续计费；仅剩一件仍按原金额计。批次余量可在入库单列表与批次库存查看。')}
+          <tr><td class="hd-mod">使用者</td><td>办公室账号</td><td class="hd-dim">最多 8 人同时在线；管理员、操作员、财务三种角色，财务只能查看与导出</td></tr>
+          <tr><td class="hd-mod">作业范围</td><td>收柜入库至批次出清</td><td class="hd-dim">基于客户 Invoice 与 Packing List 建单，不接入客户系统，客户不登录</td></tr>
+          <tr><td class="hd-mod">计量单位</td><td>箱、英寸、磅、CBM</td><td class="hd-dim">托盘 48 × 40 英寸；装载高度 80 英寸，可改为 64 英寸</td></tr>
+          <tr><td class="hd-mod">数据留存</td><td>3 至 5 年</td><td class="hd-dim">每季度约 30 万行；导入与导出均留档</td></tr>
         </tbody>
       </table>
 
-      <h3 class="gd-h">2 &nbsp;Menu reference <span>菜单说明</span></h3>
-      <table class="gd-tb">
-        <thead><tr><th>Menu<span class="gd-zh">菜单</span></th><th>Purpose<span class="gd-zh">用途</span></th></tr></thead>
+      <h3 class="hd-h3">功能模块 <span class="hd-en">Modules</span></h3>
+      <table class="hd-tb">
+        <thead><tr><th style="width:20%">模块</th><th style="width:34%">功能</th><th>用途</th></tr></thead>
         <tbody>
-        ${mrow('Master data → Vendors', 'Vendor master. One vendor invoice equals one lot. Documents keep the name and contact captured at creation, so later edits never alter posted records.', '供应商档案。一张供应商 Invoice 对应一个批次。单据保留建档时的名称与联系方式，后续改档不影响已发生单据。')}
-        ${mrow('Master data → Locations', 'Bin and shelf master. Renamable, expandable; renaming migrates stock, ledger and count records with the code.', '库位档案。可改名、可扩展；改名时在库、流水与盘点记录随库位码一并迁移。')}
-        ${mrow('Inbound → ASNs', 'Receipts with lot, vendor, cartons, gross weight, received balance and billing status.', '入库单。含批次、供应商、箱数、毛重、批次余量与计费状态。')}
-        ${mrow('Inbound → Lots', 'Trace one lot end to end: source invoice, quantity received, shipped, on hand, and every shipment it went out on.', '来货批次。可完整追溯单一批次：来源 Invoice、收货量、已发量、在库量及全部出库去向。')}
-        ${mrow('Inbound → Lot stock', 'The same style held in two lots is listed separately; dispatch is always lot-specific.', '批次库存。同款多批次分列显示；出库始终按批次指定发货。')}
-        ${mrow('Outbound → Orders', 'Customer orders with priority (normal / urgent / critical), shortage and shipment history.', '出库单。含优先级（普通 / 加急 / 特急）、缺口与发运记录。')}
-        ${mrow('Outbound → Shipments', 'One record per truck load or container, with seal, mode and carrier.', '发运单。一次装车或一个柜一条记录，含封条、运输方式与承运商。')}
-        ${mrow('Value-added', 'Retag, repack, relabel and inspection tickets attached to orders.', '增值服务工单：换吊牌、换包装、重贴标与开箱检验，挂靠出库单。')}
-        ${mrow('Settlement', 'Per-lot storage billing and export archive; every export keeps its filter snapshot and can be downloaded again.', '结算：按批次计收仓储费，并保存导出档案；每次导出保留筛选条件快照，可重复下载。')}
+          ${mod('主数据', '客户、供应商、库位、商品', '录入单据时直接调用，不必重复填写')}
+          ${mod('入库', '入库单、来货批次、批次库存', '按供应商 Invoice 分批收货，记录实收箱数与重量')}
+          ${mod('库存', '库存查询、批次库存、期初导入', '按款 × 库位查看在库数量与所属批次')}
+          ${mod('出库', '出库单、发运单', '按客户订单建单，按批次指定发货')}
+          ${mod('增值服务', '换吊牌、换包装、重贴标、开箱检验', '挂在出库单上，随该批发运完成')}
+          ${mod('结算', '仓储费、导出记录', '按批次计收仓储费，导出文件留档')}
         </tbody>
       </table>
 
-      <h3 class="gd-h">3 &nbsp;Operating rules <span>作业口径</span></h3>
-      <table class="gd-tb">
-        <thead><tr><th>Rule<span class="gd-zh">口径</span></th><th>Answer<span class="gd-zh">说明</span></th></tr></thead>
-        <tbody>
-        ${qrow('Is an order blocked when stock is short?', '库存不足会拦建单吗？',
-               'No. Entry is unvalidated by design. At shipping, only the quantity physically available is deducted; the rest stays open on the order.', '不会。建单不做库存校验；发运时仅扣实际可发数量，其余留在本单未发。')}
-        ${qrow('Are lots allocated automatically (FIFO)?', '会按先进先出自动配批吗？',
-               'No. The lot is selected manually; only that lot is deducted. If it is short, the line records a shortage — no substitution from another lot.', '不会。批次由人工指定，仅扣指定批次；该批不足即记短装，不挪用其他批次。')}
-        ${qrow('Does a customer email trigger anything?', '客户邮件通知发货是否触发系统动作？',
-               'No. The process starts at container receiving. Customer emails are not an input to the system.', '不触发。流程自「收柜入库」开始，客户邮件不作为系统输入。')}
-        ${qrow('Carton marks, whole-carton scanning, in-transit tracking?', '箱唛、扫箱整箱入库、在途运输？',
-               'Out of scope for this office edition. These modules are not included and no entry exists for them.', '本办公室版本不含此三项，系统内无对应入口。')}
-        ${qrow('Which units are used?', '系统采用何单位？',
-               'Cartons for count, inches for carton dimensions, pounds for gross weight, CBM for volume. Pallet footprint 48 × 40 in; load height 80 in by default, 64 in optional.', '件数以箱计，外箱尺寸以英寸计，毛重以磅计，体积以 CBM 计。托盘底面 48 × 40 英寸，装载高度默认 80 英寸，可选 64 英寸。')}
-        ${qrow('Where are exported files kept?', '导出文件在哪里？',
-               'Settlement → Export records: re-download any export with the original filters. A copy remains in the server exports folder.', '结算 → 导出记录：可按原筛选条件重新下载；服务器 exports 目录同时留底。')}
-        </tbody>
-      </table>
+      <h3 class="hd-h3">作业流程 <span class="hd-en">Workflow</span></h3>
+      <p class="hd-lede">一票货从进仓到出清，按下面的顺序操作。不相邻的步骤可以分别由不同的人执行。</p>
+      <ol class="hd-steps wide">
+        <li>在<b>主数据</b>里建立客户与款号。</li>
+        <li>货到仓，在<b>入库 → 入库单</b>按供应商 Invoice 建单，同时录入实收数据。</li>
+        <li>打印<b>上架单</b>上架，回到入库单把库位改为实际货位。</li>
+        <li>客户下单，在<b>出库 → 出库单</b>建单，Excel 可直接粘贴导入。</li>
+        <li>有换吊牌、换包装等作业，先在<b>增值服务</b>开工单。</li>
+        <li>出库单行尾点<b>发运</b>，登记柜号、封条与运输方式，确认后扣库存。</li>
+        <li>批次出清后在<b>结算</b>核对仓储费。</li>
+      </ol>
 
-      <div class="gd-foot">
-        <p class="en">Retention: documents kept 3 – 5 years. Volume assumption: approximately 300,000 rows per quarter, up to 8 concurrent office users.</p>
-        <p class="zh">资料保存 3–5 年。数据规模假设：每季度约 30 万行，办公室最多 8 人同时操作。</p>
-      </div>
+      <h3 class="hd-h3">操作指引 <span class="hd-en">How to</span></h3>
+
+      ${howto('cust', '建立客户与款号', 'Create customers and styles',
+        '单据里的客户与款号取自主数据。首次合作时先建档，后续建单直接选择。',
+        ['选择<b>主数据 → 客户</b>，点击<b>新建</b>，填写名称、联系人、地址与默认收货地。',
+         '选择<b>主数据 → 商品</b>，点击<b>新建款号</b>，填写款号与款名。',
+         '在同一窗口按「颜色,尺码」格式填写，例如 <b>黑 Black,白 White</b> 与 <b>S,M,L,XL</b>，保存后生成颜色 × 尺码矩阵。'],
+        '新建单据时，客户与款号出现在下拉框与搜索框里。',
+        '款号名称建议与客户 Invoice 上的写法一致，导入时匹配更准确。')}
+
+      ${howto('in', '收货入库', 'Receive cargo',
+        '用于登记一票到货：按供应商 Invoice 建立一个批次，录入实收箱数与实收数量，提交后库存入账。',
+        ['选择<b>入库 → 入库单</b>，点击<b>新建入库单</b>。',
+         '选择客户与供应商；填写发票号、柜号、B/L、到货日。批次号默认取发票号，可改。',
+         '在<b>实收到货</b>区填写实收箱数、外箱长宽高（英寸）、毛重（磅），体积按箱数与尺寸自动算出，可手改。',
+         '输入款号并点击<b>载入款式</b>，在矩阵里按颜色 × 尺码填数量；也可用<b>粘贴导入</b>直接贴 Excel。',
+         '填写实际板数；装载高度默认 80 英寸，可改为 64 英寸。',
+         '点击<b>建单并入库</b>，核对确认页后提交。'],
+        '库存立即入账，同时生成一个来货批次，可在<b>入库 → 来货批次</b>查看。',
+        '数量与客户单据不符时，在该行标注差异，未确认的部分挂「待确认」，确认后再放行。')}
+
+      ${howto('put', '上架与库位', 'Putaway',
+        '用于把入库的货放到具体货位，并把货位记录到单据上。',
+        ['打开该入库单，点击<b>上架单</b>打印。',
+         '按上架单逐款上架，把行上的库位改为实际货位。',
+         '需要新增或改名库位时，在<b>主数据 → 库位</b>操作；改名不影响历史单据。'],
+        '库位标签只印库位码与二维码，扫码可查看该货位的在库内容。')}
+
+      ${howto('out', '新建出库单', 'Create outbound order',
+        '用于录入客户订单。系统不做库存校验，库存不足也可以建单。',
+        ['选择<b>出库 → 出库单</b>，点击<b>新建出库单</b>。',
+         '选择客户，填写客户单号、要求交期、目的地；需要优先处理时在<b>优先级</b>选加急或特急。',
+         '载入款式并在矩阵填数量，或用<b>粘贴导入</b>贴客户 Excel；系统按款号、颜色、尺码匹配。',
+         '核对明细后点击<b>建出库单</b>。'],
+        '订单生成，列表按优先级排序；库存不足的行记为缺口，不影响建单。')}
+
+      ${howto('vas', '增值服务工单', 'Value-added tickets',
+        '用于登记客户在出库前要求的换吊牌、换包装、重贴标、开箱检验等作业。',
+        ['选择<b>增值服务</b>，点击<b>新建工单</b>。',
+         '选择对应出库单与 SKU，填写数量与作业要求。',
+         '作业完成后打开工单点<b>完成</b>；如有不良品，同时填写从哪个库位扣、放进哪个不良位。'],
+        '未完成的工单显示在出库单明细，发运确认时会提示数量。')}
+
+      ${howto('ship', '发运', 'Ship',
+        '用于登记装车或装柜，并在确认时扣减库存。一张发运单对应一次发运，可分批发运同一订单。',
+        ['打开出库单，在行尾点击<b>发运</b>；或在<b>出库 → 发运单</b>点击<b>新建发运单</b>。',
+         '选择要发的行与批次；默认取最早到货批次，客户指定批次时在此改选。',
+         '填写发运日、运输方式、承运商、柜号、封条。',
+         '核对后点击<b>确认发运</b>。'],
+        '库存按实发数量扣减；发不出的部分留在原单，可再建一张补发。',
+        '取消发运单不会回滚已确认的库存，需按实际退回处理。')}
+
+      ${howto('bill', '仓储费结算', 'Storage billing',
+        '用于按批次计收仓储费。费用在入库时录入，批次出清后结算。',
+        ['建入库单时，在<b>仓储费</b>填入该批次金额（USD），并在<b>费用备注</b>写明计费说明。',
+         '选择<b>结算</b>，查看本月应收与在库未结。',
+         '批次全部出清后，该笔费用进入本月应收。'],
+        '批次未出清不计入应收；仅剩一件仍按原金额计，没有免租期。')}
+
+      <h3 class="hd-h3">常见问题 <span class="hd-en">FAQ</span></h3>
+      ${faq('库存不足，还能建出库单吗？', '可以。建单不做库存校验，发运时只扣实际可发数量，余量留在本单。')}
+      ${faq('出库会按先进先出自动选批次吗？', '不会。批次由人工指定，只扣指定批次；该批不足记为短装，不会挪用其他批次。')}
+      ${faq('客户邮件说货已发出，需要在系统里操作吗？', '不需要。流程从收柜入库开始，客户邮件不作为系统输入。')}
+      ${faq('箱唛、扫箱整箱入库、在途运输在哪里？', '本版本不包含这三项，系统内没有对应入口。')}
+      ${faq('导出文件在哪里找？', '在<b>结算 → 导出记录</b>，可按原筛选条件重新下载；服务器 exports 目录同时留底。')}
+
+      <h3 class="hd-h3">使用限制 <span class="hd-en">Limits</span></h3>
+      <ul class="hd-ul">
+        <li>仅办公室账号使用，最多 8 人同时在线；不提供仓管扫码端与客户端。</li>
+        <li>系统中不保存原始 Excel、Invoice 与图片，只保留录入后的单据与流水。</li>
+        <li>删除为物理删除，误删需从备份恢复；关键数据请定期导出。</li>
+        <li>单批次金额由人工填写，系统不做计费规则推算。</li>
+      </ul>
     </div>`;
     return h;
   }

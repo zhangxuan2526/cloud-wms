@@ -532,3 +532,32 @@ table.mx .mx-in:focus{background:#fff}
   .gd-tb tr {page-break-inside:avoid}
   .guide {max-width:none}
 }
+
+/* ---------- 使用指南：帮助中心风格 ---------- */
+.hdoc{max-width:1000px;font-size:13.5px;color:#1e293b}
+.hdoc .hd-h3{font-size:15px;font-weight:700;color:#0f172a;margin:26px 0 10px;padding-bottom:6px;border-bottom:1px solid #e5eaf1}
+.hdoc .hd-h3 .hd-en{font-size:11.5px;font-weight:400;color:#98a2b3;margin-left:8px;letter-spacing:.04em}
+.hdoc .hd-lede{margin:0 0 10px;line-height:1.85;color:#334155}
+.hdoc .hd-lede.en-sub{font-size:11.5px;color:#98a2b3;margin-top:-4px;line-height:1.7}
+.hd-tb{width:100%;border-collapse:collapse;margin:6px 0 4px}
+.hd-tb th{background:#f7f9fc;text-align:left;font-weight:600;font-size:12px;color:#5b6578;padding:7px 10px;border-bottom:1px solid #e2e8f0}
+.hd-tb td{padding:9px 10px;border-bottom:1px solid #eef2f7;line-height:1.75;font-size:12.5px;vertical-align:top}
+.hd-tb td.hd-mod{font-weight:600;color:#1f2a44}
+.hd-tb td.hd-dim{color:#5b6578}
+.hd-steps{margin:6px 0 8px;padding-left:20px}
+.hd-steps li{line-height:1.9;margin:2px 0;font-size:13px}
+.hd-steps.wide li{line-height:2}
+.hdoc b{font-weight:600;color:#0f172a}
+.hd-sec{padding:4px 0 10px;border-bottom:1px dashed #eef2f7}
+.hd-sec:last-of-type{border-bottom:none}
+.hd-h4{font-size:13.5px;font-weight:700;margin:18px 0 6px;color:#1f2a44}
+.hd-h4 .hd-en{font-size:11px;font-weight:400;color:#98a2b3;margin-left:6px}
+.hd-what{margin:0 0 6px;color:#334155;line-height:1.8}
+.hd-res{margin:2px 0 6px;color:#334155;line-height:1.8}
+.hd-note{margin:6px 0;padding:8px 12px;background:#f5f8ff;border-left:3px solid #4f46e5;border-radius:2px;
+  font-size:12.5px;color:#3b4a63;line-height:1.75}
+.hd-faq{margin:8px 0 12px}
+.hd-q{font-weight:600;margin:0 0 2px;color:#0f172a}
+.hd-a{margin:0;color:#334155;line-height:1.85}
+.hd-ul{margin:6px 0;padding-left:20px}
+.hd-ul li{line-height:1.9;color:#334155}
