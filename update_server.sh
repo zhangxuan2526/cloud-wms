@@ -14,7 +14,9 @@ BK_DIR=/root/wms-backups
 [ "$(id -u)" = "0" ] || { echo "请用 root 执行"; exit 1; }
 [ -d "$APP_DIR" ] || { echo "找不到 $APP_DIR，这台机器好像还没部署过"; exit 1; }
 
-DATABASE_URL="$(grep -m1 '^Environment=DATABASE_URL=' "$UNIT" | cut -d= -f2-)"
+# 注意：unit 里是 Environment=DATABASE_URL=postgresql://…，要整段去掉前缀（不能用 cut -f2，
+# 会把 "DATABASE_URL=" 一起带进连接串，pg_dump 会报 invalid connection option）
+DATABASE_URL="$(sed -n 's/^Environment=DATABASE_URL=//p' "$UNIT" | head -1 | tr -d '"'"'")"
 [ -n "$DATABASE_URL" ] || { echo "没能从 $UNIT 读到 DATABASE_URL"; exit 1; }
 
 echo "== 1/6 备份数据库 =="
@@ -77,7 +79,7 @@ echo "== 6/6 重启并自检 =="
 systemctl restart cloud-wms
 sleep 4
 systemctl is-active cloud-wms
-PORT="$(grep -m1 '^Environment=PORT=' "$UNIT" | cut -d= -f2-)"; PORT="${PORT:-8080}"
+PORT="$(sed -n 's/^Environment=PORT=//p' "$UNIT" | head -1 | tr -d '"'"'")"; PORT="${PORT:-8080}"
 curl -s -m 8 -o /dev/null -w "本机 HTTP %{http_code}\n" "http://127.0.0.1:$PORT/"
 curl -s -m 8 "http://127.0.0.1:$PORT/api/health" 2>/dev/null | head -c 200 || true
 echo
