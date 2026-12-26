@@ -211,6 +211,24 @@
     return { pallets: pallets, cartons: cartons, nw: nw, gw: gw, m3: m3 };
   }
 
+  /* 建议板数：只有填了实收数据才给建议，且只是实际板数下面的一行灰字 */
+  function palHint(mix) {
+    const el = D.getElementById('v3_pala');
+    if (!el) return;
+    const H = Number((D.getElementById('v3_palh') || {}).value) || 80;
+    const g = i => Number((D.getElementById(i) || {}).value) || 0;
+    const ctn = g('v3_rc_ctn'), L = g('v3_rc_l'), W = g('v3_rc_w'), CH = g('v3_rc_h');
+    if (ctn && L && W && CH) {
+      const per = Math.max(1, Math.floor(48 * 40 * H / (L * W * CH)));
+      el.textContent = '系统建议 ' + Math.ceil(ctn / per) + ' 板：' + ctn + ' 箱，' +
+        L + ' × ' + W + ' × ' + CH + '″，每板约 ' + per + ' 箱（48 × 40 × ' + H + '″）';
+    } else if (mix && mix.pallets) {
+      el.textContent = '系统建议 ' + mix.pallets + ' 板：按商品主数据的箱规估算，共 ' + mix.cartons + ' 箱';
+    } else {
+      el.textContent = '';
+    }
+  }
+
   function mxSum() {
     const ps = mxPicks();
     const el = D.getElementById('mxsum');
@@ -218,8 +236,7 @@
     const hEl = D.getElementById('v3_palh'), gEl = D.getElementById('v3_palg');
     if (!hEl) return;
     const st = palletMix(ps, hEl.value, gEl.value);
-    const a = D.getElementById('v3_pala');
-    if (a) a.value = st.pallets ? st.pallets + ' 板（' + st.cartons + ' 箱）' : '';
+    palHint(st);
     const c = D.getElementById('v3_calcout');
     if (c) c.value = st.cartons ? (st.cartons + ' 箱 · 毛重 ' + num(Math.round(st.gw * 10) / 10) + ' kg · ' + (Math.round(st.m3 * 1000) / 1000) + ' m³') : '';
   }
@@ -316,56 +333,56 @@
     const spuCodes = Array.from(new Set((its || []).map(i => i.spu).filter(Boolean)));
     V3.b.items = its || [];
     const headIn = `<div class="f2">
-           <div class="field"><span>客户 *</span>
+           <div class="field"><span>客户 <i class="u">Bill To</i> *</span>
              <div class="pick-inline">
                <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
                <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
              </div></div>
-           <div class="field"><span>到货日 *</span><input id="v3_arrived" type="date" value="${esc(sel('v3_arrived', today()))}"></div>
-           <div class="field"><span>柜号</span><input id="v3_ctr" placeholder="MSKU 4712 883" value="${esc(sel('v3_ctr', ''))}"></div>
-           <div class="field"><span>B/L 提单号</span><input id="v3_bl" placeholder="BL-SHA-2026-0118" value="${esc(sel('v3_bl', ''))}"></div>
-           <div class="field"><span>贸易方式</span><select id="v3_tm">
+           <div class="field"><span>到货日 <i class="u">Arrived</i> *</span><input id="v3_arrived" type="date" value="${esc(sel('v3_arrived', today()))}"></div>
+           <div class="field"><span>柜号 <i class="u">Container</i></span><input id="v3_ctr" placeholder="MSKU 4712 883" value="${esc(sel('v3_ctr', ''))}"></div>
+           <div class="field"><span>提单号 <i class="u">B/L</i></span><input id="v3_bl" placeholder="BL-SHA-2026-0118" value="${esc(sel('v3_bl', ''))}"></div>
+           <div class="field"><span>贸易方式 <i class="u">Trade mode</i></span><select id="v3_tm">
              <option value="general">一般贸易</option><option value="bonded">保税</option>
              <option value="reexport">复出口</option><option value="transit">中转</option></select></div>
-           <div class="field"><span>这批货仓储费 (USD)</span><input id="v3_charge" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(sel('v3_charge', ''))}"></div>
-           <div class="field"><span>费用备注</span><input id="v3_chargenote" placeholder="例如：本批共 20 箱" value="${esc(sel('v3_chargenote', ''))}"></div>
-           <div class="field"><span>发票号</span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
-           <div class="field"><span>船名</span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
-           <div class="field"><span>航次</span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
+           <div class="field"><span>仓储费 <i class="u">Storage fee · USD</i></span><input id="v3_charge" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(sel('v3_charge', ''))}"></div>
+           <div class="field"><span>费用备注 <i class="u">Fee note</i></span><input id="v3_chargenote" placeholder="这笔仓储费的说明，例如 1 个 40HQ 一次性预收" value="${esc(sel('v3_chargenote', ''))}"></div>
+           <div class="field"><span>发票号 <i class="u">Invoice</i></span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
+           <div class="field"><span>船名 <i class="u">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
+           <div class="field"><span>航次 <i class="u">Voyage</i></span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
            <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
-           <div class="field"><span>供应商 *</span>
+           <div class="field"><span>供应商 <i class="u">Vendor</i> *</span>
              <div class="pick-inline">
                <select id="v3_sup">${supOpts(sups, sel('v3_sup', ''))}</select>
                <button class="btn-dash mini" data-v3="newsup">＋ 新建</button>
              </div></div>
-           <div class="field"><span>来货批次号 *</span>
-             <input id="v3_lotno" placeholder="默认带发票号，可改" value="${esc(sel('v3_lotno', ''))}"></div>
+           <div class="field"><span>来货批次号 <i class="u">Lot</i> *</span>
+             <input id="v3_lotno" placeholder="默认取发票号，可按客户习惯改" value="${esc(sel('v3_lotno', ''))}"></div>
          </div>`;
     const headOut = `<div class="f2">
-           <div class="field"><span>客户 *</span>
+           <div class="field"><span>客户 <i class="u">Bill To</i> *</span>
              <div class="pick-inline">
                <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
                <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
              </div></div>
-           <div class="field"><span>客户单号</span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
-           <div class="field"><span>要求交期</span><input id="v3_due" type="date" value="${esc(sel('v3_due', ''))}"></div>
-           <div class="field"><span>目的地</span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
+           <div class="field"><span>客户单号 <i class="u">Customer ref</i></span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
+           <div class="field"><span>要求交期 <i class="u">Due date</i></span><input id="v3_due" type="date" value="${esc(sel('v3_due', ''))}"></div>
+           <div class="field"><span>目的地 <i class="u">Destination</i></span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
            <div class="field"><span>SF PO#</span><input id="v3_sfpo" placeholder="01261236" value="${esc(sel('v3_sfpo', ''))}"></div>
-           <div class="field"><span>发票号</span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
-           <div class="field"><span>船名</span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
-           <div class="field"><span>航次</span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
+           <div class="field"><span>发票号 <i class="u">Invoice</i></span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
+           <div class="field"><span>船名 <i class="u">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
+           <div class="field"><span>航次 <i class="u">Voyage</i></span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
            <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
-           <div class="field"><span>柜号</span><input id="v3_ctr" placeholder="MATU4608437" value="${esc(sel('v3_ctr', ''))}"></div>
+           <div class="field"><span>柜号 <i class="u">Container</i></span><input id="v3_ctr" placeholder="MATU4608437" value="${esc(sel('v3_ctr', ''))}"></div>
            <div class="field"><span>AWB 空运单号</span><input id="v3_awb" placeholder="JXU62671458" value="${esc(sel('v3_awb', ''))}"></div>
            <div class="field"><span>PRO #</span><input id="v3_pro" placeholder="4890" value="${esc(sel('v3_pro', ''))}"></div>
            <div class="field"><span>Via</span><input id="v3_via" placeholder="CUSTOM LOCAL PICKUP" value="${esc(sel('v3_via', ''))}"></div>
          </div>`;
     const locField = mode === 'in'
-      ? `<div class="field"><span>入库库位</span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
-    const nsLocField = `<div class="field"><span>入库库位</span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
+      ? `<div class="field"><span>入库库位 <i class="u">Location</i></span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
+    const nsLocField = `<div class="field"><span>入库库位 <i class="u">Location</i></span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
     openDrawer(mode === 'in' ? '新建入库单' : '新建出库单', `
       ${mode === 'in' ? headIn : headOut}
-      <div class="sec-t">① 选款号 <span class="mx-sub">可以手输款号或品名搜索${mode === 'out' ? '库存' : ''}，也可以直接新建一个款</span></div>
+      <div class="sec-t">① 选款 <i class="u">Select style</i> <span class="mx-sub">可以手输款号或品名搜索${mode === 'out' ? '库存' : ''}，也可以直接新建一个款</span></div>
       <div class="pick-row">
         <input id="v3_spu" placeholder="款号 / 品名 / SKU，例如 SPU-1001 或 卫衣" autocomplete="off" style="flex:1">
         <button class="btn-solid mini" data-v3="loadspu">载入款式</button>
@@ -385,41 +402,50 @@
           <span class="mx-sub">保存后矩阵里就有颜色×尺码，直接填数量</span></div>
       </div>
       ${mode === 'in' ? `<div class="note-line">${locField}</div>` : ''}
-      <div class="sec-t">② 按颜色 × 尺码填数量 <span class="mx-sub">填了数量的格子就算这一单的明细，不用再单独加行</span></div>
+      <div class="sec-t">② 数量明细 <i class="u">Qty by color × size</i> <span class="mx-sub">填了数量的格子即计入本单，不用另加行</span></div>
       <div id="v3mx"></div>
       ${mode === 'in' ? `
-      <div class="sec-t">③ 实际到货（仓库现场量的）<span class="mx-sub">按外箱实物填；英寸 / 磅是这边仓库的口径</span></div>
+      <div class="sec-t">③ 实收到货 <span class="mx-sub">按现场实测填写：箱数、外箱尺寸（英寸）、毛重（磅）</span></div>
       <div class="f2">
-        <div class="field"><span>实收箱数</span><input id="v3_rc_ctn" type="number" min="0" placeholder="现场点过的箱数"></div>
-        <div class="field"><span>实收毛重（lbs 磅）</span><input id="v3_rc_gw" type="number" min="0" step="0.1" placeholder="整票总毛重"></div>
-        <div class="field"><span>每箱长（in）</span><input id="v3_rc_l" type="number" min="0" step="0.1" placeholder="例如 23.6"></div>
-        <div class="field"><span>每箱宽（in）</span><input id="v3_rc_w" type="number" min="0" step="0.1" placeholder="例如 15.7"></div>
-        <div class="field"><span>每箱高（in）</span><input id="v3_rc_h" type="number" min="0" step="0.1" placeholder="例如 11.8"></div>
-        <div class="field"><span>体积（CBM）<span class="mx-sub">按长宽高自动算，可手改</span></span>
-          <input id="v3_rc_cbm" type="number" min="0" step="0.001" placeholder="填箱数和长宽高后自动算"></div>
-        <div class="field" style="grid-column:1/-1"><span>系统按商品资料估的（仅供参考，不写进单据）</span>
-          <input id="v3_calcout" disabled placeholder="填数量后自动汇总"></div>
+        <div class="field"><span>实收箱数 <i class="u">Cartons</i></span>
+          <input id="v3_rc_ctn" type="number" min="0" placeholder="例如 116"></div>
+        <div class="field"><span>毛重 <i class="u">Gross wt · lbs</i></span>
+          <input id="v3_rc_gw" type="number" min="0" step="0.1" placeholder="整票实称，例如 2860"></div>
+        <div class="field"><span>外箱长 <i class="u">L · in</i></span>
+          <input id="v3_rc_l" type="number" min="0" step="0.1" placeholder="例如 23.6"></div>
+        <div class="field"><span>外箱宽 <i class="u">W · in</i></span>
+          <input id="v3_rc_w" type="number" min="0" step="0.1" placeholder="例如 15.7"></div>
+        <div class="field"><span>外箱高 <i class="u">H · in</i></span>
+          <input id="v3_rc_h" type="number" min="0" step="0.1" placeholder="例如 11.8"></div>
+        <div class="field"><span>体积 <i class="u">Volume · CBM</i></span>
+          <input id="v3_rc_cbm" type="number" min="0" step="0.001" placeholder="按箱数 × 长 × 宽 × 高自动算">
+          <div class="mx-sub">自动算出后仍可手改</div></div>
+        <div class="field" style="grid-column:1/-1"><span>系统估算 <i class="u">Estimate</i></span>
+          <input id="v3_calcout" disabled placeholder="按商品主数据推算 · 仅供参考"></div>
       </div>
-      <div class="sec-t">④ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，高度可改；按款合并打板</span></div>
+      <div class="sec-t">④ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
       <div class="f2">
-        <div class="field"><span>装载高度</span><select id="v3_palh">
+        <div class="field"><span>装载高度 <i class="u">Height</i></span><select id="v3_palh">
           <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
-        <div class="field"><span>合并口径</span><select id="v3_palg">
+        <div class="field"><span>合并口径 <i class="u">Grouping</i></span><select id="v3_palg">
           <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
-        <div class="field"><span>系统建议板数</span><input id="v3_pala" disabled placeholder="填数量后自动算"></div>
-        <div class="field"><span>实际板数（可改）</span><input id="v3_pal" type="number" min="0" placeholder="留空=用建议值"></div>
-      </div>` : `
-      <div class="sec-t">③ 托盘与板数 <span class="mx-sub">按箱规自动算，可手改；板规 48 × 40 英寸</span></div>
+        <div class="field"><span>实际板数 <i class="u">Pallets</i></span>
+          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填，可不用系统建议"></div>
+      </div>
+      <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>` : `
+      <div class="sec-t">③ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
       <div class="f2">
-        <div class="field"><span>装载高度</span><select id="v3_palh">
+        <div class="field"><span>装载高度 <i class="u">Height</i></span><select id="v3_palh">
           <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
-        <div class="field"><span>合并口径</span><select id="v3_palg">
+        <div class="field"><span>合并口径 <i class="u">Grouping</i></span><select id="v3_palg">
           <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
-        <div class="field"><span>系统建议板数</span><input id="v3_pala" disabled placeholder="填数量后自动算"></div>
-        <div class="field"><span>实际板数（可改）</span><input id="v3_pal" type="number" min="0" placeholder="留空=用建议值"></div>
-        <div class="field"><span>箱数 · 毛重 · 体积</span><input id="v3_calcout" disabled placeholder="自动汇总"></div>
-      </div>`}
-      <div class="note-row"><span>整单备注</span>
+        <div class="field"><span>实际板数 <i class="u">Pallets</i></span>
+          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填，可不用系统建议"></div>
+        <div class="field"><span>箱数 · 毛重 · 体积 <i class="u">Cartons / GW / Volume</i></span>
+          <input id="v3_calcout" disabled placeholder="按商品主数据汇总"></div>
+      </div>
+      <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>`}
+      <div class="note-row"><span>整单备注 <i class="u">Remarks</i></span>
         <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
@@ -454,6 +480,8 @@
             rcCbm.value = (ctn * L * W * H / 61023.7441).toFixed(3);
             rcCbm.dataset.auto = '1';
           }
+          palHint(palletMix(mxPicks(), (D.getElementById('v3_palh') || {}).value || 80,
+                            (D.getElementById('v3_palg') || {}).value || 'style'));
         });
       });
     }
@@ -628,11 +656,11 @@
       <div><span>已停留</span><b>${a.charge_closed_at ? '已出清' : days + ' 天'}</b></div>
       <div><span>清零日</span><b>${esc(String(a.charge_closed_at || '').slice(0, 10) || '未出清')}</b></div>
       <div><span>柜号 / B/L</span><b>${esc(a.container_no || '-')} ${a.bl_no ? '/ ' + esc(a.bl_no) : ''}</b></div>
-      <div><span>贸易方式</span><b>${esc(TRADE_CN[a.trade_mode] || a.trade_mode || '-')}</b></div>
+      <div><span>贸易方式 <i class="u">Trade mode</i></span><b>${esc(TRADE_CN[a.trade_mode] || a.trade_mode || '-')}</b></div>
       <div><span>实收件数</span><b>${num(a.received_pcs)}</b></div>
       <div><span>批次余量</span><b>${num(a.remaining)}</b></div>
       <div><span>仓储费</span><b>${a.charge_usd ? money(a.charge_usd) + ' USD' : '未填'}</b></div>
-      <div><span>费用备注</span><b>${esc(a.charge_note || '-')}</b></div>
+      <div><span>费用备注 <i class="u">Fee note</i></span><b>${esc(a.charge_note || '-')}</b></div>
     </div>`;
     const timeline = `<div class="tl">
       <span class="on">到货 ${esc((a.arrived_date || '').slice(0, 10) || '-')}</span>
@@ -724,10 +752,10 @@
     const overdue = (o.status === 'created' || o.status === 'partial') && o.due_date && o.due_date < today();
     let h = `<div class="kv2">
       <div><span>客户</span><b>${esc(o.customer || '-')}</b></div>
-      <div><span>客户单号</span><b>${esc(o.customer_ref || '-')}</b></div>
+      <div><span>客户单号 <i class="u">Customer ref</i></span><b>${esc(o.customer_ref || '-')}</b></div>
       <div><span>下单日</span><b>${esc((o.created_at || '').slice(0, 10))}</b></div>
-      <div><span>要求交期</span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
-      <div><span>目的地</span><b>${esc(o.dest_country || '-')}</b></div>
+      <div><span>要求交期 <i class="u">Due date</i></span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
+      <div><span>目的地 <i class="u">Destination</i></span><b>${esc(o.dest_country || '-')}</b></div>
       <div><span>状态</span><b>${v3Status(o.status)}</b></div>
       <div><span>首次发运日</span><b>${esc((o.ship_date && o.ship_date !== '.') ? o.ship_date : '-')}</b></div>
     </div>`;
@@ -832,12 +860,12 @@
           `<option value="${k}">${t}</option>`).join('')}</select></div>
         <div class="field"><span>承运商</span><input id="s_carrier" placeholder="Old Dominion / XPO / FedEx Freight"></div>
         <div class="field"><span>主运单号 B/L·AWB</span><input id="s_doc" placeholder="OOCL-HK-88921"></div>
-        <div class="field"><span>柜号</span><input id="s_ctr" placeholder="MSKU 4712 883"></div>
+        <div class="field"><span>柜号 <i class="u">Container</i></span><input id="s_ctr" placeholder="MSKU 4712 883"></div>
         <div class="field"><span>封条号</span><input id="s_seal" placeholder="HK998877"></div>
         <div class="field"><span>船名航次</span><input id="s_vessel" placeholder="EVER GIVEN 052W"></div>
         <div class="field"><span>航班号</span><input id="s_flight" placeholder="CX880"></div>
         <div class="field"><span>卡车 / 挂车号 · 司机</span><input id="s_plate" placeholder="例如：TX 8842 / Trailer 5517 · J. Smith"></div>
-        <div class="field"><span>目的地</span><input id="s_dest" placeholder="Los Angeles"></div>
+        <div class="field"><span>目的地 <i class="u">Destination</i></span><input id="s_dest" placeholder="Los Angeles"></div>
         <div class="field" style="grid-column:1/-1"><span>备注</span><input id="s_rm" placeholder="首批发运"></div>
       </div>
       <div class="sec-t">选择待发运出库单 <span class="mx-sub">支持分批发运，未发数量保留在原订单</span></div>
@@ -1204,7 +1232,7 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>颜色</span><input id="in_color" placeholder="黑 Black"></div>
         <div class="field"><span>尺码</span><input id="in_size" placeholder="M"></div>
         <div class="field"><span>初始数量</span><input id="in_qty" type="number" min="0" value="0"></div>
-        <div class="field"><span>入库库位</span><select id="in_loc">${locOpts(locs, '')}</select></div>
+        <div class="field"><span>入库库位 <i class="u">Location</i></span><select id="in_loc">${locOpts(locs, '')}</select></div>
         <div class="field"><span>安全库存</span><input id="in_safety" type="number" min="0" value="0"></div>
       </div>
       <div class="mx-hint">初始数量大于 0 时，会把货直接放进选的库位（相当于一次入库），并记录库存流水。</div>`,
@@ -1584,7 +1612,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <div><span>运输方式</span><b>${esc(U.MODE_CN[s.mode] || s.mode || '-')}</b></div>
       <div><span>承运商</span><b>${esc(s.carrier || '-')}</b></div>
       <div><span>主运单号</span><b>${esc(s.doc_no || '-')}</b></div>
-      <div><span>柜号</span><b>${esc(s.container_no || '-')}</b></div>
+      <div><span>柜号 <i class="u">Container</i></span><b>${esc(s.container_no || '-')}</b></div>
       <div><span>封条</span><b>${esc(s.seal_no || '-')}</b></div>
       <div><span>船名航次</span><b>${esc(s.vessel_voyage || '-')}</b></div>
       <div><span>航班</span><b>${esc(s.flight_no || '-')}</b></div>
@@ -1680,10 +1708,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         V3.imp = d;
         const hd = d.header || {};
         let h = `<div class="kv2" style="margin-top:12px">
-          <div><span>发票号</span><b>${esc(hd.invoice_no || '-')}</b></div>
+          <div><span>发票号 <i class="u">Invoice</i></span><b>${esc(hd.invoice_no || '-')}</b></div>
           <div><span>ETD</span><b>${esc(hd.etd || '-')}</b></div>
           <div><span>船名 / 航次</span><b>${esc((hd.vessel || '-') + ' / ' + (hd.voyage || '-'))}</b></div>
-          <div><span>柜号</span><b>${esc(hd.container || '-')}</b></div>
+          <div><span>柜号 <i class="u">Container</i></span><b>${esc(hd.container || '-')}</b></div>
         </div><table class="lines"><thead><tr><th>SF PO#</th><th>款号</th><th>颜色</th><th class="num">件数</th>
           <th class="num">箱数</th><th class="num">PCS/CTN</th><th class="num">单箱毛重</th><th>箱规</th></tr></thead><tbody>`;
         (d.lines || []).forEach(l => {
