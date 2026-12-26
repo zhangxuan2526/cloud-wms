@@ -300,7 +300,8 @@
   function snapHdr() {
     const h = {};
     ['v3_cust', 'v3_arrived', 'v3_loc', 'v3_ctr', 'v3_bl', 'v3_tm', 'v3_charge', 'v3_chargenote',
-      'v3_ref', 'v3_due', 'v3_dest', 'v3_inc', 'v3_rm'].forEach(k => {
+      'v3_ref', 'v3_due', 'v3_dest', 'v3_inc', 'v3_rm',
+      'v3_rc_ctn', 'v3_rc_gw', 'v3_rc_l', 'v3_rc_w', 'v3_rc_h', 'v3_rc_cbm'].forEach(k => {
       const e = D.getElementById(k);
       if (e) h[k] = e.value;
     });
@@ -386,6 +387,28 @@
       ${mode === 'in' ? `<div class="note-line">${locField}</div>` : ''}
       <div class="sec-t">② 按颜色 × 尺码填数量 <span class="mx-sub">填了数量的格子就算这一单的明细，不用再单独加行</span></div>
       <div id="v3mx"></div>
+      ${mode === 'in' ? `
+      <div class="sec-t">③ 实际到货（仓库现场量的）<span class="mx-sub">按外箱实物填；英寸 / 磅是这边仓库的口径</span></div>
+      <div class="f2">
+        <div class="field"><span>实收箱数</span><input id="v3_rc_ctn" type="number" min="0" placeholder="现场点过的箱数"></div>
+        <div class="field"><span>实收毛重（lbs 磅）</span><input id="v3_rc_gw" type="number" min="0" step="0.1" placeholder="整票总毛重"></div>
+        <div class="field"><span>每箱长（in）</span><input id="v3_rc_l" type="number" min="0" step="0.1" placeholder="例如 23.6"></div>
+        <div class="field"><span>每箱宽（in）</span><input id="v3_rc_w" type="number" min="0" step="0.1" placeholder="例如 15.7"></div>
+        <div class="field"><span>每箱高（in）</span><input id="v3_rc_h" type="number" min="0" step="0.1" placeholder="例如 11.8"></div>
+        <div class="field"><span>体积（CBM）<span class="mx-sub">按长宽高自动算，可手改</span></span>
+          <input id="v3_rc_cbm" type="number" min="0" step="0.001" placeholder="填箱数和长宽高后自动算"></div>
+        <div class="field" style="grid-column:1/-1"><span>系统按商品资料估的（仅供参考，不写进单据）</span>
+          <input id="v3_calcout" disabled placeholder="填数量后自动汇总"></div>
+      </div>
+      <div class="sec-t">④ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，高度可改；按款合并打板</span></div>
+      <div class="f2">
+        <div class="field"><span>装载高度</span><select id="v3_palh">
+          <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
+        <div class="field"><span>合并口径</span><select id="v3_palg">
+          <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
+        <div class="field"><span>系统建议板数</span><input id="v3_pala" disabled placeholder="填数量后自动算"></div>
+        <div class="field"><span>实际板数（可改）</span><input id="v3_pal" type="number" min="0" placeholder="留空=用建议值"></div>
+      </div>` : `
       <div class="sec-t">③ 托盘与板数 <span class="mx-sub">按箱规自动算，可手改；板规 48 × 40 英寸</span></div>
       <div class="f2">
         <div class="field"><span>装载高度</span><select id="v3_palh">
@@ -395,7 +418,7 @@
         <div class="field"><span>系统建议板数</span><input id="v3_pala" disabled placeholder="填数量后自动算"></div>
         <div class="field"><span>实际板数（可改）</span><input id="v3_pal" type="number" min="0" placeholder="留空=用建议值"></div>
         <div class="field"><span>箱数 · 毛重 · 体积</span><input id="v3_calcout" disabled placeholder="自动汇总"></div>
-      </div>
+      </div>`}
       <div class="note-row"><span>整单备注</span>
         <input id="v3_rm" placeholder="例如：缺箱 2 件待下次补发；外箱受潮已拍照" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
@@ -416,6 +439,24 @@
       const el = D.getElementById(id);
       if (el) el.addEventListener('change', mxSum);
     });
+    // 现场量的箱数与长宽高 → 体积自动算（1 CBM = 61023.7441 立方英寸）
+    const rcCbm = D.getElementById('v3_rc_cbm');
+    if (rcCbm) {
+      rcCbm.addEventListener('input', () => { rcCbm.dataset.auto = '0'; });
+      ['v3_rc_ctn', 'v3_rc_l', 'v3_rc_w', 'v3_rc_h'].forEach(id => {
+        const el = D.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', () => {
+          if (rcCbm.dataset.auto === '0') return;
+          const g = i => Number((D.getElementById(i) || {}).value) || 0;
+          const ctn = g('v3_rc_ctn'), L = g('v3_rc_l'), W = g('v3_rc_w'), H = g('v3_rc_h');
+          if (ctn && L && W && H) {
+            rcCbm.value = (ctn * L * W * H / 61023.7441).toFixed(3);
+            rcCbm.dataset.auto = '1';
+          }
+        });
+      });
+    }
     const inp = D.getElementById('v3_spu');
     if (inp) {
       const hits = D.getElementById('v3_hits');
@@ -574,9 +615,16 @@
       const d0 = new Date(s + 'T00:00:00'); const d1 = new Date(today() + 'T00:00:00');
       return Math.max(0, Math.round((d1 - d0) / 86400000));
     })();
+    const rcDim = (a.rc_l && a.rc_w && a.rc_h)
+      ? `${a.rc_l} × ${a.rc_w} × ${a.rc_h} in` : '-';
     let h = `<div class="kv2">
       <div><span>客户</span><b>${esc(a.customer || '-')}</b></div>
+      <div><span>供应商</span><b>${esc(a.supplier_name || a.supplier || '-')}</b></div>
       <div><span>到货日</span><b>${esc((a.arrived_date || '').slice(0, 10) || '-')}</b></div>
+      <div><span>实收箱数</span><b>${a.rc_cartons ? num(a.rc_cartons) + ' 箱' : '-'}</b></div>
+      <div><span>每箱尺寸</span><b>${esc(rcDim)}</b></div>
+      <div><span>毛重</span><b>${a.rc_gw_lbs ? num(a.rc_gw_lbs) + ' lbs' : '-'}</b></div>
+      <div><span>体积</span><b>${a.rc_cbm ? Number(a.rc_cbm).toFixed(3) + ' CBM' : '-'}</b></div>
       <div><span>已停留</span><b>${a.charge_closed_at ? '已出清' : days + ' 天'}</b></div>
       <div><span>清零日</span><b>${esc(String(a.charge_closed_at || '').slice(0, 10) || '未出清')}</b></div>
       <div><span>柜号 / B/L</span><b>${esc(a.container_no || '-')} ${a.bl_no ? '/ ' + esc(a.bl_no) : ''}</b></div>
@@ -2028,6 +2076,9 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           location: gv('v3_loc'), container_no: gv('v3_ctr'), bl_no: gv('v3_bl'),
           trade_mode: gv('v3_tm'), charge_usd: gv('v3_charge'), charge_note: gv('v3_chargenote'),
           remark: gv('v3_rm'),
+          rc_cartons: gv('v3_rc_ctn'), rc_gw_lbs: gv('v3_rc_gw'),
+          rc_l: gv('v3_rc_l'), rc_w: gv('v3_rc_w'), rc_h: gv('v3_rc_h'),
+          rc_cbm: gv('v3_rc_cbm'),
           items: items.map(r => ({ sku: r.sku, qty: Number(r.qty), expected_qty: Number(r.qty),
             diff_type: r.diff_type || 'none', remark: r.remark || '', line_status: 'ok',
             location: r.location || gv('v3_loc') || '' })),
@@ -2054,8 +2105,15 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
                      trade: trade };
       const total = items.reduce((a, r) => a + Number(r.qty || 0), 0);
       const custName = (custEl && custEl.selectedOptions[0]) ? custEl.selectedOptions[0].textContent : '-';
-      const sumRow = ['箱数 / 毛重 / 体积', mix.cartons + ' 箱 · ' + (Math.round(mix.gw * 10) / 10) + ' kg · ' + (Math.round(mix.m3 * 1000) / 1000) + ' m³',
-                      '板数', pal + ' 板（' + (gv('v3_pal') ? '手填' : '系统建议 ' + mix.pallets) + '，' + trade.pallet_height + '″）'];
+      const rcDim = (body.rc_l && body.rc_w && body.rc_h)
+        ? body.rc_l + ' × ' + body.rc_w + ' × ' + body.rc_h + ' in' : '-';
+      const sumRow = st.mode === 'in'
+        ? ['实收箱数 / 毛重', (body.rc_cartons || '-') + ' 箱 · ' + (body.rc_gw_lbs ? body.rc_gw_lbs + ' lbs' : '-'),
+           '每箱尺寸 / 体积', rcDim + ' · ' + (body.rc_cbm ? body.rc_cbm + ' CBM' : '-'),
+           '板数', pal + ' 板（' + (gv('v3_pal') ? '手填' : '系统建议 ' + mix.pallets) + '，' + trade.pallet_height + '″）',
+           '系统估算（仅供参考）', mix.cartons + ' 箱 · ' + (Math.round(mix.gw * 10) / 10) + ' kg · ' + (Math.round(mix.m3 * 1000) / 1000) + ' m³']
+        : ['箱数 / 毛重 / 体积', mix.cartons + ' 箱 · ' + (Math.round(mix.gw * 10) / 10) + ' kg · ' + (Math.round(mix.m3 * 1000) / 1000) + ' m³',
+           '板数', pal + ' 板（' + (gv('v3_pal') ? '手填' : '系统建议 ' + mix.pallets) + '，' + trade.pallet_height + '″）'];
       const head2 = (st.mode === 'in'
         ? [['客户', custName],
            ['供应商', (D.getElementById('v3_sup') || {}).selectedOptions ? D.getElementById('v3_sup').selectedOptions[0].textContent : '-'],

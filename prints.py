@@ -516,6 +516,14 @@ def putaway_sheet(a, items, title="上架单"):
         ("来货批次 / Lot", a.get("lot_no")),
         ("贸易方式 / Trade mode", trade_cn(a.get("trade_mode"))),
         ("总件数 / Total pcs", sum(int(i.get("qty") or 0) for i in items)),
+        # 现场量到的到货实况：箱数、外箱尺寸(英寸)、毛重(磅)、体积
+        ("实收箱数 / Cartons", a.get("rc_cartons") or None),
+        ("每箱尺寸 / Ctns (in)", ("%g × %g × %g in" % (float(a.get("rc_l") or 0),
+                                                    float(a.get("rc_w") or 0),
+                                                    float(a.get("rc_h") or 0)))
+         if (a.get("rc_l") and a.get("rc_w") and a.get("rc_h")) else None),
+        ("毛重 / Gross wt", ("%g lbs" % float(a["rc_gw_lbs"])) if a.get("rc_gw_lbs") else None),
+        ("体积 / Volume", ("%.3f CBM" % float(a["rc_cbm"])) if a.get("rc_cbm") else None),
     ]))
     show_lot = any(it.get("lot_no") for it in items)
     lot_th = '<th style="width:24mm">批次 Lot</th>' if show_lot else ""

@@ -426,6 +426,13 @@ def migrate(conn):
     for col, decl in [("inspect_type", "TEXT"), ("aql_sample", "INTEGER"), ("disposition", "TEXT")]:
         if col not in qc_c:
             conn.execute("ALTER TABLE qc_records ADD COLUMN %s %s" % (col, decl))
+    # 入库单的「实际到货」是仓库现场量的：实收箱数、外箱长宽高(英寸)、毛重(磅)、体积(CBM 可手改)
+    asn_c = _cols("asns")
+    for col, ddl in (("rc_cartons", "INTEGER"), ("rc_l", "REAL"), ("rc_w", "REAL"),
+                     ("rc_h", "REAL"), ("rc_gw_lbs", "REAL"), ("rc_cbm", "REAL")):
+        if col not in asn_c:
+            conn.execute("ALTER TABLE asns ADD COLUMN %s %s" % (col, ddl))
+
     ds_c = _cols("defect_stock")
     # 不良品要说得清三件事：从哪来（来源单 + 供应商 + 批次）、现在放哪（不良库位）、良品库存扣没扣
     for col, ddl in (("location", "TEXT"), ("from_location", "TEXT"), ("lot_id", "INTEGER"),
@@ -2446,7 +2453,8 @@ class Handler(BaseHTTPRequestHandler):
                                                   WHERE i.asn_id=? AND IFNULL(i.line_status,'ok')='ok'
                                                   ORDER BY p.sku""", (a["id"],)).fetchall()]
                 info = {k: _v(a, k) for k in ("no", "arrived_date", "supplier", "container_no",
-                                              "bl_no", "trade_mode")}
+                                              "bl_no", "trade_mode", "rc_cartons", "rc_l", "rc_w",
+                                              "rc_h", "rc_gw_lbs", "rc_cbm")}
                 info["supplier"] = _v(a, "supplier_name") or _v(a, "supplier")
                 info["customer"] = c["name"] if c else ""
                 self.send_html(prints.putaway_sheet(info, items))
@@ -5392,6 +5400,19 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                                       (body.get("origin_country") or "").strip(),
                                       user["username"], now()))
                 lot_id = cur3.lastrowid
+                # 现场量到的到货数据：有就存，没填留空（不编 0，避免后面算体积算成 0）
+                def _numf(v):
+                    try:
+                        return float(v) if v not in (None, "") else None
+                    except (TypeError, ValueError):
+                        return None
+                rc = {k: _numf(body.get(k)) for k in
+                      ("rc_cartons", "rc_l", "rc_w", "rc_h", "rc_gw_lbs", "rc_cbm")}
+                if any(v is not None for v in rc.values()):
+                    conn.execute("""UPDATE asns SET rc_cartons=?, rc_l=?, rc_w=?, rc_h=?,
+                                      rc_gw_lbs=?, rc_cbm=? WHERE id=?""",
+                                 (rc["rc_cartons"], rc["rc_l"], rc["rc_w"], rc["rc_h"],
+                                  rc["rc_gw_lbs"], rc["rc_cbm"], aid))
                 conn.execute("UPDATE asns SET invoice_no=IFNULL(NULLIF(invoice_no,''),?) WHERE id=?",
                              (inv_no or lot_no, aid))
                 total, lines = 0, 0
