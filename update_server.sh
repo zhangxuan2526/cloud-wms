@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# 线上更新：拉最新代码 → 备份数据库 → 迁移 → 重启服务（网址不变）
+# 用法（在服务器上 root 执行）：
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/zhangxuan2526/cloud-wms/main/update_server.sh)"
+# 或已经把本文件放在服务器上时： bash update_server.sh
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-/opt/cloud-wms}"
+REPO="${REPO:-https://github.com/zhangxuan2526/cloud-wms.git}"
+UNIT=/etc/systemd/system/cloud-wms.service
+STAMP="$(date +%Y%m%d_%H%M%S)"
+BK_DIR=/root/wms-backups
+
+[ "$(id -u)" = "0" ] || { echo "请用 root 执行"; exit 1; }
+[ -d "$APP_DIR" ] || { echo "找不到 $APP_DIR，这台机器好像还没部署过"; exit 1; }
+
+DATABASE_URL="$(grep -m1 '^Environment=DATABASE_URL=' "$UNIT" | cut -d= -f2-)"
+[ -n "$DATABASE_URL" ] || { echo "没能从 $UNIT 读到 DATABASE_URL"; exit 1; }
+
+echo "== 1/6 备份数据库 =="
+mkdir -p "$BK_DIR"
+PGBIN="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | tail -1)"
+"$PGBIN/pg_dump" "$DATABASE_URL" | gzip > "$BK_DIR/wms-before-update-$STAMP.sql.gz"
+ls -lh "$BK_DIR/wms-before-update-$STAMP.sql.gz"
+
+echo "== 2/6 备份现有代码 =="
+tar czf "/root/wms-code-$STAMP.tgz" -C "$APP_DIR" --exclude=.venv --exclude=warehouse.db . 2>/dev/null || true
+echo "/root/wms-code-$STAMP.tgz"
+
+echo "== 3/6 拉最新代码 =="
+TMP="$(mktemp -d)"
+git clone -q --depth 1 "$REPO" "$TMP/repo"
+cd "$TMP/repo"
+echo "目标版本： $(git log --oneline -1)"
+
+echo "== 4/6 覆盖代码（保留 .venv / 本地库 / .seeded）=="
+if command -v rsync >/dev/null; then
+  rsync -a --delete \
+    --exclude='.venv' --exclude='warehouse.db*' --exclude='.seeded' \
+    --exclude='__pycache__' --exclude='.git' \
+    "$TMP/repo/" "$APP_DIR/"
+else
+  find "$APP_DIR" -maxdepth 1 -type f \( -name '*.py' -o -name '*.sh' -o -name '*.md' -o -name '*.txt' \) -delete
+  rm -rf "$APP_DIR/static" "$APP_DIR/templates"
+  tar cf - --exclude=.git --exclude=.venv --exclude='warehouse.db*' . | (cd "$APP_DIR" && tar xf -)
+fi
+rm -rf "$TMP"
+
+cd "$APP_DIR"
+if [ -f requirements.txt ] && [ -x .venv/bin/pip ]; then
+  .venv/bin/pip install -q -i https://mirrors.aliyun.com/pypi/simple/ -r requirements.txt
+fi
+
+echo "== 5/6 数据库迁移（只加列，不动数据）=="
+export DATABASE_URL
+.venv/bin/python - <<'PY'
+import db
+assert db.ENABLED, "PostgreSQL 没生效，先别重启"
+import app
+app.init_db()                      # 建表 + 只补齐缺失的列，业务数据不动
+conn = app.db()
+try:
+    def cols(t):
+        return [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % t)]
+    miss = [c for c in ("short_qty", "short_note") if c not in cols("shipments")]
+    miss += [c for c in ("item_id", "shipped_qty") if c not in cols("shipment_items")]
+    assert not miss, "迁移后仍缺字段：%s" % miss
+    print("迁移完成，新字段已就位：shipments.short_qty / short_note，shipment_items.item_id / shipped_qty")
+finally:
+    conn.close()
+PY
+
+echo "== 6/6 重启并自检 =="
+systemctl restart cloud-wms
+sleep 4
+systemctl is-active cloud-wms
+PORT="$(grep -m1 '^Environment=PORT=' "$UNIT" | cut -d= -f2-)"; PORT="${PORT:-8080}"
+curl -s -m 8 -o /dev/null -w "本机 HTTP %{http_code}\n" "http://127.0.0.1:$PORT/"
+curl -s -m 8 "http://127.0.0.1:$PORT/api/health" 2>/dev/null | head -c 200 || true
+echo
+echo "更新完成。网址不变。回滚方法："
+echo "  代码： tar xzf /root/wms-code-$STAMP.tgz -C $APP_DIR && systemctl restart cloud-wms"
+echo "  数据： gunzip -c $BK_DIR/wms-before-update-$STAMP.sql.gz | $PGBIN/psql \"$DATABASE_URL\""
