@@ -572,6 +572,24 @@
     '请先填写款号，再点击「载入款式」': 'Enter a style code first, then click "Load Style"',
     '，填数量即可入库': ', enter quantities to receive',
 
+    /* 回收站 / 导出筛选 / 收货地址 / 低库存（本轮新增） */
+    '回收站': 'Recycle bin',
+    '删除客户或库位时只做标记，单据与历史记录不受影响。恢复到列表后即可继续选用；单据本身请使用「作废」，不进入回收站。':
+      'Deleting a customer or location only marks the record; documents and history stay intact. Restored records return to the lists immediately. Documents themselves are voided, not recycled.',
+    '类型': 'Type', '名称': 'Name', '删除时间': 'Deleted at', '恢复': 'Restore',
+    '回收站为空。': 'The recycle bin is empty.',
+    '已恢复': 'Restored', '恢复失败': 'Restore failed',
+    '恢复该记录？恢复后立即出现在对应的下拉与列表中。':
+      'Restore this record? It returns to the dropdowns and lists immediately.',
+    '起始日期': 'From', '结束日期': 'To', '留空为全部': 'Blank for all',
+    '日期按单据业务日期过滤（出库单按下单日、入库单按到货日、流水按发生日）；条件会写入文件头并在导出记录中留档。':
+      'Dates filter on business dates: order date for outbound, arrival date for inbound, posting date for movements. The conditions are written into the file header and kept in Export history.',
+    '收货地址': 'Ship to', '收货联系人': 'Contact', '联系电话': 'Phone',
+    '低于安全库存': 'Below safety stock',
+    '按商品安全库存比对，含多个库位合计': 'Compared with item safety stock, all locations combined',
+    '在<b>系统 → 回收站</b>点<b>恢复</b>即可，历史单据不受影响。':
+      'Open System → Recycle bin and click Restore; historical documents are unaffected.',
+
     /* 来货差异口径（A 实收入账 + 待确认不入账） */
     '明细行「处理」为「已入库」时按实收数量入账；「待客户确认」「已拒收」只登记差异，不占用可用库存，确认后在入库单里放行或拒收。':
       'Lines marked Received post at the actual quantity. Pending customer confirmation or Rejected lines record the variance only and never occupy available stock; release or reject them from the inbound order once confirmed.',

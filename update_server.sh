@@ -75,6 +75,29 @@ finally:
     conn.close()
 PY
 
+echo "== 5.5/6 安装每日备份（保留 14 份）=="
+install -m 755 "$APP_DIR/backup_server.sh" /usr/local/bin/wms-backup.sh
+cat > /etc/systemd/system/wms-backup.service <<'UNITEOF'
+[Unit]
+Description=CloudWMS daily backup
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wms-backup.sh
+UNITEOF
+cat > /etc/systemd/system/wms-backup.timer <<'UNITEOF'
+[Unit]
+Description=CloudWMS daily backup timer
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNITEOF
+systemctl daemon-reload
+systemctl enable --now wms-backup.timer >/dev/null 2>&1 || true
+systemctl list-timers wms-backup.timer --no-pager 2>/dev/null | head -3 || true
+ls -1t /root/wms-backups/wms-daily-*.sql.gz 2>/dev/null | head -3 || true
+
 echo "== 6/6 重启并自检 =="
 systemctl restart cloud-wms
 sleep 4

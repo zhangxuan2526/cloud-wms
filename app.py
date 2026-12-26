@@ -207,8 +207,17 @@ def check_pw(pw: str, stored: str) -> bool:
     return secrets.compare_digest(hash_pw(pw, salt), stored)
 
 
+try:
+    from zoneinfo import ZoneInfo
+    BIZ_TZ = ZoneInfo("America/Los_Angeles")
+except Exception:  # 老 Python 没有 zoneinfo 时退回固定偏移（PST），只作兜底
+    BIZ_TZ = None
+BIZ_TZ_NAME = "PT"
+
+
 def now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    """业务时间统一按洛杉矶时间（PT）落库；历史数据保持原样，不做批量换算。"""
+    return (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def migrate(conn):
@@ -559,6 +568,16 @@ def migrate(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_shp_status ON shipments(status)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_shp_items ON shipment_items(shipment_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_shp_order ON shipment_items(order_id)")
+
+    # 回收站：客户与库位改为软删除，删除后可在回收站恢复
+    for tbl in ("customers", "locations"):
+        cols = _cols(tbl)
+        if "deleted_at" not in cols:
+            conn.execute("ALTER TABLE %s ADD COLUMN deleted_at TEXT" % tbl)
+    # 出库单：收货地址 / 联系人 / 电话快照
+    for col, decl in [("ship_to", "TEXT"), ("ship_contact", "TEXT"), ("ship_phone", "TEXT")]:
+        if col not in _cols("orders"):
+            conn.execute("ALTER TABLE orders ADD COLUMN %s %s" % (col, decl))
 
     # 入库单：到货日（计费起算）、一次性总价仓储费、清零日、撤销
     a_c = _cols("asns")
@@ -3453,7 +3472,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             if not self.require_login():
                 return
             conn = db()
-            rows = [dict(r) for r in conn.execute("SELECT * FROM locations ORDER BY code")]
+            rows = [dict(r) for r in conn.execute("SELECT * FROM locations WHERE IFNULL(deleted_at,'')='' ORDER BY code")]
             conn.close()
             return self.send_json({"ok": True, "data": rows})
 
@@ -4450,6 +4469,11 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     "vas_pending": g("SELECT COUNT(*) FROM vas_orders WHERE status IN ('pending','working')"),
                     "in_stock_pcs": g("SELECT IFNULL(SUM(qty),0) FROM stock"),
                     "draft_shipments": g("SELECT COUNT(*) FROM shipments WHERE status='draft'"),
+                    "low_stock": g("""SELECT COUNT(*) FROM (
+                                        SELECT p.id FROM products p
+                                          JOIN stock st ON st.product_id=p.id
+                                         WHERE p.status='active' AND IFNULL(p.safety_stock,0)>0
+                                         GROUP BY p.id HAVING IFNULL(SUM(st.qty),0) < p.safety_stock)"""),
                 }
                 loads = conn.execute("""
                     SELECT s.id, s.no, s.status, s.ship_date, IFNULL(s.mode,'sea') mode, IFNULL(s.carrier,'') carrier,
@@ -4540,12 +4564,46 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     rows.append(d)
                 return self.send_json({"ok": True, "data": rows}) or True
 
+            if path == "/api/wms/import/template":
+                kind = (qs.get("kind") or ["out"])[0]
+                if kind == "in":
+                    head_row = ["Style", "Item", "Color", "Size", "Qty", "Cartons", "G.W.(lbs)", "CBM"]
+                    demo = [["SPU-1001", "连帽卫衣", "Black", "M", "120", "6", "38.5", "0.42"]]
+                else:
+                    head_row = ["Style", "Item", "Color", "Size", "Qty"]
+                    demo = [["SPU-1001", "连帽卫衣", "Black", "M", "120"]]
+                buf = _csv_bytes(demo, head_row)
+                body_b = buf if isinstance(buf, bytes) else str(buf).encode("utf-8-sig")
+                if not body_b.startswith(b"\xef\xbb\xbf"):
+                    body_b = b"\xef\xbb\xbf" + body_b
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="import_template_%s.csv"' % kind)
+                self.send_header("Content-Length", str(len(body_b)))
+                self.end_headers()
+                self.wfile.write(body_b)
+                return True
+
+            if path == "/api/wms/recycle":
+                if user["role"] != "admin":
+                    raise BizError("admin_only")
+                out = []
+                for r in conn.execute("""SELECT id, name, IFNULL(deleted_at,'') deleted_at FROM customers
+                                          WHERE IFNULL(deleted_at,'')<>'' ORDER BY deleted_at DESC"""):
+                    out.append({"kind": "customer", "id": r["id"], "name": r["name"], "deleted_at": r["deleted_at"]})
+                for r in conn.execute("""SELECT code, COALESCE(description,'') descr, IFNULL(deleted_at,'') deleted_at
+                                          FROM locations WHERE IFNULL(deleted_at,'')<>'' ORDER BY deleted_at DESC"""):
+                    out.append({"kind": "location", "id": r["code"], "name": r["code"],
+                                "note": r["descr"] or "", "deleted_at": r["deleted_at"]})
+                out.sort(key=lambda x: x.get("deleted_at") or "", reverse=True)
+                return self.send_json({"ok": True, "data": out}) or True
+
             if path == "/api/wms/locations":
                 rows = conn.execute("""
                     SELECT l.code, COALESCE(l.description,'') descr, COALESCE(l.description_en,'') descr_en,
                       (SELECT COUNT(DISTINCT st.product_id) FROM stock st WHERE st.location=l.code AND st.qty>0) skus,
                       (SELECT IFNULL(SUM(st.qty),0) FROM stock st WHERE st.location=l.code) qty
-                    FROM locations l ORDER BY l.code""").fetchall()
+                    FROM locations l WHERE IFNULL(l.deleted_at,'')='' ORDER BY l.code""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             if path == "/api/wms/asns":
@@ -5161,7 +5219,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     total = conn.execute("SELECT COUNT(*) c FROM locations").fetchone()["c"]
                     if total <= 1:
                         raise BizError("location_last")
-                    conn.execute("DELETE FROM locations WHERE code=?", (old_code,))
+                    conn.execute("UPDATE locations SET deleted_at=? WHERE code=?", (now(), old_code))
                     conn.commit()
                     return self.send_json({"ok": True}) or True
                 new_code = (body.get("code") or old_code).strip()
@@ -5802,14 +5860,17 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 no = doc_no(conn, "orders", "no", "SO-", 4)
                 conn.execute("BEGIN")
                 cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,carrier,remark,created_by,created_at,
-                                        dest_country,incoterm,customs_status,due_date)
-                                      VALUES(?,?,?,'created',?,?,?,?,?,?,'pending',?)""",
+                                        dest_country,incoterm,customs_status,due_date,ship_to,ship_contact,ship_phone)
+                                      VALUES(?,?,?,'created',?,?,?,?,?,?,'pending',?,?,?,?)""",
                                    (no, cid, (body.get("customer_ref") or "").strip(),
                                     (body.get("carrier") or "").strip(),
                                     (body.get("remark") or "").strip(), user["username"], now(),
                                     (body.get("dest_country") or "").strip(),
                                     (body.get("incoterm") or "FOB").strip(),
-                                    (body.get("due_date") or "").strip()))
+                                    (body.get("due_date") or "").strip(),
+                                    (body.get("ship_to") or "").strip(),
+                                    (body.get("ship_contact") or "").strip(),
+                                    (body.get("ship_phone") or "").strip()))
                 oid = cur.lastrowid
                 for pid, q, raw, lstat, it in rows:
                     conn.execute("""INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty,
@@ -6056,22 +6117,49 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
 
         if path == "/api/wms/exports":
             kind = (body.get("kind") or "orders").strip()
+            flt = body.get("filters") or {}
+            f_from = (flt.get("date_from") or "").strip()
+            f_to = (flt.get("date_to") or "").strip()
+            f_cust = (flt.get("customer") or "").strip()
+            f_loc = (flt.get("location") or "").strip()
+            f_sku = (flt.get("sku") or "").strip()
+
+            def _range(col):
+                w, p = [], []
+                if f_from:
+                    w.append("substr(IFNULL(%s,''),1,10)>=?" % col); p.append(f_from)
+                if f_to:
+                    w.append("substr(IFNULL(%s,''),1,10)<=?" % col); p.append(f_to)
+                return w, p
+
             conn = db()
             try:
                 if kind == "orders":
-                    rows = conn.execute("""SELECT o.no, IFNULL(c.name,''), o.carrier, o.status, o.created_at,
-                                             (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id),
-                                             IFNULL(o.dest_country,''), IFNULL(o.incoterm,''), IFNULL(o.customs_status,'')
-                                           FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.id DESC""").fetchall()
+                    w, p = _range("o.created_at")
+                    if f_cust:
+                        w.append("c.name=?"); p.append(f_cust)
+                    sql = """SELECT o.no, IFNULL(c.name,''), o.carrier, o.status, o.created_at,
+                               (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id),
+                               IFNULL(o.dest_country,''), IFNULL(o.incoterm,''), IFNULL(o.customs_status,'')
+                             FROM orders o LEFT JOIN customers c ON c.id=o.customer_id"""
+                    if w:
+                        sql += " WHERE " + " AND ".join(w)
+                    rows = conn.execute(sql + " ORDER BY o.id DESC", tuple(p)).fetchall()
                     head = ["Order #", "Customer", "Carrier", "Status", "Created", "Units",
                             "Destination", "Incoterm", "Customs"]
                 elif kind == "asn":
-                    rows = conn.execute("""SELECT a.no, IFNULL(c.name,''), a.supplier, a.eta, a.status,
+                    w, p = _range("a.arrived_date")
+                    if f_cust:
+                        w.append("c.name=?"); p.append(f_cust)
+                    _asql = """SELECT a.no, IFNULL(c.name,''), a.supplier, a.eta, a.status,
                                              (SELECT IFNULL(SUM(expected_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
                                              (SELECT IFNULL(SUM(received_qty),0) FROM asn_items i WHERE i.asn_id=a.id),
                                              IFNULL(a.container_no,''), IFNULL(a.bl_no,''), IFNULL(a.trade_mode,''),
                                              IFNULL(a.origin_country,''), IFNULL(a.port_of_loading,'')
-                                           FROM asns a LEFT JOIN customers c ON c.id=a.customer_id ORDER BY a.id DESC""").fetchall()
+                                           FROM asns a LEFT JOIN customers c ON c.id=a.customer_id"""
+                    if w:
+                        _asql += " WHERE " + " AND ".join(w)
+                    rows = conn.execute(_asql + " ORDER BY a.id DESC", tuple(p)).fetchall()
                     head = ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received",
                             "Container", "B/L", "Trade mode", "Origin", "POL"]
                 elif kind == "qc":
@@ -6118,25 +6206,38 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                             "Avg units/day", "Snapshot days", "Inbound units", "Inbound docs",
                             "Outbound units", "Outbound docs", "Adjust events"]
                 elif kind == "inventory":
+                    w, p = ["st.qty>0"], []
+                    if f_loc:
+                        w.append("st.location=?"); p.append(f_loc)
+                    if f_sku:
+                        w.append("(UPPER(p.sku) LIKE UPPER(?) OR UPPER(p.name) LIKE UPPER(?))")
+                        p += ["%" + f_sku + "%", "%" + f_sku + "%"]
                     rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
-                                             JOIN products p ON p.id=st.product_id WHERE st.qty>0 ORDER BY p.sku""").fetchall()
+                                             JOIN products p ON p.id=st.product_id
+                                           WHERE """ + " AND ".join(w) + " ORDER BY p.sku", tuple(p)).fetchall()
                     head = ["SKU", "Item", "Location", "Qty"]
                 else:
-                    rows = conn.execute("""SELECT m.created_at, m.type, p.sku, m.qty, m.location, m.reference_no
-                                             FROM movements m JOIN products p ON p.id=m.product_id
-                                             ORDER BY m.id DESC""").fetchall()
+                    w, p = _range("m.created_at")
+                    if f_sku:
+                        w.append("UPPER(p.sku) LIKE UPPER(?)"); p.append("%" + f_sku + "%")
+                    _msql = """SELECT m.created_at, m.type, p.sku, m.qty, m.location, m.reference_no
+                                 FROM movements m JOIN products p ON p.id=m.product_id"""
+                    if w:
+                        _msql += " WHERE " + " AND ".join(w)
+                    rows = conn.execute(_msql + " ORDER BY m.id DESC", tuple(p)).fetchall()
                     head = ["Time", "Type", "SKU", "Qty", "Location", "Reference"]
                 content = _csv_bytes([list(r) for r in rows], head).decode("utf-8-sig")
+                # 文件名带微秒：同一秒内连续导出不会重名覆盖
+                _stamp = (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()).strftime("%Y%m%d_%H%M%S%f")[:-3]
                 if kind in ("settlement", "billing"):
-                    fn = "%s_%s_%s.csv" % (kind, (body.get("month") or now()[:7]),
-                                           datetime.now().strftime("%Y%m%d_%H%M%S"))
+                    fn = "%s_%s_%s.csv" % (kind, (body.get("month") or now()[:7]), _stamp)
                 else:
-                    fn = "%s_%s.csv" % (kind, datetime.now().strftime("%Y%m%d_%H%M%S"))
+                    fn = "%s_%s.csv" % (kind, _stamp)
                 # 文件头写清条件：打开就能看出这是按什么条件、谁、什么时候导的
                 flt = body.get("filters") or {}
                 flt_txt = "; ".join("%s=%s" % (k, v) for k, v in flt.items() if str(v).strip()) or "全部数据"
-                scope_line = "# Export %s | %s | %s rows | by %s | %s" % (
-                    kind, flt_txt, len(rows), user["username"], now())
+                scope_line = "# Export %s | %s | %s rows | by %s | %s %s" % (
+                    kind, flt_txt, len(rows), user["username"], now(), BIZ_TZ_NAME)
                 payload = (scope_line + "\r\n" + content).encode("utf-8-sig")
                 fpath = os.path.join(EXPORT_DIR, fn)
                 try:
@@ -6151,6 +6252,30 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 audit(conn, user, "export", "export", cur.lastrowid, fn)
                 conn.commit()
                 return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "filename": fn, "rows": len(rows)}}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/recycle/(customer|location)$", path)
+        if m:
+            if user["role"] != "admin":
+                raise BizError("admin_only")
+            kind = m.group(1)
+            conn = db()
+            try:
+                if kind == "customer":
+                    cid = int(body.get("id") or 0)
+                    if not conn.execute("SELECT 1 FROM customers WHERE id=?", (cid,)).fetchone():
+                        raise BizError("customer_missing")
+                    conn.execute("UPDATE customers SET deleted_at=NULL WHERE id=?", (cid,))
+                    audit(conn, user, "restore", "customer", cid, "")
+                else:
+                    code = (body.get("id") or "").strip()
+                    if not conn.execute("SELECT 1 FROM locations WHERE code=?", (code,)).fetchone():
+                        raise BizError("location_not_found", code=code)
+                    conn.execute("UPDATE locations SET deleted_at=NULL WHERE code=?", (code,))
+                    audit(conn, user, "restore", "location", code, "")
+                conn.commit()
+                return self.send_json({"ok": True}) or True
             finally:
                 conn.close()
 
@@ -6205,7 +6330,7 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                         JOIN products p2 ON p2.id=st.product_id
                         JOIN spus s3 ON s3.id=p2.spu_id
                         WHERE s3.customer_id=c.id AND p2.status='active') units
-                    FROM customers c ORDER BY LOWER(c.name)""").fetchall()
+                    FROM customers c WHERE IFNULL(c.deleted_at,'')='' ORDER BY LOWER(c.name)""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             m = re.match(r"^/api/customers/(\d+)$", path)
@@ -6661,8 +6786,9 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                 used = _first(conn.execute("SELECT COUNT(*) FROM spus WHERE customer_id=?", (cid,)).fetchone())
                 if used:
                     raise BizError("customer_has_stock")
-                conn.execute("DELETE FROM customers WHERE id=?", (cid,))
-                audit(conn, user, "delete", "customer", cid, "")
+                # 软删除：记录删除时间，回收站可恢复；历史单据仍能显示客户名称
+                conn.execute("UPDATE customers SET deleted_at=? WHERE id=?", (now(), cid))
+                audit(conn, user, "delete", "customer", cid, "soft")
                 conn.commit()
                 return self.send_json({"ok": True}) or True
             finally:

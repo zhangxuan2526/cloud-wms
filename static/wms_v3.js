@@ -375,6 +375,10 @@
              <option value="normal">普通</option><option value="urgent">加急</option>
              <option value="critical">特急</option></select></div>
            <div class="field"><span>目的地 <i class="u no-i18n">Destination</i></span><input id="v3_dest" placeholder="Los Angeles" value="${esc(sel('v3_dest', ''))}"></div>
+           <div class="field" style="grid-column:1/-1"><span>收货地址 <i class="u no-i18n">Ship to</i></span>
+             <input id="v3_shipto" placeholder="例：18300 San Jose Ave, City of Industry, CA 91748" value="${esc(sel('v3_shipto', ''))}"></div>
+           <div class="field"><span>收货联系人 <i class="u no-i18n">Contact</i></span><input id="v3_shipcontact" placeholder="例：Jennifer Wu" value="${esc(sel('v3_shipcontact', ''))}"></div>
+           <div class="field"><span>联系电话 <i class="u no-i18n">Phone</i></span><input id="v3_shipphone" placeholder="例：626-555-0134" value="${esc(sel('v3_shipphone', ''))}"></div>
            <div class="field"><span>SF PO#</span><input id="v3_sfpo" placeholder="01261236" value="${esc(sel('v3_sfpo', ''))}"></div>
            <div class="field"><span>发票号 <i class="u no-i18n">Invoice</i></span><input id="v3_inv" placeholder="ESSF26137" value="${esc(sel('v3_inv', ''))}"></div>
            <div class="field"><span>船名 <i class="u no-i18n">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
@@ -541,6 +545,7 @@
       ${card('今日入库件数', k.today_in, '按流水统计')}
       ${card('今日出库件数', k.today_out, '按流水统计')}
       ${card('在库总件数', k.in_stock_pcs, '全仓合计')}
+      ${card('低于安全库存', k.low_stock, '按商品安全库存比对，含多个库位合计', k.low_stock ? 'amber' : '')}
     </div>`;
     const orders = d.orders || [];
     h += `<div class="sec-t" style="margin-top:26px">待发运出库单 <span class="mx-sub">按优先级排序，逾期交期标红</span></div>`;
@@ -769,6 +774,8 @@
       <div><span>状态</span><b>${v3Status(o.status)}</b></div>
       <div><span>优先级 <i class="u no-i18n">Priority</i></span><b>${v3Prio(o.priority || 'normal')}</b></div>
       <div><span>首次发运日</span><b>${esc((o.ship_date && o.ship_date !== '.') ? o.ship_date : '-')}</b></div>
+      <div><span>收货地址 <i class="u no-i18n">Ship to</i></span><b>${esc(o.ship_to || '-')}</b></div>
+      <div><span>收货联系人</span><b>${esc([o.ship_contact, o.ship_phone].filter(Boolean).join(' · ') || '-')}</b></div>
     </div>`;
     if (!isRO() && o.status !== 'shipped' && o.status !== 'cancelled') {
       const cp = o.priority || 'normal';
@@ -1052,6 +1059,7 @@ SPU-1001-01	Black	M	10
 Cotton Tee	Navy	L	5"></textarea>
       <div class="pick-row" style="margin-top:10px">
         <button class="btn-solid mini" data-v3="imread">读取并匹配</button>
+        <a class="btn-ghost mini" href="/api/wms/import/template?kind=out" download>下载导入模板 CSV</a>
         <span class="mx-hint">颜色按填报原样保留，系统不作推断</span>
       </div>
       <div id="im_map"></div>
@@ -1560,6 +1568,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           <tr><td class="hd-mod">账号角色</td><td>管理员、操作员、财务</td><td class="hd-dim">财务为只读，可查看与导出，不能修改单据</td></tr>
           <tr><td class="hd-mod">作业范围</td><td>收柜入库至批次出清</td><td class="hd-dim">以客户 Invoice 与 Packing List 为原始依据建单</td></tr>
           <tr><td class="hd-mod">计量单位</td><td>箱、英寸、磅、CBM</td><td class="hd-dim">托盘 48 × 40 英寸；装载高度 80 英寸，可改为 64 英寸</td></tr>
+          <tr><td class="hd-mod">业务时区</td><td>洛杉矶时间 PT</td><td class="hd-dim">单据时间、流水与导出文件均按 PT 记录，顶栏显示 PT</td></tr>
           <tr><td class="hd-mod">数据留存</td><td>3 至 5 年</td><td class="hd-dim">单据与库存流水保存 3 至 5 年，容量按 5 年设计（约 500 万行），期内不自动清理</td></tr>
         </tbody>
       </table>
@@ -1574,6 +1583,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           ${mod('出库', '出库单、发运单', '按客户订单建单，按批次指定发货')}
           ${mod('增值服务', '换吊牌、换包装、重贴标、开箱检验', '挂在出库单上，随该批发运完成')}
           ${mod('结算', '仓储费、导出记录', '按批次计收仓储费，导出文件留档')}
+          ${mod('系统', '用户、操作日志、回收站', '删除的客户与库位可恢复；操作留痕')}
         </tbody>
       </table>
 
@@ -1620,10 +1630,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${howto('out', '新建出库单', 'Create outbound order',
         '用于录入客户订单。系统不做库存校验，库存不足也可以建单。',
         ['选择<b>出库 → 出库单</b>，点击<b>新建出库单</b>。',
-         '选择客户，填写客户单号、要求交期、目的地；需要优先处理时在<b>优先级</b>选加急或特急。',
+         '选择客户，填写客户单号、要求交期、目的地与收货地址、联系人、电话；需要优先处理时在<b>优先级</b>选加急或特急。',
          '载入款式并在矩阵填数量，或用<b>粘贴导入</b>贴客户 Excel；系统按款号、颜色、尺码匹配。',
          '核对明细后点击<b>建出库单</b>。'],
-        '订单生成，列表按优先级排序；库存不足的行记为缺口，不影响建单。')}
+        '订单生成，列表按优先级排序；库存不足的行记为缺口，不影响建单。收货地址按建单时填写的内容保存为快照，之后修改客户档案不回改历史单据。')}
 
       ${howto('vas', '增值服务工单', 'Value-added tickets',
         '用于登记客户在出库前要求的换吊牌、换包装、重贴标、开箱检验等作业。',
@@ -1648,6 +1658,13 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
          '批次全部出清后，该笔费用进入本月应收。'],
         '批次未出清不计入应收；仅剩一件仍按原金额计，没有免租期。')}
 
+      ${howto('recycle', '恢复误删的客户与库位', 'Restore deleted master data',
+        '用于找回误删的客户或库位。删除只做标记，历史单据与库存记录不受影响。',
+        ['选择<b>系统 → 回收站</b>，按删除时间查看条目。',
+         '在目标行点击<b>恢复</b>并确认。'],
+        '记录立即回到客户或库位列表，可继续在建单时选用。',
+        '入库单、出库单等单据不进回收站：单据用<b>作废</b>处理，作废后仍可在单据列表查到，库存按实际退回。')}
+
       <h3 class="hd-h3">常见问题 <span class="hd-en">FAQ</span></h3>
       ${faq('到货数量与客户单据不一致，按哪个数量入账？', '按实收数量入账：实到多少记多少，差异填「短装 / 多装 / 破箱 / 颜色不符 / 尺码不符」，系统不按票面数量虚增库存。')}
       ${faq('待客户确认的货算不算可用库存？', '不算。该类行只登记，不进入可用库存，也不会被出库单占用；客户确认后放行才入账，拒收则结束该行。')}
@@ -1656,7 +1673,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${faq('客户邮件说货已发出，需要在系统里操作吗？', '不需要。流程从收柜入库开始，客户邮件不作为系统输入。')}
       ${faq('箱唛、扫箱整箱入库、在途运输在哪里？', '本版本不包含这三项，系统内没有对应入口。')}
       ${faq('导出文件在哪里找？', '在<b>结算 → 导出记录</b>，列表内可直接下载，历史文件可重复下载。可导出库存、库存流水、出库单、入库单、检验记录、不良品与结算数据。')}
-      ${faq('误删了单据怎么恢复？', '系统不提供回收站，删除后不能恢复。需要留存的记录请先导出，或按备份流程从服务器还原。')}
+      ${faq('误删了客户或库位怎么恢复？', '在<b>系统 → 回收站</b>点<b>恢复</b>即可，历史单据不受影响。')}
+      ${faq('误删了单据怎么恢复？', '单据不提供删除，只有<b>作废</b>。作废后单据仍可查询，库存按实际退回；确需还原历史数据，由管理员用服务器备份恢复。')}
 
       <h3 class="hd-h3">数据导出与留存 <span class="hd-en">Exports and retention</span></h3>
       <p class="hd-lede">单据与库存流水在系统内保存 3 至 5 年，期内不自动清理。需要留档或交给客户、财务的数据，按下表位置导出。</p>
@@ -1664,7 +1682,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <thead><tr><th style="width:26%">导出位置</th><th style="width:30%">可导出内容</th><th>说明</th></tr></thead>
         <tbody>
           <tr><td class="hd-mod">结算 → 导出记录</td><td>库存、库存流水、出库单、入库单、检验记录、不良品、仓储费、月度结算</td>
-            <td class="hd-dim">点「新建导出」选择类型，生成 CSV 后在本页下载；历史文件可重复下载</td></tr>
+            <td class="hd-dim">点「新建导出」选类型，可加起止日期、库位、款号条件；生成 CSV 后在本页下载，历史文件可重复下载</td></tr>
           <tr><td class="hd-mod">结算 → 仓储费结算</td><td>当月仓储费明细</td>
             <td class="hd-dim">右上「导出 CSV」，按所选月份导出</td></tr>
           <tr><td class="hd-mod">库存 → 库存查询</td><td>在库明细</td>
@@ -1676,9 +1694,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <h3 class="hd-h3">使用限制 <span class="hd-en">Limits</span></h3>
       <ul class="hd-ul">
         <li>系统中不保存原始 Excel、Invoice 与图片，只保留录入后的单据与流水；原始文件请自行归档。</li>
-        <li>单据与库存流水为直接删除，系统不提供回收站，删除后不能恢复；需要留存的记录请先导出。</li>
+        <li>客户与库位删除后可在<b>系统 → 回收站</b>恢复；单据不提供删除，只能作废，作废不回滚已确认的库存。</li>
+        <li>服务器每日 03:30 自动备份数据库与代码，保留最近 14 份，备份文件在 /root/wms-backups；恢复由管理员执行。</li>
         <li>仓储费金额由人工填写，系统不做计费规则推算。</li>
-        <li>导出按所选数据类型输出全部记录，暂不支持在导出时自选字段或时间区间。</li>
+        <li>导出支持按起止日期、库位、款号筛选；暂不支持自选字段与汇总格式，明细字段固定。</li>
       </ul>
     </div>`;
     return h;
@@ -1695,6 +1714,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   PAGES.lot = () => pageLot();
   PAGES.invlot = () => pageInvLot();
   PAGES.export = () => pageExport();
+  PAGES.recycle = () => pageRecycle();
 
   /* 出库单上的「发运记录」抽屉：把已发生的发运集中看，不必再开一个菜单 */
   async function shipLog() {
@@ -1791,6 +1811,16 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     settlement: '月度结算（按月）',
   };
 
+  function fmtFilters(raw) {
+    try {
+      const f = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const map = { date_from: '起', date_to: '止', location: '库位', sku: 'SKU', customer: '客户' };
+      const parts = Object.keys(f).filter(k => String(f[k] || '').trim())
+        .map(k => (map[k] || k) + ' ' + f[k]);
+      return parts.join(' · ') || '全部数据';
+    } catch (e) { return '全部数据'; }
+  }
+
   async function pageExport() {
     const d = await api('/api/wms/exports');
     const rows = (d.data || []).slice().reverse();
@@ -1806,7 +1836,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <th>生成人</th><th>生成时间</th><th class="act"></th></tr></thead><tbody>
       ${rows.map(r => `<tr>
         <td class="mono">${esc(r.filename)}</td>
-        <td>${esc(EXP_KINDS[r.kind] || r.kind)}</td>
+        <td>${esc(EXP_KINDS[r.kind] || r.kind)}${r.filters ? `<div class="sub">${esc(fmtFilters(r.filters))}</div>` : ''}</td>
         <td class="r">${num(r.rows)}</td>
         <td>${esc(r.created_by || '-')}</td>
         <td>${esc(r.created_at || '-')}</td>
@@ -1819,9 +1849,36 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     openDrawer('新建导出 <span class="mx-sub">选择数据类型，生成 CSV</span>', `
       <div class="field"><span>数据类型 <i class="u no-i18n">Data set</i></span>
         <select id="v3_expkind">${Object.keys(EXP_KINDS).map(k => `<option value="${k}">${EXP_KINDS[k]}</option>`).join('')}</select></div>
-      <div class="hd-note">导出的时间范围与筛选条件在对应列表页先筛好再导出；本页按所选类型导出全部记录。</div>`,
+      <div class="f2">
+        <div class="field"><span>起始日期 <i class="u no-i18n">From</i></span><input id="v3_exp_from" type="date"></div>
+        <div class="field"><span>结束日期 <i class="u no-i18n">To</i></span><input id="v3_exp_to" type="date"></div>
+        <div class="field"><span>库位 <i class="u no-i18n">Location</i></span><input id="v3_exp_loc" placeholder="留空为全部"></div>
+        <div class="field"><span>款号 / SKU <i class="u no-i18n">Style / SKU</i></span><input id="v3_exp_sku" placeholder="留空为全部"></div>
+      </div>
+      <div class="hd-note">日期按单据业务日期过滤（出库单按下单日、入库单按到货日、流水按发生日）；条件会写入文件头并在导出记录中留档。</div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="doexport">生成并下载</button>`);
+  }
+
+  /* ---------------- 回收站：客户与库位恢复 ---------------- */
+  async function pageRecycle() {
+    const d = await api('/api/wms/recycle');
+    const rows = d.data || [];
+    let h = head('回收站 <span class="mx-sub">Recycle bin · 已删除的客户与库位</span>',
+      `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
+    h += `<p class="hd-what" style="max-width:820px">删除客户或库位时只做标记，单据与历史记录不受影响。恢复到列表后即可继续选用；单据本身请使用「作废」，不进入回收站。</p>`;
+    if (!rows.length) { h += '<div class="mx-hint">回收站为空。</div>'; return h; }
+    h += `<table class="mini-tb"><thead><tr><th style="width:16%">类型</th><th style="width:26%">名称</th>
+        <th>备注</th><th style="width:20%">删除时间</th><th class="act"></th></tr></thead><tbody>
+      ${rows.map(r => `<tr>
+        <td>${r.kind === 'customer' ? '客户' : '库位'}</td>
+        <td>${esc(r.name)}</td>
+        <td class="sub">${esc(r.note || '-')}</td>
+        <td>${esc(r.deleted_at || '-')}</td>
+        <td class="act"><button class="btn-ghost mini" data-v3="restore" data-kind="${r.kind}" data-id="${esc(String(r.id))}">恢复</button></td>
+      </tr>`).join('')}
+      </tbody></table>`;
+    return h;
   }
 
   /* ---------------- ACT 覆盖 ---------------- */
@@ -1833,11 +1890,23 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     month: (el) => { S.settleMonth = el.value; S.cache.settle = null; openPage('settle'); },
     exportbilling: () => doExport('billing', S.settleMonth || U.today().slice(0, 7)),
     newexport: () => newExportDrawer(),
+    restore: async (el) => {
+      const kind = el.dataset.kind, rid = el.dataset.id;
+      if (!confirm('恢复该记录？恢复后立即出现在对应的下拉与列表中。')) return;
+      try {
+        await api('/api/wms/recycle/' + kind, { method: 'POST', body: { id: kind === 'customer' ? Number(rid) : rid } });
+        toast('已恢复');
+        U.drop(); clearCache(); openPage('recycle');
+      } catch (e) { toast(e.message || '恢复失败', 'err'); }
+    },
     doexport: async () => {
       const k = (document.getElementById('v3_expkind') || {}).value || 'inventory';
+      const g = (id) => ((document.getElementById(id) || {}).value || '').trim();
+      const filters = { date_from: g('v3_exp_from'), date_to: g('v3_exp_to'),
+                        location: g('v3_exp_loc'), sku: g('v3_exp_sku') };
       if (typeof closeDrawer === 'function') closeDrawer();
       try {
-        const r = await api('/api/wms/exports', { method: 'POST', body: { kind: k } });
+        const r = await api('/api/wms/exports', { method: 'POST', body: { kind: k, filters } });
         toast('已生成 ' + r.data.filename + '（' + r.data.rows + ' 行）');
         const a = document.createElement('a');
         a.href = '/api/wms/exports/' + r.data.id + '/file';
@@ -2318,6 +2387,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           customer_id: Number(gv('v3_cust')) || null, customer_ref: gv('v3_ref'),
           due_date: gv('v3_due'), dest_country: gv('v3_dest'), remark: gv('v3_rm'),
           priority: gv('v3_prio') || 'normal',
+          ship_to: gv('v3_shipto'), ship_contact: gv('v3_shipcontact'), ship_phone: gv('v3_shipphone'),
           items: items.map(r => ({ sku: r.sku, raw_text: r.sku, qty: Number(r.qty),
             remark: r.remark || '', line_status: 'ok', location: r.location || '' })),
         };
@@ -2577,7 +2647,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     { key: 'vas', label: '增值服务', ge: 'Value-Added', icon: '🔧', items: [{ k: 'vas', t: '换吊牌 / 换包装', te: 'Re-tag / Re-pack' }] },
     { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出记录', te: 'Export History' }] },
     { key: 'help', label: '帮助', ge: 'Help', icon: '📖', items: [{ k: 'guide', t: '操作手册', te: 'Operations Manual' }] },
-    { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
+    { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'recycle', t: '回收站', te: 'Recycle Bin' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
   );
   TITLES.cust = '客户'; TITLES.cust_en = 'Customers';
   TITLES.sup = '供应商'; TITLES.sup_en = 'Suppliers';
