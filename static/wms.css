@@ -449,7 +449,9 @@ table.mx .mx-in:focus{background:#fff}
 
 /* 客户页只读值与库存小行 */
 .ro-val{height:34px;display:flex;align-items:center;padding:0 10px;background:#f8fafc;border:1px solid #e8ecf4;border-radius:8px;font-size:13px;color:#0f172a}
-.kv-row{display:flex;gap:12px;align-items:baseline;padding:6px 0 10px;font-size:13px;color:#64748b}
+.kv-row{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;padding:6px 0 10px;font-size:13px;color:#64748b}
+.kv-row span{white-space:nowrap}
+.kv-row b{white-space:nowrap}
 .kv-row b{font-size:15px;color:#0f172a}
 .stock-line{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px dashed #eef2f7;font-size:12.5px}
 .stock-line .mono{min-width:104px;color:#6d5bd0}
@@ -567,3 +569,8 @@ table.mx .mx-in:focus{background:#fff}
 .onboard-t{font-weight:600;font-size:14px;color:#1d2b53;margin-bottom:6px}
 .onboard ol{margin:6px 0 0;padding-left:22px;line-height:1.9;color:#333}
 .onboard-n{margin-top:8px;font-size:12px;color:#6b7280}
+
+/* 确认页单据头：键值两列成对排布，避免长单号把一行挤竖 */
+.kv-grid{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content minmax(0,1fr);
+  gap:4px 14px;padding:8px 0 12px;font-size:13px;color:#64748b;align-items:baseline}
+.kv-grid b{font-size:14px;color:#0f172a;font-weight:600;overflow:hidden;text-overflow:ellipsis}

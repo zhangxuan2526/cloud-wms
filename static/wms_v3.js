@@ -432,32 +432,8 @@
           <input id="v3_rc_h" type="number" min="0" step="0.1" placeholder="例如 11.8"></div>
         <div class="field"><span>体积 <i class="u no-i18n">Volume · CBM</i></span>
           <input id="v3_rc_cbm" type="number" min="0" step="0.001" placeholder="按箱数 × 长 × 宽 × 高自动算">
-          <div class="mx-sub">自动计算，可手改</div></div>
-        <div class="field" style="grid-column:1/-1"><span>系统估算 <i class="u no-i18n">Estimate</i></span>
-          <div id="v3_calcout" class="mx-hint" style="padding-top:4px" data-blank="按商品主数据推算，仅供参考">按商品主数据推算，仅供参考</div></div>
-      </div>
-      <div class="sec-t">④ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
-      <div class="f2">
-        <div class="field"><span>装载高度 <i class="u no-i18n">Height</i></span><select id="v3_palh">
-          <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
-        <div class="field"><span>合并口径 <i class="u no-i18n">Grouping</i></span><select id="v3_palg">
-          <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
-        <div class="field"><span>实际板数 <i class="u no-i18n">Pallets</i></span>
-          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填写；留空取系统建议"></div>
-      </div>
-      <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>` : `
-      <div class="sec-t">③ 托盘与板数 <span class="mx-sub">板规 48 × 40 英寸，装载高度可改；按款合并打板</span></div>
-      <div class="f2">
-        <div class="field"><span>装载高度 <i class="u no-i18n">Height</i></span><select id="v3_palh">
-          <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
-        <div class="field"><span>合并口径 <i class="u no-i18n">Grouping</i></span><select id="v3_palg">
-          <option value="style">按款合并打板</option><option value="color">按颜色分开打板</option></select></div>
-        <div class="field"><span>实际板数 <i class="u no-i18n">Pallets</i></span>
-          <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填写；留空取系统建议"></div>
-        <div class="field"><span>箱数 · 毛重 · 体积 <i class="u no-i18n">Cartons / GW / Volume</i></span>
-          <div id="v3_calcout" class="mx-hint" style="padding-top:6px" data-blank="按商品主数据汇总">按商品主数据汇总</div></div>
-      </div>
-      <div class="mx-sub" id="v3_pala" style="margin-top:6px"></div>`}
+          <div class="mx-sub">按箱数 × 长 × 宽 × 高自动推算，仅供参考，可手改</div></div>
+      </div>` : ''}
       <div class="note-row"><span>整单备注 <i class="u no-i18n">Remarks</i></span>
         <input id="v3_rm" placeholder="例：缺箱 2 件，待下批补发；外箱受潮，已拍照存档" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
@@ -482,21 +458,23 @@
     const rcCbm = D.getElementById('v3_rc_cbm');
     if (rcCbm) {
       rcCbm.addEventListener('input', () => { rcCbm.dataset.auto = '0'; });
+      const recalcCbm = () => {
+        if (rcCbm.dataset.auto === '0') return;
+        const g = i => Number((D.getElementById(i) || {}).value) || 0;
+        const ctn = g('v3_rc_ctn'), L = g('v3_rc_l'), W = g('v3_rc_w'), H = g('v3_rc_h');
+        if (ctn && L && W && H) {
+          rcCbm.value = (ctn * L * W * H / 61023.7441).toFixed(3);
+          rcCbm.dataset.auto = '1';
+        }
+      };
       ['v3_rc_ctn', 'v3_rc_l', 'v3_rc_w', 'v3_rc_h'].forEach(id => {
         const el = D.getElementById(id);
         if (!el) return;
-        el.addEventListener('input', () => {
-          if (rcCbm.dataset.auto === '0') return;
-          const g = i => Number((D.getElementById(i) || {}).value) || 0;
-          const ctn = g('v3_rc_ctn'), L = g('v3_rc_l'), W = g('v3_rc_w'), H = g('v3_rc_h');
-          if (ctn && L && W && H) {
-            rcCbm.value = (ctn * L * W * H / 61023.7441).toFixed(3);
-            rcCbm.dataset.auto = '1';
-          }
-          palHint(palletMix(mxPicks(), (D.getElementById('v3_palh') || {}).value || 80,
-                            (D.getElementById('v3_palg') || {}).value || 'style'));
-        });
+        el.addEventListener('input', recalcCbm);
+        el.addEventListener('change', recalcCbm);
+        el.addEventListener('blur', recalcCbm);
       });
+      recalcCbm();
     }
     const inp = D.getElementById('v3_spu');
     if (inp) {
@@ -829,10 +807,10 @@
       const p = (await api('/api/wms/orders/' + id + '/pallet?height=' + (o.pallet_height || 80)
         + '&group=' + (o.pallet_group || 'style'))).data || {};
       if (t.cartons) {
-        trRows.push(['箱数 / 板数', t.cartons + ' 箱 / ' + (o.pallet_count || p.pallets || 0) + ' 板（建议 ' + (p.pallets || 0) + '，' + (o.pallet_height || 80) + '″）']);
+        trRows.push(['箱数', t.cartons + ' 箱']);
         trRows.push(['净重 / 毛重 / 体积', (t.nw || 0) + ' / ' + (t.gw || 0) + ' kg · ' + (t.m3 || 0) + ' m³']);
       } else {
-        trRows.push(['箱数 / 板数', '箱规待补 · 本单仅有件数，无箱数与重量']);
+        trRows.push(['箱数', '箱规待补 · 本单仅有件数，无箱数与重量']);
       }
       if (t.amount) trRows.push(['金额', (o.currency || 'USD') + ' ' + num(t.amount)]);
     } catch (e) {}
@@ -1601,7 +1579,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <tbody>
           <tr><td class="hd-mod">账号角色</td><td>管理员、操作员、财务</td><td class="hd-dim">财务为只读，可查看与导出，不能修改单据</td></tr>
           <tr><td class="hd-mod">作业范围</td><td>收柜入库至批次出清</td><td class="hd-dim">以客户 Invoice 与 Packing List 为原始依据建单</td></tr>
-          <tr><td class="hd-mod">计量单位</td><td>箱、英寸、磅、CBM</td><td class="hd-dim">托盘 48 × 40 英寸；装载高度 80 英寸，可改为 64 英寸</td></tr>
+          <tr><td class="hd-mod">计量单位</td><td>箱、英寸、磅、CBM</td><td class="hd-dim">体积按箱数 × 外箱长宽高自动推算，可手改</td></tr>
           <tr><td class="hd-mod">业务时区</td><td>洛杉矶时间 PT</td><td class="hd-dim">单据时间、流水与导出文件均按 PT 记录，顶栏显示 PT</td></tr>
           <tr><td class="hd-mod">数据留存</td><td>3 至 5 年</td><td class="hd-dim">单据与库存流水保存 3 至 5 年，容量按 5 年设计（约 500 万行），期内不自动清理</td></tr>
         </tbody>
@@ -1649,7 +1627,6 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
          '选择客户与供应商；填写发票号、柜号、B/L、到货日。批次号默认取发票号，可改。',
          '在<b>实收到货</b>区填写实收箱数、外箱长宽高（英寸）、毛重（磅），体积按箱数与尺寸自动算出，可手改。',
          '输入款号并点击<b>载入款式</b>，在矩阵里按颜色 × 尺码填数量；也可用<b>粘贴导入</b>导入客户 Excel。',
-         '填写实际板数；装载高度默认 80 英寸，可改为 64 英寸。',
          '点击<b>建单并入库</b>，核对确认页后提交。'],
         '库存立即入账，同时生成一个来货批次，可在<b>入库 → 来货批次</b>查看。',
         '差异按实收入账：只有「已入库」行计入库存；「待客户确认」「已拒收」只登记数量与差异类型，不占用可用库存，客户确认后在该入库单点「放行」或「拒收」。')}
@@ -2601,10 +2578,9 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         via: gv('v3_via'), container_no: gv('v3_ctr'), price_term: 'DDP', payment_term: 'T/T',
       };
       const mix = U.palletMix(items, gv('v3_palh') || 80, gv('v3_palg') || 'style');
-      const pal = Number(gv('v3_pal') || 0) || mix.pallets;
-      trade.pallet_height = Number(gv('v3_palh') || 80);
+      trade.pallet_height = Number(gv('v3_palh') || 0);
       trade.pallet_group = gv('v3_palg') || 'style';
-      trade.pallet_count = pal;
+      trade.pallet_count = Number(gv('v3_pal') || 0);
       V3.pending = { mode: st.mode, body: body, hdr: U.snapHdr(), spu: st.spu, mx: readMx(),
                      trade: trade };
       const total = items.reduce((a, r) => a + Number(r.qty || 0), 0);
@@ -2614,10 +2590,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       const sumRow = st.mode === 'in'
         ? ['实收箱数 / 毛重', (body.rc_cartons || '-') + ' 箱 · ' + (body.rc_gw_lbs ? body.rc_gw_lbs + ' lbs' : '-'),
            '每箱尺寸 / 体积', rcDim + ' · ' + (body.rc_cbm ? body.rc_cbm + ' CBM' : '-'),
-           '板数', pal + ' 板（' + (gv('v3_pal') ? '手填' : '系统建议 ' + mix.pallets) + '，' + trade.pallet_height + '″）',
-           '系统估算（仅供参考）', mix.cartons + ' 箱 · ' + (Math.round(mix.gw * 10) / 10) + ' kg · ' + (Math.round(mix.m3 * 1000) / 1000) + ' m³']
-        : ['箱数 / 毛重 / 体积', mix.cartons + ' 箱 · ' + (Math.round(mix.gw * 10) / 10) + ' kg · ' + (Math.round(mix.m3 * 1000) / 1000) + ' m³',
-           '板数', pal + ' 板（' + (gv('v3_pal') ? '手填' : '系统建议 ' + mix.pallets) + '，' + trade.pallet_height + '″）'];
+           '入账件数', num(total) + ' 件']
+        : ['明细', num(total) + ' 件'];
       const head2 = (st.mode === 'in'
         ? [['客户', custName],
            ['供应商', (D.getElementById('v3_sup') || {}).selectedOptions ? D.getElementById('v3_sup').selectedOptions[0].textContent : '-'],
@@ -2634,7 +2608,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
            ['AWB', trade.awb || '-'], ['PRO #', trade.pro_no || '-'],
            ['船名 / 航次', (trade.vessel || '-') + ' / ' + (trade.voyage || '-')], ['ETD', trade.etd || '-']])
         .concat([sumRow]);
-      const h = `<div class="kv-row">${head2.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(String(v))}</b>`).join('')}</div>
+      const h = `<div class="kv-grid">${head2.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(String(v))}</b>`).join('')}</div>
         <div class="sec-t">本单明细（${items.length} 行 · 共 ${num(total)} 件）</div>
         <table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th>
           <th class="r">数量</th><th>库位</th></tr></thead><tbody>
