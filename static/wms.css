@@ -574,3 +574,11 @@ table.mx .mx-in:focus{background:#fff}
 .kv-grid{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content minmax(0,1fr);
   gap:4px 14px;padding:8px 0 12px;font-size:13px;color:#64748b;align-items:baseline}
 .kv-grid b{font-size:14px;color:#0f172a;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+
+/* 英文版指南：步骤条与限制列表 */
+.hdoc .step{display:flex;gap:12px;padding:9px 0;border-bottom:1px dashed #e8edf5;font-size:13.5px;line-height:1.7}
+.hdoc .step>b{flex:0 0 22px;height:22px;border-radius:50%;background:#eef2ff;color:#4f46e5;
+  font-size:12px;display:flex;align-items:center;justify-content:center}
+.hdoc .step i{color:#64748b;font-style:normal;font-size:12.5px}
+.hdoc .hd-li{margin:6px 0 0 18px;padding:0;font-size:13.5px;line-height:1.9;color:#334155}
+.hdoc .hd-li li{margin:0 0 4px}

@@ -1611,7 +1611,181 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
      页面：使用指南（办公室版）
      写的是这套系统真实要做的事，不是功能列表堆砌
      ================================================================ */
+  /* ================================================================
+     使用指南（英文版）：en 模式直接渲染这份，不走逐句替换
+     ================================================================ */
+  function pageGuideEn() {
+    const h3 = (t, en) => '<h3 class="hd-h3">' + t + ' <span class="hd-en">' + en + '</span></h3>';
+    const row = (a, b, c) => '<tr><td class="hd-mod">' + a + '</td><td>' + b + '</td><td class="hd-dim">' + c + '</td></tr>';
+    const howto = (id, title, what, steps, result, note) => `
+      <div class="hd-sec" id="hd-${id}">
+        <h4 class="hd-h4">${title}</h4>
+        <p class="hd-what">${what}</p>
+        <ol class="hd-steps">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
+        ${result ? `<p class="hd-res"><b>Result: </b>${result}</p>` : ''}
+        ${note ? `<div class="hd-note">${note}</div>` : ''}
+      </div>`;
+    const faq = (q, a) => `<div class="hd-faq"><p class="hd-q">${q}</p><p class="hd-a">${a}</p></div>`;
+
+    let h = head('📖 User Guide <span class="mx-sub">Warehouse operations manual</span>',
+      `<button class="btn-o" onclick="window.print()">🖨 Print</button>`);
+
+    h += `<div class="hdoc">
+      ${h3('Overview', 'Product')}
+      <p class="hd-lede">Cloud WMS runs receiving, putaway, outbound, shipping and storage billing for apparel transload warehouses. Every document from container receipt through final clearance is entered or imported here, and stock updates with it, so no parallel spreadsheet is needed.</p>
+      <table class="hd-tb">
+        <thead><tr><th style="width:22%">Item</th><th style="width:24%">Detail</th><th>Key points</th></tr></thead>
+        <tbody>
+          ${row('Roles', 'Admin, Operator, Finance', 'Finance is read-only: can view and export, cannot change documents')}
+          ${row('Scope', 'Container receipt through batch clearance', 'Documents are built from the customer Invoice and Packing List')}
+          ${row('Units', 'Cartons, inches, pounds, CBM', 'Volume is calculated from cartons × carton dimensions and can be edited')}
+          ${row('Time zone', 'Los Angeles time (PT)', 'Document times, stock movements and exports are recorded in PT; the header shows PT')}
+          ${row('Retention', '3 to 5 years', 'Documents and stock movements are kept 3 to 5 years; capacity is sized for 5 years (about 5 million rows), with no automatic purge')}
+        </tbody>
+      </table>
+
+      ${h3('Modules', 'Functions')}
+      <table class="hd-tb">
+        <thead><tr><th style="width:20%">Module</th><th style="width:34%">Function</th><th>Used for</th></tr></thead>
+        <tbody>
+          ${row('Master data', 'Customers, vendors, locations, styles', 'Called directly when building documents, no retyping')}
+          ${row('Inbound', 'ASN, lots, stock by lot', 'Receive against a vendor Invoice; record actual cartons and weight')}
+          ${row('Inventory', 'Inventory query, stock by lot, stock transfer, opening balance', 'On-hand quantity and lot by style × location; transfer whole or partial quantities')}
+          ${row('Outbound', 'Outbound orders, shipments', 'Build to the customer order; ship against a designated lot')}
+          ${row('Value-added', 'Re-tag, re-pack, relabel, open-box inspection', 'Attached to an outbound order and completed with that shipment')}
+          ${row('Settlement', 'Storage fees, export history', 'Charge storage per batch; export selected columns, CSV or Excel, detail or summary, generated in the background')}
+          ${row('System', 'Users, audit log, recycle bin', 'Deleted customers and locations can be restored; every change is logged')}
+        </tbody>
+      </table>
+
+      ${h3('Workflow', 'End to end')}
+      <p class="hd-lede">A shipment is handled in the following order. Steps that are not adjacent can be done by different people.</p>
+      <div class="step"><b>1</b><div><b>Create the customer and the style</b><br><i>Master data → Customers, Master data → Items</i></div></div>
+      <div class="step"><b>2</b><div><b>Receive the cargo</b><br><i>Inbound → Inbound Orders, built from the vendor Invoice with actual received data</i></div></div>
+      <div class="step"><b>3</b><div><b>Put away</b><br><i>Print the putaway sheet and correct the location on the inbound order</i></div></div>
+      <div class="step"><b>4</b><div><b>Build the outbound order</b><br><i>Outbound → Outbound Orders; a customer Excel file can be pasted in</i></div></div>
+      <div class="step"><b>5</b><div><b>Value-added work if required</b><br><i>Value-Added, opened before picking when tags or packing change</i></div></div>
+      <div class="step"><b>6</b><div><b>Ship</b><br><i>Ship from the outbound order line; enter container, seal and mode, then confirm to deduct stock</i></div></div>
+      <div class="step"><b>7</b><div><b>Bill</b><br><i>Settlement, once the batch is fully cleared</i></div></div>
+
+      ${h3('How-to', 'Step by step')}
+      ${howto('setup', 'Create customers and styles',
+        'Documents take customers and styles from master data. Create them before the first order and every later document just selects them.',
+        ['Go to <b>Master data → Customers</b>, click <b>New</b>, enter name, contact, address and default receiving site.',
+         'Go to <b>Master data → Items</b>, click <b>New Style</b>, enter the style code and name.',
+         'Enter colors and sizes in the same window as comma-separated lists, for example <b>Black,White</b> and <b>S, M, L, XL</b>; saving builds the color × size matrix.'],
+        'Customers and styles appear in the dropdowns and search boxes when you build a document.',
+        'Keep style names exactly as they appear on the customer Invoice; import matching is more accurate.')}
+
+      ${howto('in', 'Receive cargo',
+        'Records one shipment: one lot per vendor Invoice, with actual cartons and quantities; stock is posted on submit.',
+        ['Go to <b>Inbound → Inbound Orders</b> and click <b>New Inbound Order</b>.',
+         'Select customer and vendor; enter invoice number, container, B/L and arrival date. The lot number defaults to the invoice number and can be changed.',
+         'In <b>Received cargo</b>, enter actual cartons, carton L/W/H in inches and gross weight in pounds; volume is calculated from cartons and dimensions and can be edited.',
+         'Type a style code and click <b>Load style</b>, then enter quantities in the matrix by color × size; a customer Excel file can also be pasted in.',
+         'Click <b>Create & receive</b> and check the confirmation page before submitting.'],
+        'Stock posts immediately and a lot is created; see <b>Inbound → Lots</b>.',
+        'Discrepancies post at actual quantity: only lines marked <b>Received</b> enter stock. Lines marked <b>Pending customer</b> or <b>Rejected</b> record the difference without consuming available stock; release or reject them later on the same inbound order.')}
+
+      ${howto('put', 'Putaway and locations',
+        'Records which location the received goods were put in, and carries that location onto the documents.',
+        ['Open the inbound order and print the <b>putaway sheet</b>.',
+         'Put the goods away style by style and change the location on each line to the actual one.',
+         'To add or rename a location, use <b>Master data → Locations</b>; renaming does not break historical documents.'],
+        'Location labels print the location code and a QR code only; scanning shows what is stored in that location.')}
+
+      ${howto('move', 'Stock transfer',
+        'Moves goods from one location to another: rack changes, freeing a location, or splitting by customer.',
+        ['Open <b>Inventory → Stock transfer</b>; the list shows on-hand quantity by style × location.',
+         'Tick the rows to move. Whole rows keep their full quantity; for a partial move, change the <b>Move qty</b>.',
+         'Select the target location at the top and click <b>Execute transfer</b>.',
+         'Check the result in <b>Transfers in the last 30 days</b> on the same page, or in <b>Inventory → Inventory Log</b> by SKU.'],
+        'Total on-hand does not change, only its distribution across locations; each transfer writes one outbound and one inbound movement with the operator recorded.',
+        'A transfer does not change lot ownership. Goods in a location that is frozen by a stocktake cannot be moved.')}
+
+      ${howto('out', 'Create an outbound order',
+        'Records a customer order. Stock is not validated, so an order can be built even when stock is short.',
+        ['Go to <b>Outbound → Outbound Orders</b> and click <b>New Outbound Order</b>.',
+         'Select the customer and enter customer reference, due date, destination, ship-to address, contact and phone; set the priority to urgent or critical when it needs to go first.',
+         'Load the styles and enter quantities in the matrix, or paste the customer Excel file; the system matches on style, color and size.',
+         'In <b>Shipping quantities</b>, enter cartons, gross weight in pounds and carton L/W/H in inches. Volume is calculated from cartons × dimensions; pallets are estimated for a 48 × 40 inch pallet at a loading height of 80 or 64 inches and can be edited.',
+         'Check the lines and click <b>Create outbound order</b>.'],
+        'The order appears with priority ordering; lines short of stock are flagged as shortages and do not block the order. The ship-to address is saved as a snapshot, so later edits to the customer record do not change historical documents. Cartons, weight, volume and pallets are stored on the order and printed on the Pick Ticket.')}
+
+      ${howto('vas', 'Value-added tickets',
+        'Records work the customer requires before shipping: re-tagging, re-packing, relabeling, open-box inspection.',
+        ['Go to <b>Value-Added</b> and click <b>New ticket</b>.',
+         'Select the outbound order and SKU, then enter quantity and work instructions.',
+         'When the work is done, open the ticket and click <b>Complete</b>; if goods are defective, record which location to deduct from and which defect location to book into.'],
+        'Open tickets appear on the outbound order and the shipping confirmation prompts the quantity.')}
+
+      ${howto('ship', 'Ship',
+        'Records loading or container stuffing and deducts stock on confirmation. One shipment is one departure; an order can ship in several shipments.',
+        ['Open the outbound order and click <b>Ship</b> at the end of the line, or create a shipment from <b>Outbound → Shipments</b>.',
+         'Select the lines and lots to ship; the earliest arrival lot is selected by default, change it when the customer designates a lot.',
+         'Enter ship date, mode, carrier, container and seal.',
+         'Check and click <b>Confirm shipment</b>.'],
+        'Stock is deducted at the shipped quantity; anything not shipped stays on the original order and can be shipped later.',
+        'Cancelling a shipment does not roll back confirmed stock; process it as an actual return.')}
+
+      ${howto('bill', 'Storage billing',
+        'Charges storage per batch. The amount is entered at receiving and settles when the batch is fully cleared.',
+        ['When creating the inbound order, enter the batch amount in <b>Storage fee (USD)</b> and describe the basis in <b>Fee note</b>.',
+         'Open <b>Settlement</b> to see receivables this month and open batches.',
+         'Once the batch is fully cleared, the fee becomes receivable this month.'],
+        'An open batch is not billed; a single remaining piece is still charged the original amount. There is no free period.')}
+
+      ${howto('restore', 'Restore deleted customers and locations',
+        'Recovers a customer or location deleted by mistake. Deletion only sets a flag; historical documents and stock records are unaffected.',
+        ['Go to <b>System → Recycle bin</b> and browse by deletion time.',
+         'Click <b>Restore</b> on the target row and confirm.'],
+        'The record returns to the customer or location list and can be selected again immediately.',
+        'Documents such as inbound and outbound orders do not go to the recycle bin: use <b>Void</b>. A voided document remains searchable and stock is reversed as an actual return.')}
+
+      ${h3('FAQ', 'Common questions')}
+      ${faq('Received quantity does not match the customer document. Which quantity posts?', 'Actual received quantity. Whatever was counted posts, and the difference is recorded as short shipment, overage, carton damage, wrong color or wrong size. The system never inflates stock to match paper.')}
+      ${faq('Does a line pending customer confirmation count as available stock?', 'No. It is recorded, but cannot be used, allocated or picked. Stock posts when the customer confirms and you release the line; rejecting the line closes it.')}
+      ${faq('Can an outbound order be created when stock is short?', 'Yes. Creating an order does not validate stock. Shipping deducts only what can actually ship and the balance stays on the order.')}
+      ${faq('Does outbound pick lots first-in-first-out automatically?', 'No. The lot is chosen manually and only that lot is deducted. If it is short the line is flagged as a short shipment and no other lot is borrowed.')}
+      ${faq('How are pallets calculated?', 'By carton footprint: for a 48 × 40 inch pallet the system works out how many cartons fit per layer, multiplies by the layers allowed by the loading height (80 inches by default, 64 inches optional), and rounds the total cartons up to whole pallets. It appears as soon as cartons and dimensions are entered; if the actual build differs, just change the number.')}
+      ${faq('The customer emailed that the goods have shipped. Do I need to do anything?', 'No. The flow starts at container receipt; customer emails are not an input to the system.')}
+      ${faq('Where are carton markings, whole-carton scanning and in-transit tracking?', 'This release does not include them and has no entry point for them.')}
+      ${faq('First time here. Where do I start?', 'The home page shows a four-step guide: create customers and styles → receive an inbound order → create an outbound order → ship and settle. It stops appearing after you click Got it, and you can reopen this manual under Help.')}
+      ${faq('Does a transfer change lot ownership?', 'No. A transfer only changes where the goods sit; lot ownership and total on-hand stay the same, and the log shows one outbound and one inbound movement per transfer.')}
+      ${faq('Some rows cannot be matched when pasting an import. What now?', 'Step 3 has a Download error report link in the top right. The report lists each Excel row with the reason, the original text and candidate styles; correct those rows in the customer file and paste again.')}
+      ${faq('Can an export contain only a few columns?', 'Yes. In New Export the column list is fully selected by default; clear the ones you do not want. Switch the view to Summary when you need aggregates.')}
+      ${faq('Where do I find export files?', 'Under Settlement → Export history, where each file can be downloaded again. Stock, stock movements, outbound orders, inbound orders, QC records, defect stock and settlement data can all be exported.')}
+      ${faq('How do I restore a customer or location deleted by mistake?', 'Use System → Recycle bin and click Restore. Historical documents are unaffected.')}
+      ${faq('How do I restore a deleted document?', 'Documents cannot be deleted, only voided. A voided document stays searchable and stock is reversed as an actual return; if historical data must be restored, an administrator restores it from the server backup.')}
+
+      ${h3('Exports and retention', 'Data out')}
+      <p class="hd-lede">Documents and stock movements are kept in the system for 3 to 5 years and are not purged automatically. Export anything that must be archived or handed to a customer or to finance from the locations below.</p>
+      <table class="hd-tb">
+        <thead><tr><th style="width:26%">Where</th><th style="width:28%">What you can export</th><th>Notes</th></tr></thead>
+        <tbody>
+          ${row('Settlement → Export history', 'Stock, stock movements, outbound orders, inbound orders, QC records, defect stock, storage fees, monthly settlement',
+                'New Export lets you pick data type, format (CSV or Excel), view (detail or summary) and the columns to include, plus date range, location and style filters. Files are generated in the background and downloaded automatically; past files can be downloaded again.')}
+          ${row('Settlement → Storage billing', 'Storage fee detail for the month', 'Use Export CSV in the top right for the selected month')}
+          ${row('Inventory → Inventory query', 'On-hand detail', 'Use Export in the top right to generate a CSV of all on-hand records')}
+        </tbody>
+      </table>
+      <div class="hd-note">CSV files are UTF-8 and open directly in Excel; the Excel format is a standard workbook with the header row frozen for filtering. The CSV header records export type, filters, row count, operator and time. Files are also stored in the exports directory on the server.</div>
+
+      ${h3('Limits', 'Constraints')}
+      <ul class="hd-li">
+        <li>Original Excel files, Invoices and images are not stored; only the documents and movements entered from them. Archive the originals yourself.</li>
+        <li>Deleted customers and locations can be restored from <b>System → Recycle bin</b>; documents cannot be deleted, only voided, and voiding does not roll back confirmed stock.</li>
+        <li>The server backs up the database and code daily at 03:30, keeping the last 14 copies under /root/wms-backups; restoration is performed by an administrator.</li>
+        <li>Storage fee amounts are entered manually; the system does not derive them from a rate table.</li>
+        <li>Exports support selected columns, CSV or Excel, and detail or summary. Summary dimensions are fixed per data type (stock by style, movements by style and direction, outbound by customer and status, inbound by customer, defect stock by type).</li>
+        <li>Large exports are generated in the background so you can keep working; pick them up under <b>Settlement → Export history</b>.</li>
+      </ul>
+    </div>`;
+    return h;
+  }
+
   function pageGuide() {
+    if ((localStorage.getItem('wms_lang') || 'zh') === 'en') return pageGuideEn();
     const step = (n, t, d) => `<div class="step"><b>${n}</b><div><b>${t}</b><br><i>${d}</i></div></div>`;
     const qa = (q, a) => `<div class="qa"><b>${q}</b><br>${a}</div>`;
     let h = head('📖 使用指南 <span class="mx-sub">User Guide · 仓储作业说明</span>',

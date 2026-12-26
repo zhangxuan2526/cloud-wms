@@ -5030,7 +5030,14 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                       (SELECT COUNT(DISTINCT st.product_id) FROM stock st WHERE st.location=l.code AND st.qty>0) skus,
                       (SELECT IFNULL(SUM(st.qty),0) FROM stock st WHERE st.location=l.code) qty
                     FROM locations l WHERE IFNULL(l.deleted_at,'')='' ORDER BY l.code""").fetchall()
-                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
+                _loc = []
+                for r in rows:
+                    _d = dict(r)
+                    # 中文原文才给英文对照，避免英文模式下「Zone A, Row 1 Zone A · Row 1」重复
+                    if not re.search(r'[\u4e00-\u9fff]', _d.get('descr') or ''):
+                        _d['descr_en'] = ''
+                    _loc.append(_d)
+                return self.send_json({"ok": True, "data": _loc}) or True
 
             if path == "/api/wms/asns":
                 st = (qs.get("status") or [""])[0]

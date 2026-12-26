@@ -46,7 +46,7 @@ def order_status_cn(v):
 
 BASE_CSS = """
 *{box-sizing:border-box}
-img{image-rendering:pixelated}   /* 二维码缩小显示时保持方块锐利，别糊成噪点 */
+img{image-rendering:pixelated}   /* keep QR squares crisp when scaled down */
 html,body{margin:0;padding:0;background:#eef1f5;color:#0f172a;
   font-family:"PingFang SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif}
 .sheet{background:#fff;margin:14px auto;padding:12mm 10mm;width:210mm;min-height:297mm;

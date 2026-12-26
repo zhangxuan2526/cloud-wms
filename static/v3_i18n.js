@@ -778,8 +778,122 @@
     '普通': 'Normal'
   };
 
+  /* ---- 第二批：列表页与抽屉的全量补齐（供应商、库位、不良品、导出、批次、移库） ---- */
+  Object.assign(CN, {
+    /* 供应商 */
+    '新建供应商': 'New Vendor', '＋ 新建供应商': '+ New Vendor',
+    '供应商名称': 'Vendor name', '供应商名称 *': 'Vendor name *',
+    '简称 / 别名': 'Short name / alias', '付款条件': 'Payment terms',
+    '例如：North Peak Garment Factory': 'e.g. North Peak Garment Factory',
+    '留空自动生成': 'Leave blank to auto-generate',
+    '客户习惯叫法': 'Name customers use', '张三 / Mr. Wong': 'e.g. Mr. Wong',
+    'T/T 30 天': 'T/T 30 days', '工厂地址': 'Factory address',
+    '擅长品类 / 交期习惯': 'Product strengths / lead-time notes',
+    '已停用（不影响历史单据）': 'Inactive (history unaffected)',
+    '国家 / 地区': 'Country / Region',
+
+    /* 库位 */
+    '新增库位 New location': 'Add Location', '库位码 Location code': 'Location code',
+    '描述（中文）': 'Description (Chinese)',
+    '一次加一批（每行一个：库位码,描述）': 'Add many at once (one per line: code, description)',
+    '批量保存': 'Save All',
+    '例如 C-01 / C区-3架-2层 / COLD-01': 'e.g. C-01 / C3-R2-B2 / COLD-01',
+    '例如 C区 第1排': 'e.g. Zone C Row 1',
+    'C-01,C区 第1排\nC-02,C区 第2排\nD-01,D区 第1排': 'C-01,Zone C Row 1\nC-02,Zone C Row 2\nD-01,Zone D Row 1',
+    '库位码可自定义，如 A-01、C-3-2、COLD-01；改名时在库、流水与盘点记录同步迁移，历史记录保持连续。':
+      'Location codes are free-form, e.g. A-01, C-3-2, COLD-01. Renaming a location moves stock, movement and stocktake records with it, so history stays continuous.',
+    '不良品暂存区': 'Defect holding', '冻结测试区': 'Freeze test zone',
+    '改名目标区': 'Rename target zone',
+
+    /* 不良品 */
+    '登记不良品': 'Log Defect', '＋ 登记不良品': '+ Log Defect',
+    '不良类型 *': 'Defect type *', '从哪个库位扣 *': 'Deduct from location *',
+    '放进哪个不良位 *': 'Move to defect location *',
+    '原因 / 现场情况': 'Cause / what was found',
+    '来源单（可空）': 'Source document (optional)',
+    '登记会同时做两件事：从这个库位扣掉': 'Logging a defect does two things at once: it deducts',
+    '，并把货记进不良位台账。扣不动就报错，不会出现「台账有货、库存没动」。':
+      ' good stock from that location and books the goods into the defect ledger. If stock is short it returns an error, so the ledger never shows goods the stock never moved.',
+    '良品库存': 'good stock',
+    '扫码或输入款号': 'Scan or type a SKU',
+    '例如：换吊牌时发现袖口破洞': 'e.g. torn cuff found while re-tagging',
+    'Outbound / 入库单 / 工单号，例如 SO-0001': 'Outbound order / ASN / ticket no., e.g. SO-0001',
+    '断码/短码': 'Missing sizes', '色差': 'Color shading', '线头/脱线': 'Loose thread / seam',
+    '外箱破损': 'Carton damage', '污渍': 'Stain', '破洞': 'Hole',
+    'DEF-01（不良品暂存区，自动建）': 'DEF-01 (defect holding area, created automatically)',
+    'DEF-01 · 不良品暂存区': 'DEF-01 · Defect holding',
+    '登记': 'Log', '不良品库': 'Defect stock', '不良类型': 'Defect type',
+    '不良品从良品库存扣出来、单独放不良位；来源、批次、供应商都记着，处理有据可查':
+      'Defective goods are deducted from good stock and held in a separate defect location, with source, lot and vendor recorded for traceability.',
+    '来源': 'Source', '供应商 / 批次': 'Vendor / Lot', '从哪来 → 放哪': 'From → To',
+    '增值工单': 'VA ticket', '未记录': 'Not recorded', '已扣良品': 'Deducted',
+    '手工登记': 'Manual entry',
+
+    /* 用户角色 */
+    'Operator（出入库）': 'Operator (inbound / outbound)',
+    'Admin（全部）': 'Admin (full access)',
+    'Finance（只查看+导出）': 'Finance (view and export only)',
+
+    /* 增值服务 */
+    'Re-tag 换吊牌': 'Re-tag', 'Re-pack 换包装': 'Re-pack',
+    'Relabel carton 重贴箱唛': 'Relabel carton', 'Open-box check 开箱查验': 'Open-box check',
+    'Defect handling 不良品处理': 'Defect handling',
+    'Carton 箱': 'Carton', 'Pallet 托盘': 'Pallet',
+
+    /* 导出 */
+    '新建导出': 'New Export', '＋ 新建导出': '+ New Export',
+    '选择数据、字段与格式，后台生成': 'Choose data, columns and format; generated in the background',
+    '数据类型': 'Data type', '款号 / SKU': 'Style / SKU',
+    '生成并下载': 'Generate & Download', '货品检验记录': 'QC records',
+    '月度结算（按月）': 'Monthly settlement (by month)',
+    'CSV（UTF-8，Excel 可打开）': 'CSV (UTF-8, opens in Excel)',
+    'Excel 工作簿（.xlsx）': 'Excel workbook (.xlsx)',
+    '仓储费（按月）': 'Storage fees (by month)',
+    '库存（库位明细）': 'Stock (by location)',
+    '文件名': 'File name', '生成人': 'Requested by', '生成时间': 'Generated at',
+    '下载': 'Download', '库位 A-01': 'Location A-01',
+    'Export history · CSV / Excel 生成后可下载': 'Export history · CSV and Excel files ready to download',
+
+    /* 单据建单与详情 */
+    '例：18300 San Jose Ave, City of Industry, CA 91748': 'e.g. 18300 San Jose Ave, City of Industry, CA 91748',
+    '例：Jennifer Wu': 'e.g. Jennifer Wu', '例：626-555-0134': 'e.g. 626-555-0134',
+    '例如 306': 'e.g. 306', '例如 19': 'e.g. 19', '例如 15': 'e.g. 15', '例如 9': 'e.g. 9',
+    '整票实称，例如 5708': 'Weigh the whole shipment, e.g. 5708',
+    '新款名（选新建时填）': 'New style name (when creating)', '初始数量': 'Opening qty',
+    '＋ 新建一个款': '+ New Style',
+    '⇪ Excel 导单': '⇪ Import Excel', '⬆ 期初库存导入': '⬆ Opening Balance Import',
+
+    /* 列表页 */
+    '📦 批次库存': '📦 Stock by Lot', '🎫 来货批次': '🎫 Lots',
+    '批次号': 'Lot no.', '已出': 'Shipped out', '未建档': 'Not on file',
+    '批次号 / 发票号 / 柜号 / 供应商': 'Lot / Invoice / Container / Vendor',
+    '款号 / 批次号 / 库位': 'Style / Lot / Location',
+    '时间': 'Time', '方向': 'Direction', '操作人': 'Operator',
+    '选择目标库位': 'Select target location',
+    'Stock transfer · 同一 SKU 从一个库位整批或多批移到另一个库位':
+      'Stock transfer · move a SKU from one location to another',
+    'Recycle bin · 已删除的客户与库位': 'Recycle bin · deleted customers and locations',
+    '点击「开始扫码」调用摄像头，将吊牌条码横向置于取景框内；未接摄像头时可直接输入条码后回车查询。':
+      'Click Start Scan to use the camera and hold the hangtag barcode horizontally inside the frame. Without a camera, type the barcode and press Enter.'
+    ,  /* 打印单据上的中英合排标签 */
+  '来货批次 / Lot': 'Lot', '实收箱数 / Cartons': 'Cartons', '每箱尺寸 / Ctns (in)': 'Ctns (in)',
+  '毛重 / Gross wt': 'Gross wt', '体积 / Volume': 'Volume', '车牌 / Plate': 'Plate',
+  '批次': 'Lot', '批次 Lot': 'Lot', '件数': 'Pcs', '上架 ✓': 'Putaway ✓', '备注': 'Remark', '颜色/尺码': 'Color/Size', '品名 / Item': 'Item', '库位': 'Location', '品名': 'Item', '颜色尺码': 'Color/Size',
+  '标签内容 = 条码/二维码 + SKU + 品名 + 颜色尺码 + 库位。扫任意一个都能查到这批货在哪个库位、属于哪个客户、还剩多少。':
+    'Each label carries a barcode / QR plus SKU, item, color and size, and location. Scan any one to see where the goods sit, which customer owns them and how many remain.',
+    '暂无导出记录。点击「新建导出」，选择数据类型后生成。':
+    'No exports yet. Click New Export, pick a data type and generate one.',
+  '历史/未分批次': 'Legacy / unassigned', '下单日 from':'Order date from','下单日':'Order date','到货日':'Arrival date','发运日':'Ship date',});
+
   /* ---------------- 参数化句子规则（整节点匹配） ---------------- */
   var RULES = [
+    [/^([A-Z0-9-]+) · ([A-Z])区 第(\d+)排$/, function (m) { return m[1] + ' · Zone ' + m[2] + ' Row ' + m[3]; }],
+    [/^([A-Z])区 第(\d+)排$/, function (m) { return 'Zone ' + m[1] + ' Row ' + m[2]; }],
+    [/^([A-Z0-9-]+)\s*[,，]\s*([A-Z])区 第(\d+)排$/, function (m) { return m[1] + ',Zone ' + m[2] + ' Row ' + m[3]; }],
+    [/^(.+?) 从$/, function (m) { return m[1] + ' from'; }],
+    [/^到$/, function () { return 'to'; }],
+    [/^起 ([\d-]+) · 止 ([\d-]+)$/, function (m) { return 'from ' + m[1] + ' · to ' + m[2]; }],
+    [/^(\d+) 批$/, function (m) { return m[1] + (m[1] === '1' ? ' lot' : ' lots'); }],
     [/^本单明细（(\d+) 行 · 共 ([\d,]+) 件(?: · (\d+) 行有差异)?）$/,
       function (m) { return 'Lines (' + m[1] + ' lines · ' + m[2] + ' pcs' + (m[3] ? ' · ' + m[3] + ' with diff' : '') + ')'; }],
     [/^✎ 改款名$/, function () { return '✎ Rename Style'; }],
@@ -860,6 +974,16 @@
 
   function translate(raw) {
     if (raw == null) return null;
+    // 多行文本（如库位批量录入示例）逐行翻译，避免整段失配
+    if (String(raw).indexOf('\n') > -1) {
+      var src = String(raw).split('\n');
+      var done = src.map(function (line) {
+        var one = translate(line);
+        return (one != null && one !== line) ? one : line;
+      });
+      var joined = done.join('\n');
+      return joined === String(raw) ? null : joined;
+    }
     var t = String(raw).trim();
     if (!t || !/[一-鿿]/.test(t)) return null;
     // 匹配时把内部连续空白（含换行/缩进）压成单空格，避免模板换行导致整句失配
