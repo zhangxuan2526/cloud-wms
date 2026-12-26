@@ -1,0 +1,22 @@
+﻿# Export billing | 全部数据 | 20 rows | by admin | 2026-12-27 00:54:30
+Batch,Customer,Arrived,Cleared,Days held,Received pcs,Remaining pcs,Charge USD,State,Note
+ASN-0007,North Peak Apparel,2026-12-26,2026-12-27,1,100,0,0.00,Billed,
+ASN-0005,North Peak Apparel,2026-12-26,2026-12-27,1,50,0,0.00,Billed,
+ASN-0004,North Peak Apparel,2026-12-26,2026-12-27,1,100,0,0.00,Billed,
+ASN-0012,North Peak Apparel,2026-12-27,,0,50,50,0.00,In storage,
+ASN-0002,Harbour Kids Trading,2026-12-27,,0,92,92,480.00,In storage,本批共 20 箱
+ASN-0019,North Peak Apparel,2026-12-26,,1,50,50,0.00,In storage,
+ASN-0018,North Peak Apparel,2026-12-26,,1,100,100,0.00,In storage,
+ASN-0015,North Peak Apparel,2026-12-26,,1,50,50,0.00,In storage,
+ASN-0014,North Peak Apparel,2026-12-26,,1,100,100,0.00,In storage,
+ASN-0011,North Peak Apparel,2026-12-26,,1,50,50,0.00,In storage,
+ASN-0010,North Peak Apparel,2026-12-26,,1,100,100,0.00,In storage,
+ASN-0008,North Peak Apparel,2026-12-26,,1,50,50,0.00,In storage,
+ASN-0001,North Peak Apparel,2026-12-23,,4,75,75,1200.00,In storage,本批共 20 箱，按批次一次性计收仓储费
+ASN-0020,North Peak Apparel,2026-12-20,,7,123,25,480.00,In storage,本批共 20 箱
+ASN-0017,North Peak Apparel,2026-12-20,,7,123,25,480.00,In storage,本批共 20 箱
+ASN-0016,North Peak Apparel,2026-12-20,,7,123,25,480.00,In storage,本批共 20 箱
+ASN-0013,North Peak Apparel,2026-12-20,,7,123,25,480.00,In storage,本批共 20 箱
+ASN-0009,North Peak Apparel,2026-12-20,,7,123,25,480.00,In storage,本批共 20 箱
+ASN-0006,North Peak Apparel,2026-12-20,,7,123,25,480.00,In storage,本批共 20 箱
+ASN-0003,North Peak Apparel,2026-12-20,,7,123,25,480.00,In storage,本批共 20 箱
