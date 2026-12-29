@@ -1475,8 +1475,9 @@
       V3.sh.picks.push({ k, order_id: o.id, order_no: o.no, item_id: i.id, product_id: i.product_id, sku: i.sku || i.raw_text,
         name: i.name, color: i.color, size: i.size, remain: i.remain, lot_id: 0, lot_no: '',
         lots: await lotOptions(i.product_id, i.sku),
-        // 默认按「未发」填，但不能超过在库；系统里没有的款（在库 0）先填 0，避免白扣一次缺口
-        qty: i.product_id ? Math.min(i.remain, i.on_hand || 0) : 0,
+        // 默认直接把「未发」填上：分批发运要的就是这个数，库存不足那部分系统按未发保留、
+        // 在库列标红，不能再悄悄填 0 让人以为没地方填数量
+        qty: i.remain || 0,
         on_hand: i.on_hand });
     }
     paintShipLines();
@@ -1489,7 +1490,13 @@
     if (!ps.length) { box.innerHTML = '<div class="mx-hint">尚未添加明细。</div>'; return; }
     let tot = 0;
     ps.forEach(p => { tot += Number(p.qty) || 0; });
-    let h = `<table class="lines"><thead><tr><th>出库单</th><th>SKU</th><th>品名</th><th>色 / 码</th>
+    const orders = [];
+    ps.forEach(p => { if (!orders.some(o => o.no === p.order_no)) orders.push({ no: p.order_no, id: p.order_id }); });
+    let h = `<div class="ship-orders"><span class="added-lbl">本车已加 ${orders.length} 张出库单</span>`
+      + orders.map(o => '<span class="added-chip"><b>' + esc(o.no) + '</b>'
+          + '<i data-v3="delorder" data-id="' + esc(o.id) + '" title="把这张单从本车移除">✕</i></span>').join('')
+      + '<span class="added-tip">同车多张单一起发：在下面选另一张单点「＋ 加这张单的行」，数量逐行可改</span></div>';
+    h += `<table class="lines"><thead><tr><th>出库单</th><th>SKU</th><th>品名</th><th>色 / 码</th>
       <th>批次 Lot</th><th class="num">未发</th><th class="num">在库</th><th class="num">本次发</th><th></th></tr></thead><tbody>`;
     ps.forEach((p, i) => {
       const lotSel = (p.lots && p.lots.length)
@@ -1503,14 +1510,20 @@
         <td>${esc(p.name || '-')}</td><td>${esc([p.color, p.size].filter(Boolean).join(' / ') || '-')}</td>
         <td>${lotSel}</td>
         <td class="num">${num(p.remain)}</td><td class="num ${p.on_hand < p.qty ? 'warn' : ''}">${num(p.on_hand)}</td>
-        <td class="num"><input type="number" min="0" class="sh-qty" data-i="${i}" value="${p.qty}" style="width:74px"></td>
+        <td class="num"><input type="number" min="0" step="1" class="sh-qty" data-i="${i}" value="${p.qty}" style="width:96px;font-weight:600;text-align:center" title="本次发多少件，可手改"></td>
         <td><button class="xmini" data-v3="delpick" data-i="${i}">✕</button></td></tr>`;
     });
-    h += `</tbody><tfoot><tr><td colspan="7">合计 ${ps.length} 行</td><td class="num">${num(tot)}</td><td></td></tr></tfoot></table>
-      <div class="mx-hint">批次由人工指定，默认取最早到货批次；客户指定厂号等情形在此改选。库存不足部分计入未发，不影响本张发运单确认。</div>`;
+    h += `</tbody><tfoot><tr><td colspan="7">合计 ${ps.length} 行`
+      + ` <button class="btn-dash mini" data-v3="shfill" style="margin-left:8px">全部按未发填入</button></td>`
+      + `<td class="num" id="s_tot">${num(tot)}</td><td></td></tr></tfoot></table>`
+      + `<div class="mx-hint">批次由人工指定，默认取最早到货批次；客户指定厂号等情形在此改选。库存不足部分计入未发，不影响本张发运单确认。</div>`;
     box.innerHTML = h;
     $$v('#s_lines .sh-qty').forEach(x => x.addEventListener('input', () => {
       V3.sh.picks[Number(x.dataset.i)].qty = Math.max(0, Number(x.value) || 0);
+      let t2 = 0;
+      V3.sh.picks.forEach(p => { t2 += Number(p.qty) || 0; });
+      const cell = D.getElementById('s_tot');
+      if (cell) cell.textContent = num(t2);
     }));
     $$v('#s_lines .sh-lot').forEach(x => x.addEventListener('change', () => {
       const p = V3.sh.picks[Number(x.dataset.i)];
@@ -3571,6 +3584,17 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       await U.addOrderLines(oid);
     },
     delpick: (el) => { V3.sh.picks.splice(Number(el.dataset.i), 1); U.paintShipLines(); },
+    /* 把整张出库单从本车移除 */
+    delorder: (el) => {
+      const id = String(el.dataset.id || '');
+      V3.sh.picks = V3.sh.picks.filter(p => String(p.order_id) !== id);
+      U.paintShipLines();
+    },
+    /* 全部按未发数量填入，省得一行行敲 */
+    shfill: () => {
+      (V3.sh.picks || []).forEach(p => { p.qty = Number(p.remain) || 0; });
+      U.paintShipLines();
+    },
     submitship: async () => {
       const ps = (V3.sh.picks || []).filter(p => Number(p.qty) > 0);
       if (!ps.length) return toast('请选择需要发运的明细', 'err');
