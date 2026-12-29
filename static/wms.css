@@ -629,4 +629,7 @@ html[lang="en"] .f-item label i.u { display: none !important; }
 html[lang="en"] body{text-transform:uppercase}
 html[lang="en"] input,html[lang="en"] textarea,html[lang="en"] [contenteditable],
 html[lang="en"] .guide p,html[lang="en"] .guide li,html[lang="en"] .gd-note,
-html[lang="en"] .mx-sub,html[lang="en"] .mx-hint,html[lang="en"] .hd-note,html[lang="en"] .note-line{text-transform:none}
+html[lang="en"] .mx-sub,html[lang="en"] .mx-hint,html[lang="en"] .hd-note,html[lang="en"] .note-line,
+html[lang="en"] .guide *,html[lang="en"] .guide,html[lang="en"] .note-warn,html[lang="en"] .note-row,
+html[lang="en"] .added-tip,html[lang="en"] .scan-tip,html[lang="en"] .hd-lede,html[lang="en"] .en-sub,
+html[lang="en"] .toast,html[lang="en"] .step,html[lang="en"] .k-hint,html[lang="en"] .gd-tb td{text-transform:none}

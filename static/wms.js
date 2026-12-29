@@ -165,7 +165,7 @@ const ZH = {
   /* 贸易 / 报关 */
   'Pending': '待报关', 'Declared': '已申报', 'Cleared': '已放行', 'Held': '查验扣留',
   'General trade': '一般贸易', 'Bonded': '保税仓', 'Re-export': '转口贸易', 'Transit': '过境',
-  'Self': '自检', 'Client': '客检', 'CIQ': '商检', 'Rework': '返工',
+  'Self': '自检', 'Customer': '客检', 'CIQ': '商检', 'Rework': '返工',
   'RTV': '退供应商', 'Concession': '让步接收',
   /* 抽屉 / 提示 */
   'Cross-border': '跨境信息', 'Customs attributes': '报关属性', 'Inspection type': '检验类型',
@@ -189,7 +189,7 @@ const ZH = {
   'lines with a physical count': '已录入实盘数的行', 'SKU × location mismatches': 'SKU × 库位 不符的行',
   'pcs found vs missing': '多出 / 缺少件数', 'pcs': '件', '1 − |net| ÷ system qty': '1 − |净差异| ÷ 账面数',
   'Export ready ·': '导出完成 ·', 'Reason saved': '原因已保存',
-  'Self-inspection (warehouse)': '自检（仓库）', 'Client / buyer inspection': '客检（买家）',
+  'Self-inspection (warehouse)': '自检（仓库）', 'Customer / buyer inspection': '客检（买家）',
   'CIQ / customs inspection': '商检 / 海关查验', 'Rework in-house': '厂内返工',
   'Return to supplier (RTV)': '退供应商 (RTV)', 'Concession / sell as B-grade': '让步接收 / 降级销售',
   'Counting error': '计数错误', 'Wrong putaway': '上错库位', 'Pick error': '拣货错误',
@@ -216,7 +216,7 @@ const ZH = {
   'Container no.': '柜号', 'B/L no.': '提单号', 'Trade mode': '贸易方式',
   'Origin / Port of loading': '原产地 / 装运港', 'Destination / Incoterm': '目的国 / 贸易术语',
   'Container / Seal': '柜号 / 封条', 'Vessel / Flight': '船名 / 航班',
-  'Customer reference': '客户单号', 'Supplier name': '供应商名称', 'BOL number': '提单号',
+  'Customer PO#': '客户单号', 'Supplier name': '供应商名称', 'BOL number': '提单号',
   'SKU e.g. SPU-1006-01': 'SKU，例如 SPU-1006-01', 'Scan or type SKU': '扫码或输入 SKU',
   'OMS order #': '客户订单号', 'Reason / shift': '原因 / 班次', 'Seal no.': '封条号',
   'MSKU 4712 883': 'MSKU 4712 883', 'BL-SHA-2026-0118': 'BL-SHA-2026-0118',
@@ -529,7 +529,7 @@ function kebab(el, items) {
   m.innerHTML = items.map(i => `<div data-act="${i.act}" ${Object.entries(i.data || {}).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}
       style="padding:8px 10px;font-size:12.5px;border-radius:6px;cursor:pointer" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">${i.label}</div>`).join('');
   document.body.appendChild(m);
-  const r = el.getBoundingClientRect();
+  const r = el.getBoundingCustomerRect();
   m.style.left = Math.min(r.left - 110, window.innerWidth - 180) + 'px';
   m.style.top = (r.bottom + 6) + 'px';
   setTimeout(() => document.addEventListener('click', function h(ev) {
@@ -1550,7 +1550,7 @@ async function newOrderDrawer() {
   openDrawer('Create Order', `
     <div class="field"><span>Customer</span><select id="o_cust">${c.cust.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
     <div class="field"><span>Carrier</span><select id="o_carrier"><option>Fedex</option><option>UPS</option><option>Amazon</option><option>Freight</option><option>Default</option></select></div>
-    <div class="field"><span>Customer reference</span><input id="o_ref" placeholder="OMS order #"></div>
+    <div class="field"><span>Customer PO#</span><input id="o_ref" placeholder="OMS order #"></div>
     <div class="field"><span>Destination / Incoterm</span>
       <div style="display:flex;gap:8px"><input id="o_dest" placeholder="US / EU / JP" style="flex:1">
       <select id="o_inco" style="width:130px"><option>FOB</option><option>CIF</option><option>CFR</option><option>EXW</option><option>DDP</option><option>DAP</option></select></div></div>
@@ -1956,7 +1956,7 @@ const ACT = {
       </div>
       <div class="umi" data-act="umOut"><span>⏻</span>退出<span class="um-en no-i18n">Sign out</span></div>`;
     document.body.appendChild(m);
-    const r = el.getBoundingClientRect();
+    const r = el.getBoundingCustomerRect();
     m.style.top = (r.bottom + 8) + 'px';
     m.style.right = Math.max(10, window.innerWidth - r.right) + 'px';
     setTimeout(() => document.addEventListener('click', function h(ev) {
@@ -2507,7 +2507,7 @@ async function newQcDrawer(preselect) {
     <div class="field"><span>ASN</span><select id="qcAsn">${opts || '<option value="">No ASN</option>'}</select></div>
     <div class="field"><span>Inspection type</span><select id="qcType">
       <option value="self">Self-inspection (warehouse)</option>
-      <option value="client">Client / buyer inspection</option>
+      <option value="client">Customer / buyer inspection</option>
       <option value="ciq">CIQ / customs inspection</option></select></div>
     <div class="field"><span>Inspection location</span><input id="qcLoc" value="A-01"></div>
     <div style="background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:6px;font-size:12px;color:#475569">
@@ -2536,7 +2536,7 @@ function aqlSample(lot) {
   for (const [maxLot, n] of AQL_TABLE) if (lot <= maxLot) return n;
   return 315;
 }
-const inspectLabel = v => ({ self: 'Self', client: 'Client', ciq: 'CIQ' })[v || 'self'] || 'Self';
+const inspectLabel = v => ({ self: 'Self', client: 'Customer', ciq: 'CIQ' })[v || 'self'] || 'Self';
 const dispLabel = v => ({ rework: 'Rework', return: 'RTV', concession: 'Concession', scrap: 'Scrap' })[v || 'rework'] || 'Rework';
 
 async function loadQcLines(asnId) {

@@ -50,7 +50,7 @@ BASE_CSS = """
 img{image-rendering:pixelated}   /* keep QR squares crisp when scaled down */
 html,body{margin:0;padding:0;background:#eef1f5;color:#0f172a;
   font-family:"PingFang SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif}
-.sheet{background:#fff;margin:14px auto;padding:12mm 10mm;width:210mm;min-height:297mm;
+.sheet{text-transform:uppercase;background:#fff;margin:14px auto;padding:12mm 10mm;width:210mm;min-height:297mm;
   box-shadow:0 2px 14px rgba(15,23,42,.12)}
 .toolbar{position:fixed;right:18px;bottom:18px;z-index:99;display:flex;gap:10px}
 .toolbar button{border:0;border-radius:8px;padding:11px 18px;font-size:14px;cursor:pointer;
@@ -257,7 +257,7 @@ def load_sheet(load, orders, title="装车单"):
         ("预提时间 / Pickup", load.get("scheduled_pickup")), ("订单数 / Orders", len(orders)),
         ("总件数 / Total units", load.get("qty")), ("状态 / Status", load.get("status")),
     ]))
-    body.append('<table><thead><tr><th>#</th><th>订单号 Order</th><th>客户参考 Customer Ref</th>'
+    body.append('<table><thead><tr><th>#</th><th>订单号 Order</th><th>客户参考 Customer PO#</th>'
                 '<th class="num">行数</th><th class="num">件数</th><th>备注 Remark</th></tr></thead><tbody>')
     for i, o in enumerate(orders, 1):
         body.append('<tr><td>%d</td><td>%s</td><td>%s</td><td class="num">%s</td>'
@@ -426,7 +426,8 @@ def order_sheet(o, items, title="出库单"):
     body.append(_head(title, "OUTBOUND ORDER / 出库单",
                       "<b>%s</b><br>A 客户联 Customer copy" % e(o.get("no") or "-")))
     body.append(_meta([
-        ("客户 / Customer", o.get("customer")), ("客户单号 / Customer ref", o.get("customer_ref")),
+        ("客户 / Customer", o.get("customer")), ("客户单号 / Customer PO#", o.get("customer_ref")),
+        ("品牌 / Client", o.get("client")), ("品牌单号 / Client PO#", o.get("client_po")),
         ("下单日 / Order date", (o.get("created_at") or "")[:10]),
         ("要求交期 / Due", o.get("due_date")),
         ("目的地 / Destination", o.get("dest_country")), ("贸易条款 / Incoterm", o.get("incoterm")),

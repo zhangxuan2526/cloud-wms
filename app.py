@@ -350,6 +350,19 @@ def migrate(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS ix_pb_product ON product_barcodes(product_id)")
 
     # ---- 3PL 门户：商家 / ASN 预约收货 / 出库订单 / 审计 ----
+    # CLIENT = 最终收货的品牌（挂在 CUSTOMER 集团之下）；CUSTOMER = 中转代理/集团
+    conn.execute("""CREATE TABLE IF NOT EXISTS clients (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER,
+        code TEXT UNIQUE,
+        name TEXT NOT NULL,
+        contact_name TEXT,
+        email TEXT,
+        phone TEXT,
+        address TEXT,
+        status TEXT DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        deleted_at TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT UNIQUE,
@@ -793,6 +806,7 @@ def migrate(conn):
         ("container_no", "TEXT"),
         ("fulfill_status", "TEXT DEFAULT 'ORDERED'"),
         ("short_qty", "INTEGER DEFAULT 0"), ("closed_at", "TEXT"),
+        ("client_id", "INTEGER"), ("client_po", "TEXT"),
     ])
     # 功能4/5/6 订单行：PO/PT/柜号/供应商、剩余与短装、履约状态、占用批次/箱/库位
     _add_cols("order_items", [
@@ -2491,7 +2505,7 @@ def _csv_bytes(rows, head, lang=None):
 
 # ---------------------------------------------------------------- 导出：数据集、字段、汇总、写文件
 EXPORT_HEADERS = {
-    "orders": ["Order #", "Customer", "Carrier", "Status", "Created", "Units",
+    "orders": ["Order #", "Customer", "Client", "Client PO#", "Carrier", "Status", "Created", "Units",
                "Destination", "Incoterm", "Customs"],
     "asn": ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received",
             "Container", "B/L", "Trade mode", "Origin", "POL"],
@@ -2534,10 +2548,12 @@ def _export_dataset(conn, p):
         w, _p = _range("o.created_at")
         if f_cust:
             w.append("c.name=?"); _p.append(f_cust)
-        sql = """SELECT o.no, IFNULL(c.name,''), o.carrier, o.status, o.created_at,
+        sql = """SELECT o.no, IFNULL(c.name,''), IFNULL(cl.name,''), IFNULL(o.client_po,''),
+                   o.carrier, o.status, o.created_at,
                    (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id),
                    IFNULL(o.dest_country,''), IFNULL(o.incoterm,''), IFNULL(o.customs_status,'')
-                 FROM orders o LEFT JOIN customers c ON c.id=o.customer_id"""
+                 FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
+                 LEFT JOIN clients cl ON cl.id=o.client_id"""
         if w:
             sql += " WHERE " + " AND ".join(w)
         rows = conn.execute(sql + " ORDER BY o.id DESC", tuple(_p)).fetchall()
@@ -2613,7 +2629,7 @@ def _export_dataset(conn, p):
             sql += " WHERE " + " AND ".join(w)
         rows = conn.execute(sql + " ORDER BY m.id DESC", tuple(_p)).fetchall()
 
-    head = EXPORT_HEADERS.get(kind) or []
+    head = [h.upper() for h in (EXPORT_HEADERS.get(kind) or [])]
     return [list(r) for r in rows], head
 
 
@@ -2730,6 +2746,7 @@ def _export_worker(eid):
         rows, head = _export_dataset(conn, params)
         if view == "summary" and kind in EXPORT_SUMMARY_OK:
             s = _export_summary(kind, head, rows)
+            s = [[(c.upper() if isinstance(c, str) else c) for c in s[0]]] + s[1:]
             head, rows = s[0], s[1:]
         head, rows = _apply_fields(head, rows, fields)
         flt = params.get("filters") or {}
@@ -3046,6 +3063,11 @@ class Handler(BaseHTTPRequestHandler):
                                                "<div class='sheet'><div class='empty'>找不到这张出库单</div></div>"))
                     return True
                 c = conn.execute("SELECT name FROM customers WHERE id=?", (_v(o, "customer_id") or -1,)).fetchone()
+                o = dict(o)
+                o["customer"] = (c["name"] if c else "") or ""
+                _cl = conn.execute("SELECT name, code FROM clients WHERE id=?", (_v(o, "client_id") or -1,)).fetchone()
+                o["client"] = (_cl["name"] if _cl else "") or ""
+                o["client_code"] = (_cl["code"] if _cl else "") or ""
                 items = []
                 for r in conn.execute("""SELECT i.qty, IFNULL(i.shipped_qty,0) shipped, IFNULL(i.remark,'') remark,
                                                 IFNULL(i.raw_text,'') raw_text, IFNULL(i.line_status,'') lstat,
@@ -3085,6 +3107,8 @@ class Handler(BaseHTTPRequestHandler):
                 info = {k: _v(o, k) for k in ("no", "customer_ref", "created_at", "due_date", "dest_country",
                                               "incoterm", "status", "ship_date", "remark")}
                 info["customer"] = c["name"] if c else ""
+                info["client"] = o.get("client") or ""
+                info["client_po"] = o.get("client_po") or ""
                 info["status"] = self._order_status_map(info.get("status") or "")
                 sups = sorted({x["supplier"] for x in items if x["supplier"]})
                 info["supplier"] = " / ".join(sups)
@@ -6104,7 +6128,7 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
 
     # ================= 3PL portal methods =================
     def portal_handles(self, path):
-        return (path.startswith("/api/customers") or path.startswith("/api/asns")
+        return (path.startswith("/api/customers") or path.startswith("/api/clients") or path.startswith("/api/asns")
                 or path.startswith("/api/orders") or path.startswith("/api/reports")
                 or path.startswith("/api/audits"))
 
@@ -6420,6 +6444,7 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
             if path == "/api/wms/orders":
                 st = (qs.get("status") or [""])[0]
                 sql = """SELECT o.*, IFNULL(c.name,'') customer,
+                          IFNULL(cl.name,'') client, IFNULL(cl.code,'') client_code,
                           (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) lines,
                           (SELECT IFNULL(SUM(qty),0) FROM order_items i WHERE i.order_id=o.id) qty,
                           (SELECT IFNULL(SUM(picked_qty),0) FROM order_items i WHERE i.order_id=o.id) picked,
@@ -6429,7 +6454,8 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                           (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id
                              AND IFNULL(i.line_status,'')='unmatched') unmatched,
                           (SELECT no FROM batches b WHERE b.id=o.batch_id) batch_no
-                         FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE 1=1"""
+                         FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
+                         LEFT JOIN clients cl ON cl.id=o.client_id WHERE 1=1"""
                 args = []
                 if st:
                     sql += " AND o.status=?"
@@ -6444,8 +6470,10 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
             m = re.match(r"^/api/wms/orders/(\d+)$", path)
             if m:
                 oid = int(m.group(1))
-                o = conn.execute("""SELECT o.*, IFNULL(c.name,'') customer FROM orders o
-                                    LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=?""", (oid,)).fetchone()
+                o = conn.execute("""SELECT o.*, IFNULL(c.name,'') customer, IFNULL(cl.name,'') client,
+                                           IFNULL(cl.code,'') client_code FROM orders o
+                                    LEFT JOIN customers c ON c.id=o.customer_id
+                                    LEFT JOIN clients cl ON cl.id=o.client_id WHERE o.id=?""", (oid,)).fetchone()
                 if not o:
                     raise BizError("order_missing")
                 d = dict(o)
@@ -7716,8 +7744,9 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 no = doc_no(conn, "orders", "no", "SO-", 4)
                 conn.execute("BEGIN")
                 cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,carrier,remark,created_by,created_at,
-                                        dest_country,incoterm,customs_status,due_date,ship_to,ship_contact,ship_phone)
-                                      VALUES(?,?,?,'created',?,?,?,?,?,?,'pending',?,?,?,?)""",
+                                        dest_country,incoterm,customs_status,due_date,ship_to,ship_contact,ship_phone,
+                                        client_id,client_po)
+                                      VALUES(?,?,?,'created',?,?,?,?,?,?,'pending',?,?,?,?,?,?)""",
                                    (no, cid, (body.get("customer_ref") or "").strip(),
                                     (body.get("carrier") or "").strip(),
                                     (body.get("remark") or "").strip(), user["username"], now(),
@@ -7726,7 +7755,9 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                     (body.get("due_date") or "").strip(),
                                     (body.get("ship_to") or "").strip(),
                                     (body.get("ship_contact") or "").strip(),
-                                    (body.get("ship_phone") or "").strip()))
+                                    (body.get("ship_phone") or "").strip(),
+                                    int(body.get("client_id") or 0) or None,
+                                    (body.get("client_po") or "").strip()))
                 oid = cur.lastrowid
                 for pid, q, raw, lstat, it in rows:
                     conn.execute("""INSERT INTO order_items(order_id,product_id,qty,allocated_qty,picked_qty,shipped_qty,
@@ -8186,6 +8217,33 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 return self.send_json({"ok": True, "data": {"customer": dict(c),
                                                             "styles": [dict(x) for x in fams]}}) or True
 
+            # CLIENT = 最终收货品牌；列表可按所属 CUSTOMER（集团）过滤
+            if path == "/api/clients":
+                cid = (qs.get("customer_id") or [""])[0].strip()
+                sql = """SELECT cl.*, IFNULL(c.name,'') customer,
+                                (SELECT IFNULL(SUM(oi.qty - IFNULL(oi.shipped_qty,0)),0)
+                                   FROM order_items oi JOIN orders o ON o.id=oi.order_id
+                                  WHERE o.client_id=cl.id AND o.status NOT IN ('cancelled')) open_qty,
+                                (SELECT COUNT(*) FROM orders o2 WHERE o2.client_id=cl.id) orders
+                           FROM clients cl LEFT JOIN customers c ON c.id=cl.customer_id
+                          WHERE IFNULL(cl.deleted_at,'')=''"""
+                args = []
+                if cid.isdigit():
+                    sql += " AND cl.customer_id=?"
+                    args.append(int(cid))
+                sql += " ORDER BY LOWER(IFNULL(c.name,'')), LOWER(cl.name)"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            m = re.match(r"^/api/clients/(\d+)$", path)
+            if m:
+                rid = int(m.group(1))
+                cl = conn.execute("""SELECT cl.*, IFNULL(c.name,'') customer FROM clients cl
+                                       LEFT JOIN customers c ON c.id=cl.customer_id WHERE cl.id=?""",
+                                  (rid,)).fetchone()
+                if not cl:
+                    raise BizError("client_missing")
+                return self.send_json({"ok": True, "data": dict(cl)}) or True
+
             if path == "/api/asns":
                 st = (qs.get("status") or [""])[0]
                 sql = """SELECT a.*, IFNULL(c.name,'') customer,
@@ -8359,6 +8417,25 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                     (b.get("email") or "").strip(), (b.get("phone") or "").strip(),
                                     (b.get("address") or "").strip(), now()))
                 audit(conn, user, "create", "customer", cur.lastrowid, name)
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "code": code}}) or True
+            finally:
+                conn.close()
+
+        if path == "/api/clients":
+            b = body
+            name = (b.get("name") or "").strip()
+            if not name:
+                raise BizError("client_name_required")
+            conn = db()
+            try:
+                code = (b.get("code") or "").strip() or doc_no(conn, "clients", "code", "CL-", 3)
+                cur = conn.execute("""INSERT INTO clients(customer_id,code,name,contact_name,email,phone,address,status,created_at)
+                                      VALUES(?,?,?,?,?,?,?,'active',?)""",
+                                   (int(b.get("customer_id") or 0) or None, code, name,
+                                    (b.get("contact_name") or "").strip(), (b.get("email") or "").strip(),
+                                    (b.get("phone") or "").strip(), (b.get("address") or "").strip(), now()))
+                audit(conn, user, "create", "client", cur.lastrowid, name)
                 conn.commit()
                 return self.send_json({"ok": True, "data": {"id": cur.lastrowid, "code": code}}) or True
             finally:
@@ -8612,6 +8689,30 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 return self.send_json({"ok": True}) or True
             finally:
                 conn.close()
+        m = re.match(r"^/api/clients/(\d+)$", path)
+        if m:
+            rid = int(m.group(1))
+            b = self.body_json()
+            conn = db()
+            try:
+                sets, args = [], []
+                for k in ("name", "contact_name", "email", "phone", "address", "status"):
+                    if k in b:
+                        sets.append("%s=?" % k)
+                        args.append((b.get(k) or "").strip())
+                for k in ("customer_id", "code"):
+                    if k in b:
+                        sets.append("%s=?" % k)
+                        args.append((b.get(k) or None))
+                if not sets:
+                    return self.send_json({"ok": True}) or True
+                args.append(rid)
+                conn.execute("UPDATE clients SET %s WHERE id=?" % ",".join(sets), args)
+                audit(conn, user, "update", "client", rid, ",".join(x.split("=")[0] for x in sets))
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
         return True
 
     def portal_delete(self, path):
@@ -8633,6 +8734,17 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 # 软删除：记录删除时间，回收站可恢复；历史单据仍能显示客户名称
                 conn.execute("UPDATE customers SET deleted_at=? WHERE id=?", (now(), cid))
                 audit(conn, user, "delete", "customer", cid, "soft")
+                conn.commit()
+                return self.send_json({"ok": True}) or True
+            finally:
+                conn.close()
+        m = re.match(r"^/api/clients/(\d+)$", path)
+        if m:
+            rid = int(m.group(1))
+            conn = db()
+            try:
+                conn.execute("UPDATE clients SET deleted_at=? WHERE id=?", (now(), rid))
+                audit(conn, user, "delete", "client", rid, "soft")
                 conn.commit()
                 return self.send_json({"ok": True}) or True
             finally:

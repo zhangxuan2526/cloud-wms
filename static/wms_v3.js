@@ -55,6 +55,13 @@
   const drop = k => { if (k) V3.cache[k] = null; else V3.cache = {}; };
 
   async function customers() { return v3get('cust', async () => (await api('/api/customers')).data || []); }
+  // CLIENT = 最终收货品牌；CUSTOMER = 中转代理（集团）
+  async function clients(customerId) {
+    const k = 'cl:' + (customerId || 'all');
+    return v3get(k, async () => (await api('/api/clients' + (customerId ? '?customer_id=' + customerId : ''))).data || []);
+  }
+  const clientOpts = (list, selId) => ['<option value="">— 不指定 —</option>'].concat((list || []).map(c =>
+    `<option value="${c.id}" ${String(c.id) === String(selId) ? 'selected' : ''}>${esc(c.name)}${c.code ? ' · ' + esc(c.code) : ''}</option>`)).join('');
   async function locations() { return v3get('loc', async () => (await api('/api/wms/locations')).data || []); }
   async function items() { return v3get('items', async () => (await api('/api/wms/items')).data || []); }
   async function suppliers() { return v3get('sup', async () => (await api('/api/wms/suppliers')).data || []); }
@@ -741,6 +748,15 @@
   }
 
   /* ---------- 三张单的抽屉 ---------- */
+  /* 客户（集团）一换，品牌下拉只留这个集团旗下的品牌 */
+  function filterClientSelect(customerId, keepId) {
+    const el = D.getElementById('v3_client');
+    if (!el) return;
+    const all = (V3.b && V3.b.cls) || [];
+    const mine = all.filter(c => !customerId || String(c.customer_id) === String(customerId));
+    el.innerHTML = clientOpts(mine, mine.some(c => String(c.id) === String(keepId)) ? keepId : '');
+  }
+
   async function openBuilder(mode, keepHdr) {
     const hdr = keepHdr || {};
     V3.b = { mode, rows: (keepHdr && keepHdr.__rows) || [], spu: null, spus: {}, hdr, loaded: [] };
@@ -750,7 +766,7 @@
 
   function snapHdr() {
     const h = {};
-    ['v3_cust', 'v3_arrived', 'v3_loc', 'v3_ctr', 'v3_bl', 'v3_tm', 'v3_charge', 'v3_chargenote',
+    ['v3_cust', 'v3_client', 'v3_clientpo', 'v3_arrived', 'v3_loc', 'v3_ctr', 'v3_bl', 'v3_tm', 'v3_charge', 'v3_chargenote',
       'v3_ref', 'v3_due', 'v3_dest', 'v3_inc', 'v3_rm',
       'v3_rc_ctn', 'v3_rc_gw', 'v3_rc_l', 'v3_rc_w', 'v3_rc_h', 'v3_rc_cbm'].forEach(k => {
       const e = D.getElementById(k);
@@ -760,7 +776,8 @@
   }
 
   async function drawBuilder() {
-    const [cs, locs, its, sups] = await Promise.all([customers(), locations(), items(), suppliers()]);
+    const [cs, locs, its, sups, cls] = await Promise.all([customers(), locations(), items(), suppliers(), clients()]);
+    V3.b.cls = cls || [];
     const mode = V3.b.mode;
     const V = V3.b.hdr || {};
     const sel = (k, dflt) => (V[k] == null ? dflt : V[k]);
@@ -795,10 +812,16 @@
     const headOut = `<div class="f2">
            <div class="field"><span>客户 <i class="u no-i18n">Bill To</i> *</span>
              <div class="pick-inline">
-               <select id="v3_cust">${custOpts(cs, sel('v3_cust', ''))}</select>
+               <select id="v3_cust">${['<option value="">— 选择客户（集团）—</option>'].concat(custOpts(cs, sel('v3_cust', ''))).join('')}</select>
                <button class="btn-dash mini" data-v3="newcust">＋ 新建</button>
              </div></div>
-           <div class="field"><span>客户单号 <i class="u no-i18n">Customer ref</i></span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
+           <div class="field"><span>品牌 <i class="u no-i18n">Client</i></span>
+             <div class="pick-inline">
+               <select id="v3_client">${clientOpts(cls, sel('v3_client', ''))}</select>
+               <button class="btn-dash mini" data-v3="newclient">＋ 新建</button>
+             </div></div>
+           <div class="field"><span>品牌单号 <i class="u no-i18n">Client PO#</i></span><input id="v3_clientpo" placeholder="品牌 PO 号" value="${esc(sel('v3_clientpo', ''))}"></div>
+           <div class="field"><span>客户单号 <i class="u no-i18n">Customer PO#</i></span><input id="v3_ref" placeholder="客户 PO 号" value="${esc(sel('v3_ref', ''))}"></div>
            <div class="field"><span>要求交期 <i class="u no-i18n">Due date</i></span><input id="v3_due" type="date" value="${esc(sel('v3_due', ''))}"></div>
            <div class="field"><span>优先级 <i class="u no-i18n">Priority</i></span><select id="v3_prio">
              <option value="normal">普通</option><option value="urgent">加急</option>
@@ -915,6 +938,12 @@
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
     paintMatrix(mode);
+    // 客户（集团）一换，品牌下拉只留该集团旗下品牌
+    const ca = D.getElementById('v3_cust');
+    if (ca) {
+      filterClientSelect(ca.value, (D.getElementById('v3_client') || {}).value || '');
+      ca.addEventListener('change', () => filterClientSelect(ca.value, ''));
+    }
     // 批次号默认跟着发票号走（一张 Invoice = 一个批次），人改过就不再覆盖
     const invEl = D.getElementById('v3_inv'), lotEl = D.getElementById('v3_lotno');
     if (mode === 'in' && invEl && lotEl) {
@@ -1271,13 +1300,14 @@
      页面：出库单
      ================================================================ */
   async function pageOrder() {
-    const [d, cs] = await Promise.all([
-      v3get('orders', async () => (await api('/api/wms/orders')), true), customers()]);
+    const [d, cs, cls] = await Promise.all([
+      v3get('orders', async () => (await api('/api/wms/orders')), true), customers(), clients()]);
     const rows0 = d.data || [];
     const q = S.q.order || {};
     const rows = filt(rows0, q, [
       ['number', (r, v) => (r.no || '').toLowerCase().includes(v.toLowerCase()) || (r.customer_ref || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
+      ['client', (r, v) => (r.client || '') === v],
       ['status', (r, v) => (r.status || '') === v],
       ['df', (r, v) => String(r.created_at || '').slice(0, 10) >= v],
       ['dt', (r, v) => String(r.created_at || '').slice(0, 10) <= v],
@@ -1288,6 +1318,7 @@
     h += filterBar([
       fText('单号 / 客户单号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
+      fSel('品牌', 'client', ['- 全部 -', ...(cls || []).map(c => c.name)]),
       fSel('状态', 'status', ['- 全部 -', 'created|待发运', 'partial|部分发出', 'shipped|已发完', 'cancelled|已作废']),
       fDate('下单日 从', 'df'), fDate('到', 'dt'),
     ], 'order');
@@ -1297,8 +1328,10 @@
       rowClass: r => (r.priority === 'critical' ? 'row-critical' : r.priority === 'urgent' ? 'row-urgent' : ''),
       cols: [
         { t: '单号', k: 'no', render: r => `<span class="link" data-v3="orderdetail" data-id="${r.id}">${esc(r.no)}</span>
-            ${r.customer_ref ? `<div class="sub">客户 ${esc(r.customer_ref)}</div>` : ''}` },
+            ${r.customer_ref ? `<div class="sub">Customer PO# ${esc(r.customer_ref)}</div>` : ''}` },
         { t: '客户', k: 'customer', render: r => esc(custLabel(r.customer) || '-') },
+        { t: '品牌 i', k: 'client', render: r => (r.client ? esc(r.client) : '<span class="sub">-</span>')
+            + (r.client_po ? `<div class="sub">PO ${esc(r.client_po)}</div>` : '') },
         { t: '下单日', k: 'created_at', render: r => esc((r.created_at || '').slice(0, 10)) },
         { t: '要求交期', k: 'due_date', render: r => dueCell(r.due_date, r.status) },
         { t: '订购 · 未发', k: 'qty', render: r => `${num(r.qty)} · <b class="${r.remaining ? 'warn' : ''}">${num(r.remaining)}</b>` },
@@ -1325,7 +1358,9 @@
     const overdue = (o.status === 'created' || o.status === 'partial') && o.due_date && o.due_date < today();
     let h = `<div class="kv2">
       <div><span>客户</span><b>${esc(custLabel(o.customer) || '-')}</b></div>
-      <div><span>客户单号 <i class="u no-i18n">Customer ref</i></span><b>${esc(o.customer_ref || '-')}</b></div>
+      <div><span>品牌 <i class="u no-i18n">Client</i></span><b>${esc(o.client || '-')}</b></div>
+      <div><span>品牌单号 <i class="u no-i18n">Client PO#</i></span><b>${esc(o.client_po || '-')}</b></div>
+      <div><span>客户单号 <i class="u no-i18n">Customer PO#</i></span><b>${esc(o.customer_ref || '-')}</b></div>
       <div><span>下单日</span><b>${esc((o.created_at || '').slice(0, 10))}</b></div>
       <div><span>要求交期 <i class="u no-i18n">Due date</i></span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
       <div><span>目的地 <i class="u no-i18n">Destination</i></span><b>${esc(o.dest_country || '-')}</b></div>
@@ -1585,7 +1620,7 @@
     openDrawer, closeDrawer,
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, paintAdded, stashMatrix, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
-    drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
+    drop, V3, spuOf, customers, clients, clientOpts, filterClientSelect, custLabel, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER, toLb, toKg,
     supOpts, suppliers, lotOptions,
   };
@@ -1607,6 +1642,7 @@
   const v3Status = U.v3Status;
   const v3Prio = U.v3Prio;
   const locOpts = U.locOpts;
+  const custLabel = U.custLabel;
 
   /* ---------------- 结算：批次一次性总价 ---------------- */
   async function pageSettle() {
@@ -1932,6 +1968,64 @@ Cotton Tee	Navy	L	5"></textarea>
       </div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="custsave" data-id="${row ? row.id : ''}">保存</button>`);
+  }
+
+  /* ---------------- 品牌 CLIENTS（最终收货方，挂在客户集团下） ---------------- */
+  async function pageClient() {
+    const [list, cs] = await Promise.all([U.clients(), U.customers()]);
+    const q = S.q.client || {};
+    const kw = (q.kw || '').toLowerCase();
+    const rows = (list || []).filter(c => {
+      if (kw && ![c.code, c.name, c.customer, c.contact_name, c.phone].join(' ').toLowerCase().includes(kw)) return false;
+      if (q.customer && (c.customer || '') !== q.customer) return false;
+      return true;
+    });
+    let h = head('👥 品牌 <span class="mx-sub">最终收货的品牌，挂在客户（集团）之下；出库单选品牌与品牌单号</span>',
+      `${isRO() ? '' : `<button class="btn-solid" data-v3="clientnew">＋ 新建品牌</button>`}`);
+    h += filterBar([
+      fText('品牌 / 编号 / 联系人', 'kw', '模糊搜索', 220),
+      fSel('客户（集团）', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
+    ], 'client');
+    h += table({
+      id: 'client', rows, key: 'id',
+      cols: [
+        { t: '编号', k: 'code', render: r => `<span class="mono">${esc(r.code || '')}</span>` },
+        { t: '品牌名称', k: 'name', render: r => `<b>${esc(r.name || '')}</b>` },
+        { t: '客户（集团）', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '收货地址', k: 'address', render: r => `<span class="sub">${esc(r.address || '-')}</span>` },
+        { t: '联系人', k: 'contact_name', render: r => esc(r.contact_name || '-') },
+        { t: '电话', k: 'phone', render: r => esc(r.phone || '-') },
+        { t: '未发出库', k: 'open_qty', cls: 'num', render: r => num(r.open_qty || 0) },
+        { t: '状态', k: 'status', render: r => (r.status === 'inactive'
+            ? '<span class="pill grey">已停用</span>' : '<span class="pill green">合作中</span>') },
+      ],
+      actions: r => `${isRO() ? '' : `<button class="btn-dash mini" data-v3="clientedit" data-id="${r.id}">编辑</button>`}`,
+    });
+    return h;
+  }
+
+  async function openClient(row) {
+    const cs = await U.customers();
+    const c = row || {};
+    const v = k => esc(c[k] || '');
+    openDrawer(row ? '编辑品牌' : '新建品牌', `
+      <div class="f2">
+        <div class="field"><span>客户（集团） *</span><select id="cl_cust">${
+          ['<option value="">— 选择 —</option>'].concat(cs.map(x =>
+            `<option value="${x.id}" ${String(x.id) === String(c.customer_id) ? 'selected' : ''}>${esc(x.name)}</option>`)).join('')
+        }</select></div>
+        <div class="field"><span>品牌名称 *</span><input id="cl_name" placeholder="例如：RAINBOW APPAREL" value="${v('name')}"></div>
+        <div class="field"><span>品牌代码</span><input id="cl_code" placeholder="留空自动生成 CL-001" value="${v('code')}"></div>
+        <div class="field"><span>联系人</span><input id="cl_contact" placeholder="Jennifer Wu" value="${v('contact_name')}"></div>
+        <div class="field"><span>电话</span><input id="cl_phone" placeholder="626-555-0134" value="${v('phone')}"></div>
+        <div class="field"><span>邮箱</span><input id="cl_email" placeholder="name@brand.com" value="${v('email')}"></div>
+        <div class="field" style="grid-column:1/-1"><span>收货地址</span><input id="cl_addr" placeholder="18300 San Jose Ave, City of Industry, CA 91748" value="${v('address')}"></div>
+        <div class="field"><span>状态</span><select id="cl_status">
+          <option value="active"${!row || c.status !== 'inactive' ? ' selected' : ''}>合作中</option>
+          <option value="inactive"${row && c.status === 'inactive' ? ' selected' : ''}>已停用</option></select></div>
+      </div>`,
+      `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+       <button class="btn-green" data-v3="clientsave" data-id="${row ? row.id : ''}">保存</button>`);
   }
 
   async function custDetail(id) {
@@ -2507,6 +2601,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   PAGES.asn = () => U.pageAsn();
   PAGES.order = () => U.pageOrder();
   PAGES.cust = () => pageCust();
+  PAGES.client = () => pageClient();
   PAGES.item = () => pageItem();
   PAGES.ship = () => pageShipList();
   PAGES.settle = () => pageSettle();
@@ -3196,6 +3291,30 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     opening: () => openOpening(),
     openingsave: () => doOpening(),
 
+    clientnew: () => openClient(null),
+    clientedit: async (el) => {
+      const list = await U.clients();
+      openClient((list || []).find(x => String(x.id) === String(el.dataset.id)) || null);
+    },
+    clientsave: async (el) => {
+      const g = id => { const x = document.getElementById(id); return x ? String(x.value || '').trim() : ''; };
+      const name = g('cl_name');
+      if (!name) return toast('品牌名称必填', 'err');
+      if (!g('cl_cust')) return toast('请选择所属客户（集团）', 'err');
+      const body = { customer_id: Number(g('cl_cust')) || null, code: g('cl_code'), name: name,
+                     contact_name: g('cl_contact'), phone: g('cl_phone'), email: g('cl_email'),
+                     address: g('cl_addr'), status: g('cl_status') || 'active' };
+      const id = el.dataset.id;
+      try {
+        if (id) await api('/api/clients/' + id, { method: 'PUT', body: body });
+        else await api('/api/clients', { method: 'POST', body: body });
+        U.drop();
+        closeDrawer();
+        toast(id ? '品牌资料已更新' : '已新建品牌：' + name);
+        if (S.cur === 'client') openPage('client', true);
+      } catch (e) { toast(e.message || '保存失败', 'err'); }
+    },
+
     custnew: () => openCust(null),
     custopen: (el) => custDetail(el.dataset.id),
     custedit: async (el) => {
@@ -3467,6 +3586,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       } else {
         body = {
           customer_id: Number(gv('v3_cust')) || null, customer_ref: gv('v3_ref'),
+          client_id: Number(gv('v3_client')) || null, client_po: gv('v3_clientpo'),
           due_date: gv('v3_due'), dest_country: gv('v3_dest'), remark: gv('v3_rm'),
           priority: gv('v3_prio') || 'normal',
           ship_to: gv('v3_shipto'), ship_contact: gv('v3_shipcontact'), ship_phone: gv('v3_shipphone'),
@@ -3815,7 +3935,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   /* ---------------- 菜单：办公室版精简 ---------------- */
   MENU.length = 0;
   MENU.push(
-    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Lots' }] },
+    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'client', t: '品牌', te: 'Clients' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Lots' }] },
     { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Batches' }] },
     { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }, { k: 'vas', t: '增值服务', te: 'Value-Added' }] },
     { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Batch' }, { k: 'move', t: '移库', te: 'Stock Transfer' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
@@ -3824,6 +3944,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'recycle', t: '回收站', te: 'Recycle Bin' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
   );
   TITLES.cust = '客户'; TITLES.cust_en = 'Customers';
+  TITLES.client = '品牌'; TITLES.client_en = 'Clients';
   TITLES.sup = '供应商'; TITLES.sup_en = 'Suppliers';
   TITLES.guide = '操作手册'; TITLES.guide_en = 'Operations Manual';
   RO_PAGES.add('guide');
