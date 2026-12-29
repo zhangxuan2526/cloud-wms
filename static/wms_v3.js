@@ -115,9 +115,10 @@
           ? v.locs.map(l => l.location + (mode === 'out' ? ' (' + num(l.qty) + ')' : '')).join(' / ') : '';
         h += `<td class="mx-cell" data-color="${esc(c)}" data-size="${esc(s)}" data-sku="${esc(v.sku)}" data-oh="${oh}" data-loc="${esc(locTxt)}">
             <input type="number" min="0" step="1" class="mx-in" data-sku="${esc(v.sku)}" data-color="${esc(c)}" data-size="${esc(s)}">
-            <div class="mx-oh">${mode === 'out' ? '在库 ' + num(oh) + (locTxt ? ' · ' + esc(locTxt) : '') : esc(v.sku)}</div></td>`;
+            <div class="mx-oh" data-ohlab>${mode === 'out' ? '在库 ' + num(oh) + (locTxt ? ' · ' + esc(locTxt) : '') : esc(v.sku)}</div></td>`;
       });
-      h += `<td class="mx-tot" data-rowtot="${esc(c)}">0</td></tr>`;
+      const rowAv = sizes.reduce((a, sz) => { const v2 = find(c, sz); return a + (v2 ? Number(v2.total_qty || 0) : 0); }, 0);
+      h += `<td class="mx-tot" data-rowtot="${esc(c)}" data-avail="${rowAv}">0<div class="mx-oh" data-rowsub>${mode === 'out' ? '可发 ' + num(rowAv) : ''}</div></td></tr>`;
     });
     h += `</tbody></table></div>`;
     h += `<div class="mx-foot"><span>键盘也能用：Tab 换格、↑↓ 改数量</span>
@@ -134,9 +135,31 @@
         const cell = inp.closest('.mx-cell');
         const c = cell.dataset.color;
         let t = 0;
-        $$v(`#v3mx .mx-in[data-color="${c}"]`).forEach(x => { t += Number(x.value) || 0; });
+        // 每格按自己的在库量判定：要的比在库多就标红并在格下写「缺 N」，库位一直显示
+        $$v(`#v3mx .mx-in[data-color="${c}"]`).forEach(x => {
+          const q = Number(x.value) || 0;
+          t += q;
+          const cl = x.closest('.mx-cell');
+          const oh = Number(cl.dataset.oh || 0);
+          const short = mode === 'out' && q > oh;
+          x.style.borderColor = short ? '#dc2626' : '';
+          x.style.background = short ? '#fff1f2' : '';
+          const lab = cl.querySelector('[data-ohlab]');
+          if (lab && mode === 'out') {
+            lab.innerHTML = '在库 ' + num(oh) + (cl.dataset.loc ? ' · ' + esc(cl.dataset.loc) : '')
+              + (short ? ' · <b style="color:#dc2626">缺 ' + num(q - oh) + '</b>' : '');
+          }
+        });
         const td = $v(`#v3mx td[data-rowtot="${c}"]`);
-        if (td) td.textContent = t ? num(t) : 0;
+        if (td) {
+          const sub = td.querySelector('[data-rowsub]');
+          const rowAvail = Number(td.dataset.avail || 0);
+          const shortRow = mode === 'out' ? Math.max(0, t - rowAvail) : 0;
+          if (td.childNodes[0]) td.childNodes[0].nodeValue = (t ? num(t) : '0');
+          if (sub) sub.innerHTML = mode === 'out'
+            ? '可发 ' + num(rowAvail) + (shortRow ? ' · <b style="color:#dc2626">缺 ' + num(shortRow) + '</b>' : '')
+            : '';
+        }
         stashMatrix(V3.b);   // 边填边写回明细：换款式/换颜色不丢量
         mxSum();
       });
@@ -290,30 +313,48 @@
 
   /* 出库：箱数与外箱数据跟着明细走 —— 按各款「单箱件数」把件数换成箱数，
      没填箱规的款单独提示，避免用别款的箱规硬凑。手改过的字段不再覆盖。 */
-  function syncPkPack(st, ps) {
+  /* 箱数按 Packing List 的口径算：
+     每款 箱数 = 件数 ÷ PCS/CTN（不足一箱按一箱），总箱数 = 各款相加；
+     毛重 = Σ 箱数 × 单箱毛重(kg)，界面显示磅；外箱尺寸取第一款有箱规的款。 */
+  function syncPkPack(mix, ps) {
     const ctnEl = D.getElementById('v3_pk_ctn');
     if (!ctnEl) return;
     const hint = D.getElementById('v3_pk_ctn_hint');
-    const its = (V3.b && V3.b.items) || [];
+    const brk = D.getElementById('v3_pk_break');
+    // 箱规按整张单的所有款取：多款式时每款用自己的 PCS/CTN，不能只算当前载入的款
+    const bld = (typeof V3 !== 'undefined' && V3.b) ? V3.b : null;
+    let vars = (bld && bld.items) || [];
+    if (!vars.length && bld && bld.spu) vars = bld.spu.variants || [];
     const bySku = {};
-    its.forEach(x => { bySku[x.sku] = x; });
-    let noRule = 0, ctn = 0, first = null;
+    vars.forEach(x => { bySku[x.sku] = x; });
+    let ctn = 0, first = null, gwKg = 0;
+    const lines = [], miss = [];
     (ps || []).forEach(p => {
-      const it = bySku[p.sku] || {};
-      const pcs = Number(it.pcs_per_ctn || 0);
-      if (!pcs) { noRule++; return; }
-      ctn += Math.ceil(Number(p.qty) / pcs);
-      if (!first && it.ctn_l && it.ctn_w && it.ctn_h) first = it;
+      const qty = Number(p.qty) || 0;
+      if (qty <= 0) return;
+      const v = bySku[p.sku] || {};
+      const pcs = Number(v.pcs_per_ctn || 0);
+      if (!pcs) { miss.push({ sku: p.sku, id: v.id, qty: qty }); return; }
+      const c = Math.ceil(qty / pcs);
+      ctn += c;
+      if (v.ctn_gw) gwKg += c * Number(v.ctn_gw);
+      if (!first && v.ctn_l && v.ctn_w && v.ctn_h) first = v;
+      lines.push(p.sku + '：' + num(qty) + ' 件 ÷ ' + num(pcs) + ' 件/箱 = ' + c + ' 箱');
     });
     if (ctnEl.dataset.auto !== '0' && ctn) ctnEl.value = ctn;
     if (hint) {
-      if (ctn) {
-        hint.textContent = '按各款单箱件数自动推算 ' + ctn + ' 箱'
-          + (noRule ? '，另有 ' + noRule + ' 个款未填箱规、未计入' : '')
-          + '，仅供参考，可手改';
-      } else {
-        hint.textContent = '款档案还没填单箱件数（PCS/CTN），箱数请按实际填';
-      }
+      hint.textContent = ctn
+        ? '按 Packing List 口径自动算出 ' + ctn + ' 箱，可手改'
+        : '款档案还没填单箱件数（PCS/CTN），箱数请按实际填';
+    }
+    if (brk) {
+      const rowsHtml = lines.map(t => '<div>' + esc(t) + '</div>').join('');
+      const missHtml = miss.map(m => '<div style="color:#b45309">' + esc(m.sku) + '：'
+        + num(m.qty) + ' 件，款档案没有 PCS/CTN —— '
+        + '<input id="pkpcs_' + m.id + '" type="number" min="1" step="1" placeholder="每箱件数" '
+        + 'style="width:88px;padding:1px 4px"> '
+        + '<button class="btn-dash mini" data-v3="savepcs" data-id="' + m.id + '" data-sku="' + esc(m.sku) + '">填入箱规</button></div>').join('');
+      brk.innerHTML = rowsHtml + missHtml;
     }
     // 外箱尺寸：款档案是厘米，界面统一按英寸
     const dim = (id, v) => {
@@ -321,9 +362,12 @@
       if (el && el.dataset.auto !== '0' && v > 0) el.value = (v / 2.54).toFixed(1);
     };
     if (first) { dim('v3_pk_l', first.ctn_l); dim('v3_pk_w', first.ctn_w); dim('v3_pk_h', first.ctn_h); }
+    // 毛重：Σ(箱数 × 单箱毛重 kg) → 磅
     const gwEl = D.getElementById('v3_pk_gw');
-    if (gwEl && gwEl.dataset.auto !== '0' && st && st.gw > 0) gwEl.value = Math.round(st.gw * 2.20462);
-    // 尺寸刚被填进来时，体积/板数要跟着重算一次
+    if (gwEl && gwEl.dataset.auto !== '0') {
+      if (gwKg > 0) gwEl.value = Math.round(gwKg * 2.20462);
+      else if (mix && mix.gw > 0) gwEl.value = Math.round(mix.gw * 2.20462);
+    }
     if (typeof V3.recalcPk === 'function') V3.recalcPk();
   }
 
@@ -641,11 +685,11 @@
     const nsLocField = `<div class="field"><span>入库库位 <i class="u no-i18n">Location</i></span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
     openDrawer(mode === 'in' ? '新建入库单' : '新建出库单', `
       ${mode === 'in' ? headIn : headOut}
-      <div class="sec-t">① 选款 <i class="u no-i18n">Select style</i> <span class="mx-sub">输入款号或品名检索${mode === 'out' ? '库存' : ''}，也可就地新建款号</span></div>
+      <div class="sec-t">① 选款 <i class="u no-i18n">Select style</i> <span class="mx-sub">${mode === 'out' ? '只能选已有库存的款号：输入款号或品名检索库存，查不到库存的款不能出库' : '输入款号或品名检索库存，也可就地新建款号'}</span></div>
       <div class="pick-row">
         <input id="v3_spu" placeholder="款号 / 品名 / SKU，例如 SPU-1001 或 卫衣" autocomplete="off" style="flex:1">
         <button class="btn-solid mini" data-v3="loadspu">载入款式</button>
-        <button class="btn-dash mini" data-v3="toggleNewSpu">＋ 新建款号</button>
+        ${mode === 'out' ? '' : '<button class="btn-dash mini" data-v3="toggleNewSpu">＋ 新建款号</button>'}
         <button class="btn-dash mini" data-v3="paste">📋 粘贴导入</button>
       </div>
       <div id="v3_hits" class="hits"></div>
@@ -691,7 +735,8 @@
       <div class="f2">
         <div class="field"><span>箱数 <i class="u no-i18n">Cartons</i></span>
           <input id="v3_pk_ctn" type="number" min="0" placeholder="按件数 ÷ 单箱件数自动算，可手改">
-          <div class="mx-sub" id="v3_pk_ctn_hint">按件数 ÷ 单箱件数自动推算，仅供参考，可手改</div></div>
+          <div class="mx-sub" id="v3_pk_ctn_hint">按件数 ÷ 单箱件数自动推算，仅供参考，可手改</div>
+          <div class="mx-sub" id="v3_pk_break" style="margin-top:4px"></div></div>
         <div class="field"><span>毛重 <i class="u no-i18n">Gross wt · lbs</i></span>
           <input id="v3_pk_gw" type="number" min="0" step="0.1" placeholder="整票实称，例如 5708"></div>
         <div class="field"><span>外箱长 <i class="u no-i18n">L · in</i></span>
@@ -841,7 +886,9 @@
         hits.innerHTML = out.slice(0, 6).map(h => `<div class="hit" data-v3="pickhit" data-code="${esc(h.spu)}">
             <b class="mono">${esc(h.spu)}</b> <span>${esc(h.name || '')}</span>
             <span class="sub">${mode === 'out' ? '在库 ' + num(h.on_hand || 0) + (h.loc ? ' · ' + esc(h.loc) : '') : ''}</span></div>`).join('')
-          || `<div class="hit muted">无匹配款号。可点击「＋ 新建款号」现场建档。</div>`;
+          || `<div class="hit muted">${mode === 'out'
+              ? '没有匹配到有库存的款号：出库只能用已有库存的款。'
+              : '无匹配款号。可点击「＋ 新建款号」现场建档。'}</div>`;
       };
       inp.addEventListener('input', renderHits);
       inp.addEventListener('focus', renderHits);
@@ -2996,11 +3043,16 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         const hit = (its || []).find(i => [i.spu, i.sku, i.name].join(' ').toLowerCase().includes(kw));
         if (hit && hit.spu) { spu = await U.spuOf(hit.spu); }
         if (!spu) {
+          if (V3.b && V3.b.mode === 'out')
+            return toast('系统里查不到「' + code + '」的库存，出库单不能现场新建款号', 'err');
           const box = document.getElementById('v3_newspu');
           const nm = document.getElementById('ns_name');
           if (box) { box.classList.remove('hidden'); if (nm && !nm.value) nm.value = code; }
           return toast('系统里没有「' + code + '」，已打开新建款号，填好点保存即可', 'err');
         }
+      }
+      if (V3.b.mode === 'out' && !((spu.variants || []).some(v => Number(v.total_qty || 0) > 0))) {
+        return toast('「' + (spu.code || spu.name) + '」没有可用库存，不能出库', 'err');
       }
       if (V3.b.spu) U.stashMatrix(V3.b);   // 换款前先把当前款式的数量落进明细
       V3.b.spu = spu;
@@ -3010,6 +3062,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     },
 
     toggleNewSpu: () => {
+      if (V3.b && V3.b.mode === 'out') return toast('出库单不能现场新建款号，只能选已有库存的款', 'err');
       const box = document.getElementById('v3_newspu');
       if (!box) return;
       box.classList.toggle('hidden');
@@ -3022,6 +3075,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     /* 内联新建款号：款号可自填，颜色尺码自由填，保存后直接载入矩阵
        款号已经存在时 = 只追加颜色/尺码，已经填进矩阵的数量原样保留，不用重填 */
     savespu: async () => {
+      if (V3.b && V3.b.mode === 'out') return toast('出库单不能现场新建款号，只能选已有库存的款', 'err');
       const code = gv('ns_code');
       const name = gv('ns_name');
       const colors = gv('ns_colors').split(/[,，]/).map(x => x.trim()).filter(Boolean);
@@ -3362,6 +3416,25 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       } catch (e) { toast(e.message, 'err'); }
     },
     vasdetail: (el) => (typeof vasDrawer === 'function' ? vasDrawer(el.dataset.id) : openPage('vas')),
+    /* 出库建单时现场补「每箱件数」，存回商品档案，箱数立刻重算 */
+    savepcs: async (el) => {
+      const id = el.dataset.id;
+      const inp = document.getElementById('pkpcs_' + id);
+      const n = Number(inp ? inp.value : 0) || 0;
+      if (!n) return toast('先填这款的每箱件数（PCS/CTN）', 'err');
+      try {
+        await api('/api/products/' + id, { method: 'PUT', body: { pcs_per_ctn: n } });
+        // 界面上的箱规对象直接改掉，不重新拉接口，避免缓存和界面打架
+        const sku = el.dataset.sku;
+        ((V3.b.items) || []).forEach(x => { if (x.sku === sku) x.pcs_per_ctn = n; });
+        (((V3.b.spu || {}).variants) || []).forEach(x => { if (x.sku === sku) x.pcs_per_ctn = n; });
+        U.drop('items');
+        U.paintMatrix(V3.b.mode);
+        U.mxSum();
+        toast('已把 ' + sku + ' 的每箱件数存进款档案，箱数已重算');
+      } catch (e) { toast(e.message || '保存失败', 'err'); }
+    },
+
     /* 运输状态：只是跟踪，不动库存 */
     shiparrive: async (el) => {
       const id = el.dataset.id;

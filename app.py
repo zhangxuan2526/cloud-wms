@@ -6175,7 +6175,7 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
             if path == "/api/wms/items":
                 q = (qs.get("q") or [""])[0].strip()
                 sql = """
-                  SELECT p.sku, p.barcode, p.name, p.color, p.size, p.safety_stock,
+                  SELECT p.id, p.sku, p.barcode, p.name, p.color, p.size, p.safety_stock,
                     IFNULL(s.hs_code,'') hs_code, IFNULL(s.origin_country,'') origin_country,
                     IFNULL(s.declared_name,'') declared_name, IFNULL(s.net_weight,0) net_weight,
                     IFNULL(s.cbm,0) cbm, IFNULL(s.code,'') spu,
