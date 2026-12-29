@@ -29,8 +29,11 @@
   const DIFF_CN = { none: '正常', short: '短装', over: '多装', damaged: '破箱', wrong_color: '颜色不符', wrong_size: '尺码不符', other: '其他' };
   const TRADE_CN = { general: '一般贸易', bonded: '保税', reexport: '复出口', transit: '中转' };
   const LINE_IN = { ok: ['已入库', 'green'], pending: ['待客户确认', 'amber'], rejected: ['已拒收', 'red'] };
-  const VAS_CN = { retag: '换吊牌 Re-tag', repack: '换包装 Re-pack', relabel: '重贴标 Re-label',
-                   inspect: '开箱检验 Inspect', defect: '不良品处理 Defect' };
+  const VAS_CN = { retag: '换吊牌 Re-tag', repack: '换包装 Re-pack', relabel: '重贴箱唛 Relabel',
+                   inspect: '开箱查验 Open-box', defect: '不良品处理 Defect',
+                   remove_hangtag: '拆吊牌 Remove hangtag', change_hanger: '换衣架 Change hanger',
+                   remove_hanger: '拆衣架 Remove hanger', other: '其他 Other' };
+  const vasName = v => (v && v.service_label) || VAS_CN[v.service_type] || v.service_type || '-';
   const VAS_ST = { pending: ['待认领', 'amber'], working: ['作业中', 'violet'],
                    done: ['已完成', 'green'], cancelled: ['已取消', 'grey'] };
   const vasPill = st => { const m = VAS_ST[st] || [st || '-', 'grey'];
@@ -275,6 +278,7 @@
     if (!hEl) return;
     const st = palletMix(ps, hEl.value, (gEl || {}).value || 'style');
     palHint(st);
+    syncPkPack(st, ps);
     const c = D.getElementById('v3_calcout');
     if (c) {
       const txt = st.cartons
@@ -283,6 +287,211 @@
       if (c.tagName === 'INPUT') c.value = txt; else c.textContent = txt;
     }
   }
+
+  /* 出库：箱数与外箱数据跟着明细走 —— 按各款「单箱件数」把件数换成箱数，
+     没填箱规的款单独提示，避免用别款的箱规硬凑。手改过的字段不再覆盖。 */
+  function syncPkPack(st, ps) {
+    const ctnEl = D.getElementById('v3_pk_ctn');
+    if (!ctnEl) return;
+    const hint = D.getElementById('v3_pk_ctn_hint');
+    const its = (V3.b && V3.b.items) || [];
+    const bySku = {};
+    its.forEach(x => { bySku[x.sku] = x; });
+    let noRule = 0, ctn = 0, first = null;
+    (ps || []).forEach(p => {
+      const it = bySku[p.sku] || {};
+      const pcs = Number(it.pcs_per_ctn || 0);
+      if (!pcs) { noRule++; return; }
+      ctn += Math.ceil(Number(p.qty) / pcs);
+      if (!first && it.ctn_l && it.ctn_w && it.ctn_h) first = it;
+    });
+    if (ctnEl.dataset.auto !== '0' && ctn) ctnEl.value = ctn;
+    if (hint) {
+      if (ctn) {
+        hint.textContent = '按各款单箱件数自动推算 ' + ctn + ' 箱'
+          + (noRule ? '，另有 ' + noRule + ' 个款未填箱规、未计入' : '')
+          + '，仅供参考，可手改';
+      } else {
+        hint.textContent = '款档案还没填单箱件数（PCS/CTN），箱数请按实际填';
+      }
+    }
+    // 外箱尺寸：款档案是厘米，界面统一按英寸
+    const dim = (id, v) => {
+      const el = D.getElementById(id);
+      if (el && el.dataset.auto !== '0' && v > 0) el.value = (v / 2.54).toFixed(1);
+    };
+    if (first) { dim('v3_pk_l', first.ctn_l); dim('v3_pk_w', first.ctn_w); dim('v3_pk_h', first.ctn_h); }
+    const gwEl = D.getElementById('v3_pk_gw');
+    if (gwEl && gwEl.dataset.auto !== '0' && st && st.gw > 0) gwEl.value = Math.round(st.gw * 2.20462);
+    // 尺寸刚被填进来时，体积/板数要跟着重算一次
+    if (typeof V3.recalcPk === 'function') V3.recalcPk();
+  }
+
+  /* ================= 按箱看货 / 按箱取货 =================
+     一箱可能混装多个款色码，所以按「箱 × 明细」列；整箱勾上=整箱拿走，
+     改数量=拆箱，剩余继续留在原箱（确认发运时按取走数量扣箱内余量）。 */
+  const BOX = { rows: [], picks: {}, spu: '' };
+
+  async function boxInit() {
+    const q = D.getElementById('v3_box_q');
+    BOX.picks = {};
+    if (q) {
+      q.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        boxLocate(q.value.trim());
+      });
+    }
+    ['v3_box_lot', 'v3_box_loc', 'v3_box_cnt'].forEach(id => {
+      const el = D.getElementById(id);
+      if (el) el.addEventListener('change', boxRender);
+    });
+    await boxLoad();
+  }
+
+  async function boxLoad() {
+    const box = D.getElementById('v3_boxes');
+    if (!box) return;
+    box.innerHTML = '<div class="mx-hint">正在读取箱级库存…</div>';
+    try {
+      const r = await api('/api/wms/v4/cartons?available_only=1');
+      BOX.rows = (r.data || []).filter(c => {
+        const its = c.items || [];
+        return its.some(it => (it.qty - (it.reserved_qty || 0) - (it.picked_qty || 0)
+          - (it.shipped_qty || 0)) > 0);
+      });
+    } catch (e) {
+      BOX.rows = [];
+    }
+    // 批次 / 库位 / 柜号 三个下拉按实际数据填
+    const fill = (id, vals) => {
+      const el = D.getElementById(id);
+      if (!el) return;
+      const cur = el.value;
+      el.innerHTML = '<option value="">' + (id === 'v3_box_lot' ? '全部批次'
+        : id === 'v3_box_loc' ? '全部库位' : '全部柜号') + '</option>'
+        + vals.map(v => '<option value="' + esc(v) + '">' + esc(v) + '</option>').join('');
+      if (vals.indexOf(cur) >= 0) el.value = cur;
+    };
+    const uniq = a => Array.from(new Set(a.filter(Boolean)));
+    fill('v3_box_lot', uniq(BOX.rows.map(c => c.lot_no)));
+    fill('v3_box_loc', uniq([].concat.apply([], BOX.rows.map(c => (c.items || []).map(i => i.location)))));
+    fill('v3_box_cnt', uniq(BOX.rows.map(c => c.container_no)));
+    boxRender();
+  }
+
+  function boxRowsFiltered() {
+    const g = id => ((D.getElementById(id) || {}).value || '').trim();
+    const lot = g('v3_box_lot'), loc = g('v3_box_loc'), cnt = g('v3_box_cnt');
+    const spuCode = V3.b && V3.b.spu ? (V3.b.spu.code || '') : '';
+    return BOX.rows.filter(c => {
+      if (lot && (c.lot_no || '') !== lot) return false;
+      if (cnt && (c.container_no || '') !== cnt) return false;
+      if (loc && !(c.items || []).some(i => (i.location || '') === loc)) return false;
+      return true;
+    }).map(c => ({
+      c: c,
+      items: (c.items || []).filter(i => {
+        if (loc && (i.location || '') !== loc) return false;
+        const av = (i.qty || 0) - (i.reserved_qty || 0) - (i.picked_qty || 0) - (i.shipped_qty || 0);
+        if (av <= 0) return false;
+        if (spuCode && !(i.sku || '').toUpperCase().startsWith(spuCode.toUpperCase())) return false;
+        return true;
+      })
+    })).filter(x => x.items.length);
+  }
+
+  function boxRender() {
+    const box = D.getElementById('v3_boxes');
+    if (!box) return;
+    const groups = boxRowsFiltered();
+    if (!groups.length) {
+      box.innerHTML = '<div class="mx-hint">没有可发的箱级库存：这批货入库时没有按箱登记，或已全部出清。'
+        + '<br>入库单里填了「实收箱数」但没记箱号时，请按库位出库（上方矩阵）。</div>';
+      boxSum();
+      return;
+    }
+    let h = `<table class="lines box-tb"><thead><tr><th style="width:26px"></th><th>箱号</th><th>柜号</th>
+      <th>批次</th><th>库位</th><th>SKU</th><th>色 / 码</th><th class="num">箱内可用</th>
+      <th class="num" style="width:96px">本次取</th></tr></thead><tbody>`;
+    groups.forEach(g => {
+      g.items.forEach((it, k) => {
+        const av = (it.qty || 0) - (it.reserved_qty || 0) - (it.picked_qty || 0) - (it.shipped_qty || 0);
+        const key = g.c.id + ':' + it.id;
+        const pick = BOX.picks[key] || { qty: 0 };
+        h += `<tr>
+          <td>${k === 0 ? `<input type="checkbox" class="box-ck" data-key="${key}" ${pick.qty ? 'checked' : ''}>` : ''}</td>
+          <td>${k === 0 ? `<b>${esc(g.c.supplier_box_no || g.c.barcode || ('#' + g.c.id))}</b>` : ''}</td>
+          <td>${k === 0 ? esc(g.c.container_no || '-') : ''}</td>
+          <td>${k === 0 ? esc(g.c.lot_no || '-') : ''}</td>
+          <td>${esc(it.location || '-')}</td>
+          <td>${esc(it.sku || '')}</td>
+          <td>${esc((it.color || '') + ' / ' + (it.size || ''))}</td>
+          <td class="num">${num(av)}</td>
+          <td class="num"><input class="box-q" data-key="${key}" data-av="${av}" type="number" min="0" max="${av}" value="${pick.qty || ''}" placeholder="0"></td>
+        </tr>`;
+      });
+    });
+    h += `</tbody></table><div class="box-foot">
+        <button class="btn-dash mini" data-v3="boxtomatrix">把选中的箱填进数量矩阵</button>
+        <span class="mx-sub">勾上=整箱取走；只取一部分就改「本次取」，剩下的继续留在原箱</span></div>`;
+    box.innerHTML = h;
+    $$v('#v3_boxes .box-ck').forEach(ck => ck.addEventListener('change', () => {
+      const key = ck.dataset.key;
+      const inp = $v(`#v3_boxes .box-q[data-key="${key}"]`);
+      if (ck.checked) { BOX.picks[key] = { qty: Number(inp.dataset.av) || 0 }; inp.value = inp.dataset.av; }
+      else { delete BOX.picks[key]; inp.value = ''; }
+      boxSum();
+    }));
+    $$v('#v3_boxes .box-q').forEach(inp => inp.addEventListener('input', () => {
+      const key = inp.dataset.key;
+      const v = Math.min(Number(inp.value) || 0, Number(inp.dataset.av) || 0);
+      if (v > 0) BOX.picks[key] = { qty: v }; else delete BOX.picks[key];
+      boxSum();
+    }));
+    boxSum();
+  }
+
+  function boxPickedList() {
+    const out = [];
+    boxRowsFiltered().forEach(g => g.items.forEach(it => {
+      const pick = BOX.picks[g.c.id + ':' + it.id];
+      if (pick && pick.qty > 0) {
+        out.push({ carton_id: g.c.id, carton_item_id: it.id, product_id: it.product_id,
+          sku: it.sku, qty: pick.qty, location: it.location || '',
+          box_no: g.c.supplier_box_no || g.c.barcode || '', container_no: g.c.container_no || '',
+          lot_no: g.c.lot_no || '', color: it.color || '', size: it.size || '' });
+      }
+    }));
+    return out;
+  }
+
+  function boxSum() {
+    const el = D.getElementById('v3_box_sum');
+    const picks = boxPickedList();
+    if (!el) return;
+    const boxes = new Set(picks.map(p => p.carton_id));
+    el.textContent = picks.length
+      ? ('已选 ' + boxes.size + ' 箱 · ' + num(picks.reduce((a, p) => a + p.qty, 0)) + ' 件')
+      : '尚未选箱';
+  }
+
+  function boxLocate(code) {
+    if (!code) return;
+    const hit = boxRowsFiltered().find(g =>
+      String(g.c.supplier_box_no || '').toUpperCase() === code.toUpperCase()
+      || String(g.c.barcode || '').toUpperCase() === code.toUpperCase());
+    if (!hit) return toast('没找到这个箱号：' + code, 'err');
+    const key = hit.c.id + ':' + hit.items[0].id;
+    const ck = $v(`#v3_boxes .box-ck[data-key="${key}"]`);
+    const qi = $v(`#v3_boxes .box-q[data-key="${key}"]`);
+    if (ck) { ck.checked = true; ck.dispatchEvent(new Event('change')); }
+    if (qi) qi.scrollIntoView({ block: 'center' });
+  }
+
+  // 页面级 U 在另一个闭包里，这里把按箱看货的入口挂到 window 上给按钮用
+  window.__v3Box = { load: boxLoad, render: boxRender, sum: boxSum,
+                     picked: boxPickedList, locate: boxLocate };
 
   function paintLines() {
     const box = D.getElementById('v3lines');
@@ -481,7 +690,8 @@
       <div class="sec-t">③ 待发件量 <span class="mx-sub">按现场称量填写：箱数、外箱尺寸（英寸）、毛重（磅）；体积与板数自动推算</span></div>
       <div class="f2">
         <div class="field"><span>箱数 <i class="u no-i18n">Cartons</i></span>
-          <input id="v3_pk_ctn" type="number" min="0" placeholder="例如 306"></div>
+          <input id="v3_pk_ctn" type="number" min="0" placeholder="按件数 ÷ 单箱件数自动算，可手改">
+          <div class="mx-sub" id="v3_pk_ctn_hint">按件数 ÷ 单箱件数自动推算，仅供参考，可手改</div></div>
         <div class="field"><span>毛重 <i class="u no-i18n">Gross wt · lbs</i></span>
           <input id="v3_pk_gw" type="number" min="0" step="0.1" placeholder="整票实称，例如 5708"></div>
         <div class="field"><span>外箱长 <i class="u no-i18n">L · in</i></span>
@@ -498,6 +708,18 @@
           <input id="v3_pal" type="number" min="0" placeholder="按实际打板数填；留空按箱规推算">
           <div class="mx-sub">按箱数 × 长 × 宽 × 高自动推算，仅供参考，可手改</div></div>
       </div>` : ''}
+      ${mode === 'out' ? `
+      <div class="sec-t">④ 按箱看货 <i class="u no-i18n">Pick by carton</i>
+        <span class="mx-sub">看清这批货在哪个柜、哪个批次、哪个库位、箱里还剩多少；整箱勾上，拆箱改数量，剩余留在原箱</span></div>
+      <div class="box-bar">
+        <input id="v3_box_q" placeholder="扫箱号 / 输入箱号，回车定位" autocomplete="off">
+        <select id="v3_box_lot"><option value="">全部批次</option></select>
+        <select id="v3_box_loc"><option value="">全部库位</option></select>
+        <select id="v3_box_cnt"><option value="">全部柜号</option></select>
+        <button class="btn-dash mini" data-v3="boxreload">刷新</button>
+      </div>
+      <div id="v3_boxes"></div>
+      <div class="mx-sub" id="v3_box_sum"></div>` : ''}
       <div class="note-row"><span>整单备注 <i class="u no-i18n">Remarks</i></span>
         <input id="v3_rm" placeholder="例：缺箱 2 件，待下批补发；外箱受潮，已拍照存档" value="${esc(sel('v3_rm', ''))}"></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
@@ -518,6 +740,10 @@
     const pkCbm = D.getElementById('v3_pk_cbm'), pkPal = D.getElementById('v3_pal');
     if (pkCbm) {
       pkCbm.addEventListener('input', () => { pkCbm.dataset.auto = '0'; });
+      ['v3_pk_ctn', 'v3_pk_gw', 'v3_pk_l', 'v3_pk_w', 'v3_pk_h'].forEach(id => {
+        const el = D.getElementById(id);
+        if (el) el.addEventListener('input', () => { el.dataset.auto = '0'; });
+      });
       if (pkPal) pkPal.addEventListener('input', () => { pkPal.dataset.auto = '0'; });
       const recalcPk = () => {
         const g = i => Number((D.getElementById(i) || {}).value) || 0;
@@ -531,6 +757,7 @@
           pkPal.value = palletsFromBox(ctn, L, W, H, hIn) || '';
         }
       };
+      V3.recalcPk = recalcPk;
       ['v3_pk_ctn', 'v3_pk_l', 'v3_pk_w', 'v3_pk_h'].forEach(id => {
         const el = D.getElementById(id);
         if (!el) return;
@@ -619,6 +846,7 @@
       inp.addEventListener('input', renderHits);
       inp.addEventListener('focus', renderHits);
     }
+    if (mode === 'out') boxInit();
   }
 
   /* ================================================================
@@ -943,7 +1171,7 @@
     }
     if (its.length) {
       h += `<table class="lines"><thead><tr><th>SKU / 客户原文</th><th>品名</th><th>颜色 / 尺码</th>
-        <th class="num">订购</th><th class="num">已发</th><th class="num">未发</th><th class="num">在库</th>
+        <th class="num">订购</th><th class="num">已发</th><th class="num">未发</th><th class="num">在库</th><th>库位 / 箱号</th>
         <th>状态</th><th class="num">已收</th><th>备注</th><th></th></tr></thead><tbody>`;
       its.forEach(i => {
         const label = i.sku || ('<span class="pill violet">未匹配</span> ' + esc(i.raw_text || ''));
@@ -952,11 +1180,25 @@
           <td class="num">${num(i.qty)}</td><td class="num">${num(i.shipped_qty)}</td>
           <td class="num ${i.remain ? 'warn' : ''}"><b>${num(i.remain)}</b></td>
           <td class="num">${num(i.on_hand)}</td>
+          <td>${esc(i.location || '-')}${i.carton_id ? ' · <span class="mono">#' + esc(String(i.carton_id)) + '</span>' : ''}</td>
           <td>${stPill(i.line_state)}</td>
           <td class="num">${num(i.rec_qty || 0)}</td>
           <td class="rm">${esc(i.remark || '')}${i.short_reason ? '<div class="sub">缺口原因：' + esc(i.short_reason) + '</div>' : ''}
             ${i.want_color || i.want_size ? `<div class="sub">客户要求：${esc(i.want_color || '')} ${esc(i.want_size || '')}</div>` : ''}</td>
           <td>${isRO() ? '' : `<button class="btn-dash mini" data-v3="receive" data-id="${o.id}" data-item="${i.id}" data-max="${i.qty || 0}">收货</button>`}</td></tr>`;
+      });
+      h += '</tbody></table>';
+    }
+    const boxes = r.boxes || [];
+    if (boxes.length) {
+      h += `<div class="sec-t">按箱取货 <span class="mx-sub">这单从哪几个箱里拿的货：箱号、柜号、批次、库位都在这</span></div>
+        <table class="lines"><thead><tr><th>箱号</th><th>柜号</th><th>批次</th><th>库位</th>
+        <th>SKU</th><th class="num">取货</th></tr></thead><tbody>`;
+      boxes.forEach(b => {
+        h += `<tr><td class="mono">${esc(b.supplier_box_no || b.barcode || ('#' + b.carton_id))}</td>
+          <td>${esc(b.container_no || '-')}</td><td>${esc(b.lot_no || '-')}</td>
+          <td>${esc(b.location || '-')}</td><td class="mono">${esc(b.sku || '')}</td>
+          <td class="num">${num(b.qty)}</td></tr>`;
       });
       h += '</tbody></table>';
     }
@@ -967,7 +1209,7 @@
         <th class="num">数量</th><th>状态</th><th>完成</th><th>作业人</th><th></th></tr></thead><tbody>`;
       vas.forEach(v => {
         h += `<tr><td class="mono">${esc(v.no || '')}</td>
-          <td>${esc(VAS_CN[v.service_type] || v.service_type || '-')}</td>
+          <td>${esc(vasName(v))}</td>
           <td class="mono">${esc(v.sku || '-')}</td>
           <td class="num">${num(v.qty)}</td>
           <td>${vasPill(v.status)}</td>
@@ -2081,21 +2323,44 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         { t: '承运商', k: 'carrier', render: r => esc(r.carrier || '-') },
         { t: '柜号 / 封条', k: 'container_no', render: r => `${esc(r.container_no || '-')}<div class="sub">${esc(r.seal_no || '')}</div>` },
         { t: '订单 · 件数', k: 'qty', render: r => `${num(r.orders)} 单 · <b>${num(r.qty)}</b> 件` },
-        { t: '状态', k: 'status', render: r => v3Status(r.status) },
+        { t: '状态', k: 'status', render: r => v3Status(r.status) + trackTag(r) },
       ],
       actions: r => `${r.status === 'draft' && !isRO()
         ? `<button class="btn-green mini" data-v3="shipconfirm" data-id="${r.id}">确认发运</button>
            <button class="btn-ghost mini" data-v3="shipcancel" data-id="${r.id}">取消</button>`
-        : `<button class="btn-dash mini" data-v3="printship" data-id="${r.id}">打印</button>`}`,
+        : `<button class="btn-dash mini" data-v3="printship" data-id="${r.id}">打印</button>`}
+        ${(r.status === 'confirmed' || r.status === 'partial') && !isRO()
+          ? ((r.track_status || 'in_transit') !== 'arrived'
+              ? `<button class="btn-green mini" data-v3="shiparrive" data-id="${r.id}">已到达</button>` : '')
+            + `<button class="btn-ghost mini" data-v3="shipdelay" data-id="${r.id}">${
+              (r.track_status || '') === 'delayed' ? '改预计到货' : '延迟'}</button>`
+          : ''}`,
     });
     return h;
+  }
+
+  /* 运输状态标签：在途 / 已到达 / 延迟（带预计到货与原因） */
+  function trackTag(r) {
+    if (r.status === 'draft' || r.status === 'cancelled') return '';
+    const st = r.track_status || 'in_transit';
+    if (st === 'arrived') return `<div class="sub ok">已到达 ${esc(String(r.arrived_at || '').slice(0, 10))}</div>`;
+    if (st === 'delayed') {
+      return `<div class="sub warn">延迟 · 预计 ${esc(r.delay_eta || '-')} 到达`
+        + (r.delay_reason ? ` · ${esc(r.delay_reason)}` : '') + '</div>';
+    }
+    return `<div class="sub">在途${r.eta_date ? ' · 预计 ' + esc(r.eta_date) : ''}</div>`;
   }
 
   async function shipDetail(id) {
     const r = await api('/api/wms/shipments/' + id);
     const s = r.data || {};
     const its = r.items || [];
+    const track = r.track || [];
     let h = `<div class="kv2">
+      <div><span>运输状态</span><b>${['draft', 'cancelled'].indexOf(s.status) >= 0 ? '-'
+        : ((s.track_status || 'in_transit') === 'arrived' ? '已到达'
+          : (s.track_status === 'delayed' ? '延迟 · 预计 ' + (s.delay_eta || '-') : '在途'))}</b></div>
+      <div><span>预计到货 <i class="u no-i18n">ETA</i></span><b>${esc(s.delay_eta || s.eta_date || '-')}</b></div>
       <div><span>发运日</span><b>${esc(s.ship_date || '-')}</b></div>
       <div><span>运输方式</span><b>${esc(U.MODE_CN[s.mode] || s.mode || '-')}</b></div>
       <div><span>承运商</span><b>${esc(s.carrier || '-')}</b></div>
@@ -2118,6 +2383,18 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <td class="num"><b>${num(q)}</b></td></tr>`;
     });
     h += '</tbody></table>';
+    if (track.length) {
+      h += `<div class="sec-t">运输轨迹 <span class="mx-sub">每次改状态都留痕</span></div>
+        <table class="lines"><thead><tr><th>时间</th><th>状态</th><th>原因 / 预计到货</th><th>操作人</th></tr></thead><tbody>`;
+      track.forEach(t => {
+        const label = t.to_status === 'arrived' ? '已到达'
+          : (t.to_status === 'delayed' ? '延迟' : '在途');
+        h += `<tr><td class="sub">${esc(String(t.created_at || '').slice(0, 16))}</td>
+          <td>${label}</td><td>${esc(t.reason || '')}${t.eta ? ' · 预计 ' + esc(t.eta) : ''}</td>
+          <td class="sub">${esc(t.username || '')}</td></tr>`;
+      });
+      h += '</tbody></table>';
+    }
     openDrawer(`发运单 ${esc(s.no)}`, h, `
       <button class="btn-ghost" data-act="closeDrawer">关闭</button>
       <button class="btn-dash" data-v3="printship" data-id="${s.id}">🖨 打印发运单</button>
@@ -2423,6 +2700,25 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         if (sp) { V3.b.spu = sp; U.paintMatrix(V3.b.mode); }
         toast('颜色已改为：' + v);
       } catch (e) { toast(e.message || '改名失败', 'err'); }
+    },
+
+    boxreload: () => { if (window.__v3Box) window.__v3Box.load(); },
+    boxtomatrix: () => {
+      const picks = window.__v3Box ? window.__v3Box.picked() : [];
+      if (!picks.length) return toast('先勾选要取的箱', 'err');
+      // 按 SKU 累加进矩阵格子，已有数量的再叠加
+      const cells = $$v('#v3mx .mx-in');
+      let done = 0;
+      picks.forEach(p => {
+        const cell = cells.find(c => c.dataset.sku === p.sku);
+        if (!cell) return;
+        cell.value = (Number(cell.value) || 0) + p.qty;
+        cell.dispatchEvent(new Event('input'));
+        done += p.qty;
+      });
+      if (!done) return toast('这些箱里的款不在当前矩阵里，先载入对应款号', 'err');
+      V3.b.boxPicks = window.__v3Box ? window.__v3Box.picked() : [];
+      toast('已把 ' + done + ' 件按箱填入矩阵，箱号随单保存');
     },
 
     shiplog: () => window.V3SHIP.shipLog(),
@@ -2889,6 +3185,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           due_date: gv('v3_due'), dest_country: gv('v3_dest'), remark: gv('v3_rm'),
           priority: gv('v3_prio') || 'normal',
           ship_to: gv('v3_shipto'), ship_contact: gv('v3_shipcontact'), ship_phone: gv('v3_shipphone'),
+          cartons: (V3.b.boxPicks || []).map(p => ({ carton_id: p.carton_id, sku: p.sku,
+            product_id: p.product_id, qty: p.qty, location: p.location })),
           pk_cartons: gv('v3_pk_ctn'), pk_gw_lbs: gv('v3_pk_gw'),
           pk_l: gv('v3_pk_l'), pk_w: gv('v3_pk_w'), pk_h: gv('v3_pk_h'), pk_cbm: gv('v3_pk_cbm'),
           items: items.map(r => ({ sku: r.sku, raw_text: r.sku, qty: Number(r.qty),
@@ -3064,6 +3362,41 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       } catch (e) { toast(e.message, 'err'); }
     },
     vasdetail: (el) => (typeof vasDrawer === 'function' ? vasDrawer(el.dataset.id) : openPage('vas')),
+    /* 运输状态：只是跟踪，不动库存 */
+    shiparrive: async (el) => {
+      const id = el.dataset.id;
+      try {
+        const r = await api('/api/wms/shipments/' + id + '/track', { method: 'POST', body: { action: 'arrive' } });
+        toast(r.msg || '已标记到达');
+        U.go('ship');
+      } catch (e) { toast(e.message || '标记失败', 'err'); }
+    },
+    shipdelay: (el) => {
+      const id = el.dataset.id;
+      openDrawer('标记延迟', `
+        <div class="f2">
+          <div class="field" style="grid-column:1/-1"><span>延迟原因 *</span>
+            <input id="dl_reason" placeholder="例如：港口拥堵 / 缺柜 / 客户改期"></div>
+          <div class="field"><span>新的预计到货日 *</span><input id="dl_eta" type="date"></div>
+        </div>
+        <div class="mx-hint">只记录运输状态，不改动库存；每次修改都会留下时间、原因和操作人。</div>`,
+        `<button class="btn-ghost" data-act="closeDrawer">取消</button>
+         <button class="btn-green" data-v3="shipdelaysave" data-id="${id}">保存延迟</button>`);
+    },
+    shipdelaysave: async (el) => {
+      const id = el.dataset.id;
+      const reason = (document.getElementById('dl_reason').value || '').trim();
+      const eta = document.getElementById('dl_eta').value || '';
+      if (!reason || !eta) return toast('延迟原因和新的预计到货日都要填', 'err');
+      try {
+        const r = await api('/api/wms/shipments/' + id + '/track',
+          { method: 'POST', body: { action: 'delay', reason: reason, eta: eta } });
+        toast(r.msg || '已记为延迟');
+        closeDrawer();
+        U.go('ship');
+      } catch (e) { toast(e.message || '保存失败', 'err'); }
+    },
+
     shipconfirm: async (el) => {
       if (!confirm('确认发运后将扣减库存，且不可撤销，是否继续？')) return;
       try {

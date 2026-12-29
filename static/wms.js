@@ -587,7 +587,10 @@ const statusPill = s => {
 };
 const PRIO = { normal: ['Normal', 'grey'], urgent: ['Urgent', 'amber'], critical: ['Critical', 'red'] };
 const prioPill = v => { const x = PRIO[v || 'normal'] || [v, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
-const VAS_SVC = { retag: 'Re-tag', repack: 'Re-pack', relabel: 'Relabel', inspect: 'Open-box', defect: 'Defect' };
+const VAS_SVC = { retag: 'Re-tag', repack: 'Re-pack', relabel: 'Relabel', inspect: 'Open-box',
+                  defect: 'Defect', remove_hangtag: 'Remove hangtag', change_hanger: 'Change hanger',
+                  remove_hanger: 'Remove hanger', other: 'Other' };
+const vasLabel = v => (v && v.service_label) || VAS_SVC[v.service_type] || v.service_type || '';
 const VAS_TGT = { carton: 'Carton', tray: 'Pallet', sku: 'SKU', order: 'Order' };
 const TRADE_LABEL = { general: 'General trade', bonded: 'Bonded', reexport: 'Re-export', transit: 'Transit' };
 const tradeLabel = v => TRADE_LABEL[(v || 'general')] || (v || 'General trade');
@@ -1108,7 +1111,7 @@ Object.assign(PAGES, {
     </div></div>`;
     h += filterBar([
       fText('Work # / Order / SKU / Carton', 'q', 'Fuzzy search', 210),
-      fSel('Service', 'service', ['- All -', ...Object.keys(VAS_SVC)]),
+      fSel('Service', 'service', ['- All -', ...Object.keys(VAS_SVC).map(k => k + '|' + VAS_SVC[k])]),
       fSel('Status', 'status', ['- All -', 'pending', 'working', 'done', 'cancelled']),
       fSel('Priority', 'priority', ['- All -', 'normal', 'urgent', 'critical']),
     ], 'vas');
@@ -1116,7 +1119,7 @@ Object.assign(PAGES, {
       id: 'vas', rows, key: 'id',
       cols: [
         { t: 'Work #', k: 'no', render: r => `<span class="link" data-act="vasDetail" data-id="${r.id}">${esc(r.no)}</span>` },
-        { t: 'Service', k: 'service_type', render: r => statusPill(r.service_type) + ` <span class="sub">${esc(VAS_SVC[r.service_type] || '')}</span>` },
+        { t: 'Service', k: 'service_type', render: r => statusPill(vasLabel(r)) },
         { t: 'Target', k: 'target_ref', render: r => `${esc(VAS_TGT[r.target_type] || r.target_type || '-')} <b>${esc(r.target_ref || '-')}</b>` },
         { t: 'SKU · Qty', k: 'sku', render: r => `${esc(r.sku || '-')}<div class="sub">${num(r.qty)} pcs ${r.defect_qty ? '· <span style="color:#b91c1c">defect ' + num(r.defect_qty) + '</span>' : ''}</div>` },
         { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
@@ -1386,7 +1389,7 @@ async function vasDrawer(id) {
   const v = r.data;
   openDrawer('Work Order · ' + esc(v.no), `
     <div class="kv"><div class="k">Work #</div><div><b>${esc(v.no)}</b> ${statusPill(v.status)}</div>
-      <div class="k">Service</div><div>${statusPill(v.service_type)} ${esc(VAS_SVC[v.service_type] || '')}</div>
+      <div class="k">Service</div><div>${statusPill(v.service_type)} ${esc(vasLabel(v))}</div>
       <div class="k">Priority</div><div>${prioPill(v.priority)}</div>
       <div class="k">Customer</div><div>${esc(v.customer || '-')}</div>
       <div class="k">Order</div><div>${esc(v.order_no || '-')}</div>
@@ -1410,14 +1413,19 @@ function newVasDrawer() {
   openDrawer('New Value-Added Work Order', `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">
       <div class="field"><span>Service type *</span><select id="vasSvc">
-        <option value="retag">Re-tag 换吊牌</option>
-        <option value="repack">Re-pack 换包装</option>
-        <option value="relabel">Relabel carton 重贴箱唛</option>
-        <option value="inspect">Open-box check 开箱查验</option>
-        <option value="defect">Defect handling 不良品处理</option></select></div>
+        <option value="retag">换吊牌 · Re-tag</option>
+        <option value="repack">换包装 · Re-pack</option>
+        <option value="relabel">重贴箱唛 · Relabel carton</option>
+        <option value="inspect">开箱查验 · Open-box check</option>
+        <option value="defect">不良品处理 · Defect handling</option>
+        <option value="remove_hangtag">拆吊牌 · Remove hangtag</option>
+        <option value="change_hanger">换衣架 · Change hanger</option>
+        <option value="remove_hanger">拆衣架 · Remove hanger</option>
+        <option value="other">其他（自填）· Other</option></select>
+        <input id="vasSvcOther" placeholder="填服务名称，例如：装防盗扣、贴洗水标" style="margin-top:6px;display:none"></div>
       <div class="field"><span>Priority</span><select id="vasPrio">
         <option value="normal">Normal</option><option value="urgent">Urgent</option><option value="critical">Critical</option></select></div>
-      <div class="field"><span>Order # (optional)</span><input id="vasOrder" placeholder="SO-0001"></div>
+      <div class="field"><span>Outbound order</span><select id="vasOrder"><option value="">（不关联出库单）</option></select></div>
       <div class="field"><span>Target type</span><select id="vasTarget">
         <option value="carton">Carton 箱</option><option value="tray">Pallet 托盘</option>
         <option value="sku">SKU</option><option value="order">Order</option></select></div>
@@ -1428,6 +1436,40 @@ function newVasDrawer() {
     <div class="field"><span>Instruction</span><textarea id="vasNote" rows="3" placeholder="e.g. Replace with co-brand hangtag, keep original polybag"></textarea></div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
      <button class="btn-green" data-act="submitVas">Create work order</button>`);
+  // 直接挂到真实出库单上；作业完成不扣库存
+  (async () => {
+    const selO = document.getElementById('vasOrder');
+    if (!selO) return;
+    try {
+      const r = await api('/api/wms/orders');
+      const EN0 = (localStorage.getItem('wms_lang') || 'zh') === 'en';
+      selO.innerHTML = `<option value="">${EN0 ? '- not linked -' : '（不关联出库单）'}</option>` +
+        (r.data || []).filter(o => o.status !== 'cancelled').slice(0, 200)
+          .map(o => `<option value="${esc(o.no)}">${esc(o.no)} · ${esc(o.customer || '')} · ${esc(o.status || '')}</option>`).join('');
+    } catch (e) { }
+  })();
+  // 「其他」才需要自己写服务名称；英文界面下把下拉里的中文去掉
+  const sel = document.getElementById('vasSvc');
+  const other = document.getElementById('vasSvcOther');
+  const EN = (localStorage.getItem('wms_lang') || 'zh') === 'en';
+  const LABEL = {
+    retag: ['换吊牌', 'Re-tag'], repack: ['换包装', 'Re-pack'],
+    relabel: ['重贴箱唛', 'Relabel carton'], inspect: ['开箱查验', 'Open-box check'],
+    defect: ['不良品处理', 'Defect handling'], remove_hangtag: ['拆吊牌', 'Remove hangtag'],
+    change_hanger: ['换衣架', 'Change hanger'], remove_hanger: ['拆衣架', 'Remove hanger'],
+    other: ['其他（自填）', 'Other (type the name)'],
+  };
+  Array.from(sel.options).forEach(o => {
+    const l = LABEL[o.value] || [o.textContent, o.textContent];
+    o.textContent = EN ? l[1] : l[0];
+  });
+  if (other) {
+    other.placeholder = EN ? 'Service name, e.g. attach security tag, add care label' : '填服务名称，例如：装防盗扣、贴洗水标';
+    sel.addEventListener('change', () => {
+      other.style.display = sel.value === 'other' ? '' : 'none';
+      if (sel.value === 'other') other.focus();
+    });
+  }
 }
 
 async function batchDrawer(id) {
@@ -1616,6 +1658,7 @@ const ACT = {
   submitVas: async () => {
     const body = {
       service_type: $('#vasSvc').value,
+      service_label: ($('#vasSvc').value === 'other' && $('#vasSvcOther') ? ($('#vasSvcOther').value || '').trim() : ''),
       priority: $('#vasPrio').value,
       target_type: $('#vasTarget').value,
       target_ref: ($('#vasRef').value || '').trim(),

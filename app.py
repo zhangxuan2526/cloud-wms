@@ -695,6 +695,35 @@ def migrate(conn):
     for col, decl in [("short_qty", "INTEGER DEFAULT 0"), ("short_note", "TEXT")]:
         if col not in s_c:
             conn.execute("ALTER TABLE shipments ADD COLUMN %s %s" % (col, decl))
+    # 增值服务：拆吊牌、换衣架、拆衣架这些现场作业，「其他」还要能自己写名称
+    if "service_label" not in _cols("vas_orders"):
+        conn.execute("ALTER TABLE vas_orders ADD COLUMN service_label TEXT")
+    # 发运单运输跟踪：到没到、延没延，只是状态，不碰库存
+    for col, decl in [("track_status", "TEXT"), ("eta_date", "TEXT"), ("arrived_at", "TEXT"),
+                      ("delay_reason", "TEXT"), ("delay_eta", "TEXT"), ("delay_at", "TEXT")]:
+        if col not in s_c:
+            conn.execute("ALTER TABLE shipments ADD COLUMN %s %s" % (col, decl))
+    conn.execute("""CREATE TABLE IF NOT EXISTS shipment_track_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        shipment_id INTEGER NOT NULL,
+        from_status TEXT,
+        to_status TEXT,
+        reason TEXT,
+        eta TEXT,
+        username TEXT,
+        created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ship_track ON shipment_track_log(shipment_id)")
+    # 出库按箱取货：这单从哪几个箱里拿的货，箱里的剩余要跟着减
+    conn.execute("""CREATE TABLE IF NOT EXISTS order_cartons (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        carton_id INTEGER NOT NULL,
+        product_id INTEGER,
+        sku TEXT,
+        qty INTEGER DEFAULT 0,
+        location TEXT,
+        created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ord_carton ON order_cartons(order_id)")
     # 发运行：记住对应的订单行 id，否则同款多行时只能“取第一行”，会重复出库
     si_c = _cols("shipment_items")
     for col, decl in [("item_id", "INTEGER"), ("shipped_qty", "INTEGER DEFAULT 0")]:
@@ -1278,7 +1307,8 @@ MSG = {
         "admin_add": "只有管理员可以新增商品",
         "finance_readonly": "财务账号只能查看和导出，不能修改或出入库",
         "order_missing": "订单不存在",
-        "vas_need_service": "请选择增值服务类型（换吊牌 / 换包装 / 重贴箱唛 / 开箱查验 / 不良品处理）",
+        "vas_need_service": "请选择增值服务类型（换吊牌 / 换包装 / 重贴箱唛 / 拆吊牌 / 换衣架 / 拆衣架 / 其他）",
+        "vas_other_label": "选了「其他」要把服务名称写上",
         "vas_qty_bad": "数量必须是不小于 0 的整数",
         "vas_missing": "增值工单不存在",
         "vas_not_open": "这张工单当前状态是 {status}，不能再操作",
@@ -1367,6 +1397,13 @@ MSG = {
         "order_line_missing": "订单行已不存在（可能被改动），请刷新后重新选择",
         "ship_empty": "这张发运单没有可发的数量",
         "ship_cancelled": "发运单 {no} 已取消",
+        "ship_track_ok": "发运单 {no} 运输状态已改为「{state}」",
+        "ship_track_locked": "只有已确认的发运单才能改运输状态",
+        "ship_track_bad_action": "不认识这个状态变更",
+        "ship_delay_required": "标延迟必须同时填延迟原因和新的预计到货日",
+        "st_in_transit": "在途",
+        "st_arrived": "已到达",
+        "st_delayed": "延迟",
         "ship_confirmed_lock": "已确认的发运单不能改",
         "mode_required": "请选择运输方式",
         "ship_date_required": "请填发运日",
@@ -1435,7 +1472,8 @@ MSG = {
         "admin_add": "Only an admin can add products",
         "finance_readonly": "Finance accounts can only view and export - no edits or stock movements",
         "order_missing": "Order not found",
-        "vas_need_service": "Pick a value-added service (re-tag / re-pack / relabel carton / open-box check / defect)",
+        "vas_need_service": "Pick a service (re-tag / re-pack / relabel / remove hangtag / change hanger / remove hanger / other)",
+        "vas_other_label": "Enter the service name when Other is selected",
         "vas_qty_bad": "Quantity must be an integer >= 0",
         "vas_missing": "Work order not found",
         "vas_not_open": "This work order is {status} and cannot be changed",
@@ -1506,6 +1544,13 @@ MSG = {
         "ship_confirmed": "Shipment {no} confirmed: {qty} pcs out, {short} pcs short left open",
         "ship_empty": "Nothing to ship in this shipment",
         "ship_cancelled": "Shipment {no} cancelled",
+        "ship_track_ok": "Shipment {no} transit status set to {state}",
+        "ship_track_locked": "Only confirmed shipments can change transit status",
+        "ship_track_bad_action": "Unknown status change",
+        "ship_delay_required": "A delay needs both a reason and the new ETA",
+        "st_in_transit": "In transit",
+        "st_arrived": "Arrived",
+        "st_delayed": "Delayed",
         "ship_confirmed_lock": "A confirmed shipment cannot be edited",
         "ship_confirmed_short": "Shipment {no} confirmed: {qty} pcs shipped; {short} pcs short and kept open — create another shipment for the rest",
         "ship_over_remain": "Only {remain} pcs remain shippable on this line (ordered {qty}, shipped {shipped}). Please reduce the quantity.",
@@ -3271,7 +3316,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- GET ----------
     # ================= QC / 盘点 API =================
     # ---------------- 增值服务工单（VAS） ----------------
-    VAS_SERVICES = ("retag", "repack", "relabel", "inspect", "defect")
+    VAS_SERVICES = ("retag", "repack", "relabel", "inspect", "defect",
+                    "remove_hangtag", "change_hanger", "remove_hanger", "other")
     VAS_PRIO = ("normal", "urgent", "critical")
 
     def _vas_row(self, conn, vid):
@@ -3340,6 +3386,9 @@ class Handler(BaseHTTPRequestHandler):
                 svc = (body.get("service_type") or "").strip()
                 if svc not in self.VAS_SERVICES:
                     raise BizError("vas_need_service")
+                svc_label = (body.get("service_label") or "").strip()
+                if svc == "other" and not svc_label:
+                    raise BizError("vas_other_label")
                 prio = (body.get("priority") or "normal").strip()
                 if prio not in self.VAS_PRIO:
                     prio = "normal"
@@ -3362,10 +3411,12 @@ class Handler(BaseHTTPRequestHandler):
                 if sku and not conn.execute("SELECT 1 FROM products WHERE UPPER(sku)=?", (sku,)).fetchone():
                     raise BizError("product_not_found", sku=sku)
                 no = doc_no(conn, "vas_orders", "no", "VAS-", 4)
-                cur = conn.execute("""INSERT INTO vas_orders(no,order_id,asn_id,customer_id,service_type,target_type,
-                                        target_ref,sku,qty,priority,status,note,created_by,created_at)
-                                      VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)""",
+                cur = conn.execute("""INSERT INTO vas_orders(no,order_id,asn_id,customer_id,service_type,
+                                        service_label,target_type,target_ref,sku,qty,priority,status,note,
+                                        created_by,created_at)
+                                      VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)""",
                                    (no, order["id"] if order else None, body.get("asn_id") or None, cust_id, svc,
+                                    svc_label or None,
                                     (body.get("target_type") or "sku").strip(),
                                     (body.get("target_ref") or "").strip(), sku, qty, prio,
                                     (body.get("note") or "").strip(), user["username"], now()))
@@ -3411,18 +3462,8 @@ class Handler(BaseHTTPRequestHandler):
                         # 能从良品库存扣就从哪来回哪去地扣掉；作业现场没给库位就只记台账（deducted=0）不假装扣过
                         from_loc = (body.get("from_location") or body.get("location")
                                     or v["location"] or "").strip()
-                        have = 0
-                        if from_loc:
-                            r0 = conn.execute("SELECT IFNULL(qty,0) q FROM stock WHERE product_id=? AND location=?",
-                                              (p["id"], from_loc)).fetchone()
-                            have = int(r0["q"] if r0 else 0)
-                        if from_loc and have >= dq:
-                            self.add_defect(conn, user, p["id"], use_sku, dq,
-                                            (body.get("defect_type") or "other").strip(), from_loc,
-                                            (body.get("defect_location") or "DEF-01").strip(),
-                                            source_type="vas", source_no=v["no"],
-                                            note=(body.get("result_note") or "").strip())
-                        else:
+                        # 增值服务只记作业与不良品台账，不动库存（用户口径：直接挂出库单，不扣库存）
+                        if True:
                             conn.execute("""INSERT INTO defect_stock(product_id,qty,defect_type,source_no,note,
                                                     status,created_at,location,from_location,source_type,
                                                     created_by,deducted)
@@ -3938,6 +3979,26 @@ class Handler(BaseHTTPRequestHandler):
                 if box:
                     sql += " AND UPPER(c.supplier_box_no)=UPPER(?)"
                     args.append(box)
+                # 出库按箱看货：按 SKU / 库位 / 柜号筛，只留有货的箱
+                sku = (qs.get("sku") or [""])[0].strip()
+                if sku:
+                    sql += """ AND EXISTS (SELECT 1 FROM carton_items ci JOIN products p ON p.id=ci.product_id
+                                           WHERE ci.carton_id=c.id AND p.sku LIKE ?)"""
+                    args.append("%" + sku + "%")
+                loc = (qs.get("location") or [""])[0].strip()
+                if loc:
+                    sql += """ AND EXISTS (SELECT 1 FROM carton_items ci WHERE ci.carton_id=c.id
+                                           AND IFNULL(ci.location,'')=?)"""
+                    args.append(loc)
+                cno = (qs.get("container_no") or [""])[0].strip()
+                if cno:
+                    sql += """ AND EXISTS (SELECT 1 FROM asns a2 WHERE a2.id=c.asn_id
+                                           AND UPPER(IFNULL(a2.container_no,''))=UPPER(?))"""
+                    args.append(cno)
+                if (qs.get("available_only") or [""])[0] in ("1", "true"):
+                    sql += """ AND EXISTS (SELECT 1 FROM carton_items ci WHERE ci.carton_id=c.id
+                                           AND ci.qty - IFNULL(ci.reserved_qty,0) - IFNULL(ci.picked_qty,0)
+                                               - IFNULL(ci.shipped_qty,0) > 0)"""
                 q = (qs.get("q") or [""])[0].strip()
                 if q:
                     sql += " AND (UPPER(c.supplier_box_no) LIKE UPPER(?) OR UPPER(c.barcode) LIKE UPPER(?))"
@@ -4710,6 +4771,7 @@ class Handler(BaseHTTPRequestHandler):
                     shipped_total += qty
                 # mark shipment confirmed and set ship date
                 conn.execute("UPDATE shipments SET status='confirmed', confirmed_at=?, "
+                             "track_status=COALESCE(NULLIF(track_status,''),'in_transit'), "
                              "ship_date=COALESCE(NULLIF(ship_date,''),?) WHERE id=?",
                              (now(), (b.get("ship_date") or now())[:10], sid))
                 self._v4_recompute(conn, oid, now())
@@ -6308,7 +6370,13 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     FROM shipment_items si LEFT JOIN products p ON p.id=si.product_id
                     LEFT JOIN orders o ON o.id=si.order_id
                     WHERE si.shipment_id=? ORDER BY o.no, si.sku""", (sid,)).fetchall()]
-                return self.send_json({"ok": True, "data": dict(s), "items": items}) or True
+                try:
+                    track = [dict(r) for r in conn.execute("""SELECT * FROM shipment_track_log
+                              WHERE shipment_id=? ORDER BY id""", (sid,)).fetchall()]
+                except Exception:
+                    track = []
+                return self.send_json({"ok": True, "data": dict(s), "items": items,
+                                       "track": track}) or True
 
             if path == "/api/wms/orders":
                 st = (qs.get("status") or [""])[0]
@@ -6362,7 +6430,18 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     FROM shipment_items si JOIN shipments sh ON sh.id=si.shipment_id
                     WHERE si.order_id=? GROUP BY sh.id, sh.no, sh.ship_date, sh.mode, sh.status,
                              sh.container_no, sh.doc_no ORDER BY sh.id""", (oid,)).fetchall()]
-                return self.send_json({"ok": True, "data": d, "items": items, "shipments": ships}) or True
+                try:
+                    boxes = [dict(r) for r in conn.execute("""
+                        SELECT oc.*, c.supplier_box_no, c.barcode, IFNULL(a.container_no,'') container_no,
+                               IFNULL(l.no,'') lot_no
+                        FROM order_cartons oc LEFT JOIN cartons c ON c.id=oc.carton_id
+                        LEFT JOIN asns a ON a.id=c.asn_id
+                        LEFT JOIN lots l ON l.id=c.lot_id
+                        WHERE oc.order_id=? ORDER BY c.supplier_box_no""", (oid,)).fetchall()]
+                except Exception:
+                    boxes = []
+                return self.send_json({"ok": True, "data": d, "items": items, "shipments": ships,
+                                       "boxes": boxes}) or True
 
             if path == "/api/wms/pool":
                 rows = conn.execute("""
@@ -7450,8 +7529,20 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                  (st, s["ship_date"], now(), oid))
                 # 短装必须落库：否则「单据已确认、库存还在」事后查不出来
                 ship_st = "partial" if short > 0 else "confirmed"
-                conn.execute("""UPDATE shipments SET status=?, confirmed_at=?, short_qty=? WHERE id=?""",
+                conn.execute("""UPDATE shipments SET status=?, confirmed_at=?, short_qty=?,
+                               track_status=COALESCE(NULLIF(track_status,''),'in_transit') WHERE id=?""",
                              (ship_st, now(), short, sid))
+                # 按箱取的货：把箱内数量减掉，剩下的仍留在原箱
+                try:
+                    for bp in conn.execute("""SELECT * FROM order_cartons WHERE order_id IN
+                                               (SELECT DISTINCT order_id FROM shipment_items
+                                                WHERE shipment_id=? AND order_id IS NOT NULL)""",
+                                            (sid,)).fetchall():
+                        conn.execute("""UPDATE carton_items SET qty = MAX(qty - ?, 0)
+                                        WHERE carton_id=? AND product_id=?""",
+                                     (int(bp["qty"] or 0), bp["carton_id"], bp["product_id"]))
+                except Exception:
+                    pass
                 closed = batch_close_zero(conn)
                 audit(conn, user, "confirm", "shipment", sid,
                       "%s out=%d short=%d%s" % (s["no"], moved, short, " partial" if short else ""))
@@ -7471,6 +7562,57 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 except Exception:
                     pass
                 raise
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/shipments/(\d+)/track$", path)
+        if m:
+            # 运输状态：只写状态与时间，绝不碰 stock / movements，库存仍以「确认发运」为准
+            user = self.require_login()
+            if not user:
+                return False
+            sid = int(m.group(1))
+            action = (body.get("action") or "").strip()
+            if action not in ("transit", "arrive", "delay"):
+                raise BizError("ship_track_bad_action")
+            body = self.body_json()
+            conn = db()
+            try:
+                s = conn.execute("SELECT * FROM shipments WHERE id=?", (sid,)).fetchone()
+                if not s:
+                    raise BizError("shipment_missing")
+                if (s["status"] or "") in ("draft", "cancelled"):
+                    raise BizError("ship_track_locked")
+                before = s["track_status"] or "in_transit"
+                reason = (body.get("reason") or "").strip()
+                eta = (body.get("eta") or "").strip()[:10]
+                ts = now()
+                if action == "arrive":
+                    after = "arrived"
+                    conn.execute("""UPDATE shipments SET track_status='arrived', arrived_at=?,
+                                    eta_date=COALESCE(NULLIF(?, ''), eta_date) WHERE id=?""",
+                                 (ts, eta, sid))
+                elif action == "delay":
+                    if not reason or not eta:
+                        raise BizError("ship_delay_required")
+                    after = "delayed"
+                    conn.execute("""UPDATE shipments SET track_status='delayed', delay_reason=?,
+                                    delay_eta=?, delay_at=? WHERE id=?""", (reason, eta, ts, sid))
+                else:
+                    after = "in_transit"
+                    conn.execute("""UPDATE shipments SET track_status='in_transit',
+                                    arrived_at=NULL WHERE id=?""", (sid,))
+                conn.execute("""INSERT INTO shipment_track_log
+                                (shipment_id, from_status, to_status, reason, eta, username, created_at)
+                                VALUES (?,?,?,?,?,?,?)""",
+                             (sid, before, after, reason or None, eta or None,
+                              user.get("username") or "", ts))
+                audit(conn, user, "track", "shipment", sid,
+                      "%s -> %s%s" % (before, after, (" " + reason) if reason else ""))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {"track_status": after},
+                                       "msg": tr(self.lang(), "ship_track_ok", no=s["no"],
+                                                 state=tr(self.lang(), "st_" + after))}) or True
             finally:
                 conn.close()
 
@@ -7555,6 +7697,46 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 if pri in ("urgent", "critical"):
                     conn.execute("UPDATE orders SET priority=? WHERE id=?", (pri, oid))
                 audit(conn, user, "create", "order", oid, "%s %d lines short=%d prio=%s" % (no, len(rows), short_total, pri))
+                # 按箱选货：记下这单从哪几个箱里拿货，明细上带箱号与库位，事后能回到原箱
+                box_picks = body.get("cartons") or []
+                if box_picks:
+                    conn.execute("""CREATE TABLE IF NOT EXISTS order_cartons (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        order_id INTEGER NOT NULL,
+                        carton_id INTEGER NOT NULL,
+                        product_id INTEGER,
+                        sku TEXT,
+                        qty INTEGER DEFAULT 0,
+                        location TEXT,
+                        created_at TEXT NOT NULL)""")
+                    for bp in box_picks:
+                        cid = int(bp.get("carton_id") or 0)
+                        q = int(bp.get("qty") or 0)
+                        if cid <= 0 or q <= 0:
+                            continue
+                        c_row = conn.execute("SELECT * FROM cartons WHERE id=?", (cid,)).fetchone()
+                        if not c_row:
+                            continue
+                        sku_b = (bp.get("sku") or "").strip()
+                        pid = int(bp.get("product_id") or 0)
+                        if not pid and sku_b:
+                            pr = conn.execute("SELECT id FROM products WHERE sku=?", (sku_b,)).fetchone()
+                            pid = int(pr["id"]) if pr else 0
+                        loc_b = (bp.get("location") or "").strip()
+                        if not loc_b and pid:
+                            r_loc = conn.execute("""SELECT IFNULL(location,'') l FROM carton_items
+                                                    WHERE carton_id=? AND product_id=? LIMIT 1""",
+                                                 (cid, pid)).fetchone()
+                            loc_b = (r_loc["l"] if r_loc else "") or ""
+                        conn.execute("""INSERT INTO order_cartons
+                                        (order_id, carton_id, product_id, sku, qty, location, created_at)
+                                        VALUES (?,?,?,?,?,?,?)""",
+                                     (oid, cid, pid, sku_b, q, loc_b, now()))
+                        if pid:
+                            conn.execute("""UPDATE order_items SET carton_id=COALESCE(carton_id,?),
+                                            location=COALESCE(NULLIF(location,''),NULLIF(?,''))
+                                            WHERE order_id=? AND product_id=?""",
+                                         (cid, loc_b, oid, pid))
                 conn.execute("COMMIT")
                 return self.send_json({"ok": True,
                                        "msg": tr(self.lang(), "order_created", no=no, lines=len(rows),
