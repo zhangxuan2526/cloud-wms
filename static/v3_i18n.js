@@ -518,6 +518,12 @@
     '按到货批次建立入库单，确认后自动入账': 'Create an inbound order per arrival batch; stock posts after confirmation',
     '库存不足的行自动记为缺口；发运时在行尾点「发运」，填柜号、封条和运输方式':
       'Lines short of stock are recorded as shortage; at shipping time click "Ship" on the line and fill container, seal and transport mode',
+    /* 出库单五态：备货待提 */
+    '已备货待提': 'Packed', '备货': 'Pack', '撤销备货': 'Unpack',
+    '已标记为已备货，等车来提': 'marked as packed, waiting for pickup',
+    '已取消备货标记': 'packing mark cleared',
+    '只有待发运或已备货的单可以改备货状态': 'Only orders awaiting shipment or packed can change packing status',
+
     /* 品牌 CLIENTS（最终收货方，挂在客户集团下） */
     '品牌': 'Clients', '品牌名称': 'Client Name', '品牌代码': 'Client Code',
     '品牌单号': 'Client PO#', '客户（集团）': 'Customer (Group)', '未发出库': 'Open Qty',
