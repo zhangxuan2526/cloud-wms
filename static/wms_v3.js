@@ -1455,7 +1455,7 @@
       <div class="pick-row">
         <select id="s_order" style="flex:1">${open.map(o =>
           `<option value="${o.id}" ${String(o.id) === String(presetOrderId) ? 'selected' : ''}>${esc(o.no)} · ${esc(custLabel(o.customer) || '-')} · 未发 ${num(o.remaining)}</option>`).join('')}</select>
-        <button class="btn-solid mini" data-v3="addorder">＋ 加这张单的行</button>
+        <button class="btn-solid mini" data-v3="addorder">＋ 加一张出库单</button>
       </div>
       <div id="s_lines"></div>`;
     openDrawer('新建发运单（一次装车）', h, `

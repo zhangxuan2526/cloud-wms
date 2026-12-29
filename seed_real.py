@@ -102,6 +102,20 @@ PT = [
 ]
 
 
+# Pick Ticket 款号 → 入库同款编码：客户单据上的 J2E/X2E 与 Packing List 的 J1D/J2D/X1D 是同一款
+PT_STYLE_TO_STOCK = {
+    "J2E0999K": "J1D0459J", "X2E0999K": "X1D0459J",
+    "J2E0015W": "J2D0249W", "X2E0015W": "J2D0249W",
+    "J2E0429W": "J2D0249W", "X2E0429W": "J2D0249W",
+}
+# Pick Ticket 的色名与入库 Packing List 的色名不是同一套，按「同款内相近色」对上；
+# 对不上的颜色保留客户原色名（会显示在库 0，需要人工核对）
+PT_COLOR_TO_STOCK = {
+    "YEL": "CREAM/BLK 11-4201", "BRN 19-1220": "CABERNET",
+    "TAN OATMEAL": "WHITE", "TAN 18-0625": "BLACK",
+}
+
+
 def find_or_create(conn, table, code, name, extra=None):
     row = conn.execute("SELECT * FROM %s WHERE code=?" % table, (code,)).fetchone()
     if row:
@@ -148,11 +162,18 @@ def import_pick_ticket(conn, pt):
     conn.execute("UPDATE orders SET ship_to=?, ship_contact=? WHERE id=?",
                  ("CATO CORPORATION, 8100 DENMARK RD, CHARLOTTE NC 28273, USA",
                   "Mark For: CATO CORPORATION", oid))
+    # Pick Ticket 上的款号（J2E.../X2E...）统一改成入库同款编码（...D0...），
+    # 出库行才能对上库存；客户原款号留在 customer_style 上，可查、可打印
     for style, color, desc, price, sizes in pt["lines"]:
-        spu_id = find_or_create(conn, "spus", style, desc)
+        stock_style = PT_STYLE_TO_STOCK.get(style, style)
+        stock_color = PT_COLOR_TO_STOCK.get(color, color)
+        spu_id = find_or_create(conn, "spus", stock_style, desc)
         conn.execute("UPDATE spus SET unit_price=?, currency='USD', customer_po=?, cut_po=?, "
                      "customer_style=?, desc_en=?, customer_id=? WHERE id=?",
                      (price, pt["order_no"], pt["cut_po"], style, desc, cust_id, spu_id))
+        style = stock_style
+        # 出库行的颜色也按入库色名走，确保能扣到库存；原色名保留在 want_color 上
+        color = stock_color
         for sz, q in sizes.items():
             row = conn.execute("SELECT * FROM products WHERE spu_id=? AND color=? AND size=?",
                                (spu_id, color, sz)).fetchone()
