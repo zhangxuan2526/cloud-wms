@@ -125,6 +125,7 @@
         <span id="mxsum" class="mx-sub" style="margin-left:auto"></span>
         <button class="btn-dash mini" data-v3="mxclear">清空</button></div>`;
     box.innerHTML = h;
+    paintAdded();
     // 切回这个款式时，把已经填过的数量还原到格子里
     $$v('#v3mx .mx-in').forEach(inp => {
       const hit = (st.rows || []).find(x => x.sku === inp.dataset.sku);
@@ -211,6 +212,7 @@
       }
     });
     paintLines();
+    paintAdded();
   }
 
   /* ---- 托盘板数：40×48 英寸，按箱规排布 ---- */
@@ -361,7 +363,9 @@
       ctn += c;
       if (v.ctn_gw) gwKg += c * Number(v.ctn_gw);
       if (!first && v.ctn_l && v.ctn_w && v.ctn_h) first = v;
-      lines.push(gp.label + '：' + num(gp.qty) + ' 件 ÷ ' + num(pcs) + ' 件/箱 = ' + c + ' 箱');
+      lines.push({ label: gp.label, qty: gp.qty, pcs: pcs, c: c,
+                   ids: gp.skus.map(sk => (bySku[sk] || {}).id).filter(Boolean),
+                   skus: gp.skus.slice() });
     });
     if (ctnEl.dataset.auto !== '0' && ctn) ctnEl.value = ctn;
     if (hint) {
@@ -370,7 +374,13 @@
         : '款档案还没填单箱件数（PCS/CTN），箱数请按实际填';
     }
     if (brk) {
-      const rowsHtml = lines.map(t => '<div>' + esc(t) + '</div>').join('');
+      // 每款色的「单箱件数」就地可改：改完直接写进款档案，箱数立刻重算
+      const rowsHtml = lines.map((t, i) => '<div class="pk-line">' + esc(t.label) + '：'
+        + num(t.qty) + ' 件 ÷ '
+        + '<input class="pkpcs-g" type="number" min="1" step="1" value="' + t.pcs + '"'
+        + ' data-i="' + i + '" data-ids="' + t.ids.join(',') + '"'
+        + ' data-skus="' + esc(t.skus.join(',')) + '" title="改动会写进款档案，本单箱数立即重算">'
+        + ' 件/箱 = ' + t.c + ' 箱</div>').join('');
       const missHtml = miss.map(m => '<div style="color:#b45309">' + esc(m.sku) + '：'
         + num(m.qty) + ' 件，款档案没有 PCS/CTN —— '
         + '<input id="pkpcs_' + m.id + '" type="number" min="1" step="1" placeholder="每箱件数" '
@@ -383,6 +393,23 @@
       }).length;
       const gwNote = gwMiss ? '<div style="color:#b45309">有 ' + gwMiss + ' 个款没填单箱毛重，毛重只按有箱规的款合计</div>' : '';
       brk.innerHTML = rowsHtml + missHtml + gwNote;
+      $$v('#v3_pk_break .pkpcs-g').forEach(inp => {
+        inp.addEventListener('change', async () => {
+          const n = Number(inp.value) || 0;
+          if (!n) { return mxSum(); }
+          const ids = (inp.dataset.ids || '').split(',').filter(Boolean);
+          const skus = (inp.dataset.skus || '').split(',').filter(Boolean);
+          try {
+            for (const id of ids) await api('/api/products/' + id, { method: 'PUT', body: { pcs_per_ctn: n } });
+          } catch (e) { return toast(e.message || '保存失败', 'err'); }
+          // 内存里的箱规也改掉，避免又拉一次接口
+          ((V3.b.items) || []).forEach(x => { if (skus.indexOf(x.sku) >= 0) x.pcs_per_ctn = n; });
+          (((V3.b.spu || {}).variants) || []).forEach(x => { if (skus.indexOf(x.sku) >= 0) x.pcs_per_ctn = n; });
+          if (window.V3UI && typeof V3UI.drop === 'function') V3UI.drop('items');
+          toast('已把 ' + n + ' 件/箱写进款档案，箱数已重算');
+          mxSum();
+        });
+      });
     }
     // 外箱尺寸：款档案是厘米，界面统一按英寸
     const dim = (id, v) => {
@@ -565,6 +592,37 @@
   window.__v3Box = { load: boxLoad, render: boxRender, sum: boxSum,
                      picked: boxPickedList, locate: boxLocate };
 
+  /* 本单已加入的款：一张单可以加多个不同款、不同规格，已填数量一直保留 */
+  function paintAdded() {
+    const box = D.getElementById('v3_added');
+    if (!box) return;
+    const st = V3.b;
+    if (!st) return;
+    const bySku = {};
+    (st.items || []).forEach(i => { if (i && i.sku) bySku[i.sku] = i; });
+    const map = {}, order = [];
+    (st.rows || []).forEach(r => {
+      if (!r || !r.sku) return;
+      const it = bySku[r.sku] || {};
+      const code = it.spu || String(r.sku).replace(/-[^-]+$/, '');
+      if (!map[code]) { map[code] = { code: code, qty: 0, skus: [] }; order.push(code); }
+      map[code].qty += Number(r.qty) || 0;
+      map[code].skus.push(r.sku);
+    });
+    if (!order.length) { box.innerHTML = ''; return; }
+    const cur = st.spu ? String(st.spu.code || '').toUpperCase() : '';
+    box.innerHTML = '<span class="added-lbl">本单已加入 ' + order.length + ' 个款</span>'
+      + order.map(k => {
+        const g = map[k];
+        const on = String(k).toUpperCase() === cur;
+        return '<span class="added-chip' + (on ? ' on' : '') + '">'
+          + '<a data-v3="switchstyle" data-code="' + esc(k) + '">' + esc(k) + '</a>'
+          + '<b>' + num(g.qty) + ' 件</b>'
+          + '<i data-v3="rmstyle" data-code="' + esc(k) + '" title="从本单移除这个款">✕</i></span>';
+      }).join('')
+      + '<span class="added-tip">再输入另一个款号点「＋ 加入此款」就能接着加，已填数量不会丢</span>';
+  }
+
   function paintLines() {
     const box = D.getElementById('v3lines');
     if (!box) return;
@@ -572,6 +630,7 @@
     const rows = st.rows;
     if (!rows.length) {
       box.innerHTML = '<div class="mx-hint">尚未添加明细：在矩阵中填写数量后加入明细，或使用粘贴导入。</div>';
+      paintAdded();
       return;
     }
     const mode = st.mode;
@@ -612,6 +671,7 @@
     $$v('#v3lines .li-ls').forEach(x => x.addEventListener('change', () => { st.rows[Number(x.dataset.i)].line_status = x.value; }));
     $$v('#v3lines .li-loc').forEach(x => x.addEventListener('input', () => { st.rows[Number(x.dataset.i)].location = x.value.trim(); }));
     $$v('#v3lines .li-rm').forEach(x => x.addEventListener('input', () => { st.rows[Number(x.dataset.i)].remark = x.value; }));
+    paintAdded();
   }
 
   function addRows(list) {
@@ -716,11 +776,12 @@
       <div class="sec-t">① 选款 <i class="u no-i18n">Select style</i> <span class="mx-sub">${mode === 'out' ? '只能选已有库存的款号：输入款号或品名检索库存，查不到库存的款不能出库' : '输入款号或品名检索库存，也可就地新建款号'}</span></div>
       <div class="pick-row">
         <input id="v3_spu" placeholder="款号 / 品名 / SKU，例如 SPU-1001 或 卫衣" autocomplete="off" style="flex:1">
-        <button class="btn-solid mini" data-v3="loadspu">载入款式</button>
+        <button class="btn-solid mini" data-v3="loadspu">＋ 加入此款</button>
         ${mode === 'out' ? '' : '<button class="btn-dash mini" data-v3="toggleNewSpu">＋ 新建款号</button>'}
         <button class="btn-dash mini" data-v3="paste">📋 粘贴导入</button>
       </div>
       <div id="v3_hits" class="hits"></div>
+      <div id="v3_added" class="added-styles"></div>
       <div id="v3_newspu" class="newspu hidden">
         <div class="f2">
           <div class="field"><span>款号</span><input id="ns_code" placeholder="留空自动生成，例如 SPU-2001"></div>
@@ -1426,7 +1487,7 @@
   window.V3UI = {
     openDrawer, closeDrawer,
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
-    paintMatrix, paintLines, stashMatrix, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
+    paintMatrix, paintLines, paintAdded, stashMatrix, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
     drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
     supOpts, suppliers, lotOptions,
@@ -3058,6 +3119,35 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         toast(id ? '客户资料已更新' : '已新建客户：' + name);
         if (S.cur === 'cust') openPage('cust', true);
       } catch (e) { toast(e.message || '保存失败', 'err'); }
+    },
+
+    /* 切到本单里另一个已加入的款（数量不丢） */
+    switchstyle: async (el) => {
+      const code = el.dataset.code;
+      const f = document.getElementById('v3_spu');
+      if (f) f.value = code;
+      return A.loadspu();
+    },
+
+    /* 从本单移除这个款的所有明细 */
+    rmstyle: (el) => {
+      const code = String(el.dataset.code || '').toUpperCase();
+      const st = V3.b;
+      const bySku = {};
+      (st.items || []).forEach(i => { if (i && i.sku) bySku[i.sku] = i; });
+      st.rows = (st.rows || []).filter(r => {
+        const it = bySku[r.sku] || {};
+        const sp = it.spu || String(r.sku || '').replace(/-[^-]+$/, '');
+        return String(sp).toUpperCase() !== code;
+      });
+      if (st.spu && String(st.spu.code || '').toUpperCase() === code) {
+        // 当前矩阵就是这个款：清格子但保留款式，方便重新填
+        $$v('#v3mx .mx-in').forEach(i => { i.value = ''; });
+      }
+      U.paintLines();
+      U.paintAdded();
+      U.mxSum();
+      toast('已从本单移除 ' + el.dataset.code);
     },
 
     loadspu: async () => {
