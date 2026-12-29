@@ -873,6 +873,7 @@
       ${mode === 'out' ? `
       <div class="sec-t">③ 待发件量 <span class="mx-sub">按现场称量填写：箱数、外箱尺寸（英寸）、毛重（磅）；体积与板数自动推算</span></div>
       <div class="f2">
+        <div class="field"><span>柜号 <i class="u no-i18n">Container</i></span><input id="v3_ctr" placeholder="装柜后填，例如 MSKU 4712 883" value="${esc(sel('v3_ctr', ''))}"></div>
         <div class="field"><span>每箱件数 <i class="u no-i18n">Pcs per carton</i></span>
           <input id="v3_pk_pcs" type="number" min="1" step="1" value="24">
           <div class="mx-sub">默认 24 件一箱、各码可混装；改这里全单箱数立刻重算</div></div>
@@ -2094,8 +2095,10 @@ Cotton Tee	Navy	L	5"></textarea>
         { t: '批次号', k: 'lot_no', render: r => (r.lot_no ? `<span class="mono">${esc(r.lot_no)}</span>` : '<span class="sub">历史/未分批次</span>') },
         { t: '供应商', k: 'supplier', render: r => esc(r.supplier || '-') },
         { t: '到货日', k: 'arrived_date', render: r => esc(r.arrived_date || '-') },
+        { t: '柜号', k: 'container_no', render: r => `<span class="mono">${esc(r.container_no || '-')}</span>` },
         { t: '库位', k: 'location', render: r => `<span class="mono">${esc(r.location || '')}</span>` },
         { t: '件数', k: 'qty', render: r => `<b>${num(r.qty || 0)}</b>` },
+        { t: '箱数', k: 'cartons', render: r => Math.ceil((r.qty || 0) / 24) },
       ],
       actions: r => (r.lot_id ? `<button class="chev" data-v3="lotopen" data-id="${r.lot_id}">›</button>` : ''),
     });

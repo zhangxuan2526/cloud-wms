@@ -2504,7 +2504,7 @@ EXPORT_HEADERS = {
     "settlement": ["Customer", "SKUs", "Closing units", "Closing CBM", "Closing N.W.(lbs)",
                    "Avg units/day", "Snapshot days", "Inbound units", "Inbound docs",
                    "Outbound units", "Outbound docs", "Adjust events"],
-    "inventory": ["SKU", "Item", "Lot", "Qty"],
+    "inventory": ["SKU", "Item", "Lot", "Container No.", "Cartons (24 pcs/ctn)", "Qty"],
     "movements": ["Time", "Type", "SKU", "Qty", "Lot", "Reference"],
     "import_errors": ["Excel row", "Reason", "Raw text", "SKU", "Item", "Color", "Size", "Qty", "Candidates"],
 }
@@ -2593,7 +2593,12 @@ def _export_dataset(conn, p):
         if f_sku:
             w.append("(UPPER(p.sku) LIKE UPPER(?) OR UPPER(p.name) LIKE UPPER(?))")
             _p += ["%" + f_sku + "%", "%" + f_sku + "%"]
-        rows = conn.execute("""SELECT p.sku, p.name, st.location, st.qty FROM stock st
+        rows = conn.execute("""SELECT p.sku, p.name, st.location,
+                                    (SELECT GROUP_CONCAT(DISTINCT IFNULL(l.container_no,''))
+                                       FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
+                                      WHERE sl.product_id=st.product_id AND sl.location=st.location AND sl.qty>0) ctr,
+                                    (st.qty + 23) / 24 cartons, st.qty
+                                 FROM stock st
                                  JOIN products p ON p.id=st.product_id AND p.status='active'
                                WHERE """ + " AND ".join(w) + " ORDER BY p.sku, st.location", tuple(_p)).fetchall()
     else:
@@ -2621,8 +2626,8 @@ def _export_summary(kind, head, rows):
             k = (r[0], r[1])
             if k not in agg:
                 agg[k] = 0; order.append(k)
-            agg[k] += int(r[3] or 0)
-        return [["SKU", "Item", "Qty"]] + [[k[0], k[1], agg[k]] for k in order]
+            agg[k] += int(r[-1] or 0)
+        return [["SKU", "Item", "Qty", "Cartons (24 pcs/ctn)"]] + [[k[0], k[1], agg[k], (agg[k] + 23) // 24] for k in order]
     if kind == "movements":
         agg = {}
         order = []
@@ -6218,7 +6223,10 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     IFNULL(p.ctn_l,0) ctn_l, IFNULL(p.ctn_w,0) ctn_w, IFNULL(p.ctn_h,0) ctn_h,
                     IFNULL(p.ctn_nw,0) ctn_nw, IFNULL(p.ctn_gw,0) ctn_gw,
                     IFNULL(c.name,'') customer, IFNULL(SUM(st.qty),0) on_hand,
-                    GROUP_CONCAT(st.location || ':' || st.qty, ', ') locations
+                    GROUP_CONCAT(st.location || ':' || st.qty, ', ') locations,
+                    (SELECT GROUP_CONCAT(DISTINCT IFNULL(l.container_no,''))
+                       FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
+                      WHERE sl.product_id=p.id AND sl.qty>0 AND IFNULL(l.container_no,'')<>'') containers
                   FROM products p
                   LEFT JOIN spus s ON s.id=p.spu_id
                   LEFT JOIN customers c ON c.id=s.customer_id
@@ -6643,7 +6651,8 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 sql = """SELECT p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
                            sl.lot_id, IFNULL(l.no,'') lot_no, IFNULL(l.invoice_no,'') invoice_no,
                            IFNULL(l.arrived_date,'') arrived_date, IFNULL(s.name,'') supplier,
-                           IFNULL(c.name,'') customer, sl.location, sl.qty
+                           IFNULL(c.name,'') customer, sl.location, sl.qty,
+                           IFNULL(l.container_no,'') container_no
                          FROM stock_lots sl JOIN products p ON p.id=sl.product_id AND p.status='active'
                          LEFT JOIN lots l ON l.id=sl.lot_id
                          LEFT JOIN suppliers s ON s.id=l.supplier_id
@@ -6672,12 +6681,15 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 # 每个「款 × 库位」背后压着哪几家供应商、哪段到货日：给库存查询按供应商/日期筛用
                 agg = {}
                 for lr in conn.execute("""SELECT sl.product_id, sl.location, l.arrived_date,
-                                                 IFNULL(sup.name,'') supplier
+                                                 IFNULL(sup.name,'') supplier, IFNULL(l.container_no,'') container_no
                                           FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
                                           LEFT JOIN suppliers sup ON sup.id=l.supplier_id
                                           WHERE sl.qty>0"""):
                     key = (lr["product_id"], lr["location"])
-                    a = agg.setdefault(key, {"sup": [], "from": "", "to": ""})
+                    a = agg.setdefault(key, {"sup": [], "from": "", "to": "", "ctr": []})
+                    cn = (lr["container_no"] or "").strip()
+                    if cn and cn not in a["ctr"]:
+                        a["ctr"].append(cn)
                     if lr["supplier"] and lr["supplier"] not in a["sup"]:
                         a["sup"].append(lr["supplier"])
                     ad = (lr["arrived_date"] or "")[:10]
@@ -6701,6 +6713,8 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     d["suppliers"] = " / ".join(a.get("sup") or [])
                     d["arrived_from"] = a.get("from") or ""
                     d["arrived_to"] = a.get("to") or ""
+                    d["containers"] = ", ".join(a.get("ctr") or [])
+                    d["cartons"] = ((d["total"] or 0) + 23) // 24
                     rows.append(d)
                 return self.send_json({"ok": True, "data": rows}) or True
 

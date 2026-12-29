@@ -120,6 +120,7 @@ const ZH = {
   /* 表头 / 字段 */
   'SKU': 'SKU', 'Item': '品名', 'Barcode': '条码', 'HS Code': 'HS 编码', 'Origin': '原产地',
   'Customer': '客户', 'Supplier': '供应商', 'Lots': '库位', 'On Hand': '在库',
+  'Container No.': '柜号', 'Cartons': '箱数',
   'Allocated': '已分配', 'Available': '可用', 'Safety': '安全库存', 'Safety stock': '安全库存',
   'SKU Count': 'SKU 数', 'Description': '描述', 'WMS Number': 'WMS 单号',
   'WMS #': 'WMS 单号', 'WMS# / OMS#': 'WMS 单号 / 客户单号', 'Lines · Qty': '行数 · 数量',
@@ -987,6 +988,7 @@ Object.assign(PAGES, {
     const rows = filt(d.data, q, [
       ['sku', (r, v) => (r.sku || '').toLowerCase().includes(v.toLowerCase()) || (r.name || '').toLowerCase().includes(v.toLowerCase())],
       ['location', (r, v) => (r.location || '').toLowerCase().includes(v.toLowerCase())],
+      ['ctr', (r, v) => (r.containers || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
       ['supplier', (r, v) => (r.suppliers || '').includes(v)],
       // 日期按「批次到货日」筛：只要这堆货里有落在这个区间的批次就出来，数量仍是合计
@@ -998,6 +1000,7 @@ Object.assign(PAGES, {
     h += filterBar([
       fText('SKU / 品名', 'sku', '模糊搜索', 170),
       fText('库位', 'location', '模糊搜索', 150),
+      fText('柜号', 'ctr', '模糊搜索', 140),
       fSel('客户', 'customer', ['- 全部 -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
       fSel('供应商', 'supplier', ['- 全部 -', ...sup.map(x => x.name)]),
       fDate('到货日 从', 'df'), fDate('到', 'dt'),
@@ -1010,10 +1013,12 @@ Object.assign(PAGES, {
         { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
         { t: '供应商', k: 'suppliers', render: r => esc(r.suppliers || '-') },
         { t: '库位', k: 'location', render: r => esc(r.location) },
+        { t: '柜号', k: 'containers', render: r => `<span class="sub">${esc(r.containers || '-')}</span>` },
         { t: '批次到货', k: 'arrived_from', render: r => r.arrived_from
             ? `<span class="sub">${esc(r.arrived_from)}${r.arrived_to && r.arrived_to !== r.arrived_from ? ' ~ ' + esc(r.arrived_to) : ''}</span>`
             : '<span class="sub">-</span>' },
         { t: '在库', k: 'total', cls: 'num', render: r => num(r.total) },
+        { t: '箱数', k: 'cartons', cls: 'num', render: r => `<span class="sub">${num(r.cartons)}</span>` },
         { t: '可用', k: 'available', cls: 'num', render: r => `<b>${num(r.available)}</b>` },
         { t: '已分配', k: 'allocated', cls: 'num', render: r => num(r.allocated) },
       ],
@@ -1298,7 +1303,9 @@ async function itemDrawer(sku) {
       <div class="k">Barcode</div><div>${esc(r.barcode || '-')}</div>
       <div class="k">Customer</div><div>${esc(r.customer || '-')}</div>
       <div class="k">Lots</div><div>${esc(r.locations || '-')}</div>
+      <div class="k">Container No.</div><div>${esc(r.containers || '-')}</div>
       <div class="k">On hand</div><div>${num(r.on_hand)}</div>
+      <div class="k">Cartons</div><div>${Math.ceil((r.on_hand || 0) / 24)} <span class="sub">(24 pcs/ctn)</span></div>
       <div class="k">Allocated</div><div>${num(r.allocated)}</div>
       <div class="k">Available</div><div><b>${num(r.available)}</b></div>
       <div class="k">HS code</div><div>${r.hs_code ? `<b class="mono">${esc(r.hs_code)}</b>` : '<span style="color:#94a3b8">not set</span>'}</div>

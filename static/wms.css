@@ -624,3 +624,9 @@ html[lang="en"] .f-item label i.u { display: none !important; }
 .ship-block-h .btn-dash{margin-left:auto}
 .ship-total{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13px}
 .ship-total b{font-size:16px;color:#1d4ed8}
+
+/* ---- English mode: all-caps, same as customer spreadsheets ---- */
+html[lang="en"] body{text-transform:uppercase}
+html[lang="en"] input,html[lang="en"] textarea,html[lang="en"] [contenteditable],
+html[lang="en"] .guide p,html[lang="en"] .guide li,html[lang="en"] .gd-note,
+html[lang="en"] .mx-sub,html[lang="en"] .mx-hint,html[lang="en"] .hd-note,html[lang="en"] .note-line{text-transform:none}
