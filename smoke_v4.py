@@ -148,6 +148,47 @@ def main():
     st, r = call("/api/wms/v4/reports/nope")
     check("unknown report 404", st == 404, (st, r))
 
+    print("[11] order header (PO/PT/container/CONTROL#)")
+    c = sqlite3.connect(DB)
+    oid2 = c.execute("SELECT id FROM orders WHERE COALESCE(voided_at,'')='' ORDER BY id LIMIT 1").fetchone()
+    c.close()
+    if oid2:
+        oid2 = oid2[0]
+        st, r = call("/api/wms/v4/orders/%d/header" % oid2, {
+            "po_no": "PO-V4-1", "pt_no": "PT-V4-1", "container_no": "CONT-V4-1",
+            "control_by": "admin", "remark": "v4 header test"})
+        check("header update", st == 200 and r.get("ok"), r)
+        d = r.get("data") or {}
+        check("po/pt/container saved", d.get("po_no") == "PO-V4-1" and d.get("pt_no") == "PT-V4-1"
+              and d.get("container_no") == "CONT-V4-1" and d.get("control_by") == "admin", d)
+        # partial update must preserve PT#
+        st, r = call("/api/wms/v4/orders/%d/header" % oid2, {"po_no": "PO-V4-2"})
+        d = r.get("data") or {}
+        check("partial update keeps PT#", st == 200 and d.get("po_no") == "PO-V4-2"
+              and d.get("pt_no") == "PT-V4-1", d)
+        st, r = call("/api/wms/v4/orders/%d/header" % oid2, {"control_by": "nobody_xyz"})
+        check("invalid owner rejected", st == 400, (st, r))
+        st, r = call("/api/wms/v4/orders/999999/header", {"po_no": "X"})
+        check("missing order 404", st == 404, (st, r))
+
+        print("[12] value-added services")
+        st, r = call("/api/wms/v4/vas", {
+            "order_id": oid2, "service_type": "ADD HANG TAG", "qty": 5,
+            "sku": sku, "color": color or "", "size": size or "", "note": "smoke"})
+        check("VAS create", st == 200 and r.get("ok"), r)
+        vid = (r.get("data") or {}).get("id")
+        check("VAS pending", (r.get("data") or {}).get("status") == "pending")
+        st, r = call("/api/wms/v4/vas?order_id=%d" % oid2)
+        check("VAS list", st == 200 and any(x.get("id") == vid for x in r.get("data") or []), r)
+        st, r = call("/api/wms/v4/vas/%d/complete" % vid, {"result_note": "done"})
+        check("VAS complete", st == 200 and (r.get("data") or {}).get("status") == "done", r)
+        st, r = call("/api/wms/v4/vas", {"order_id": oid2, "service_type": "BOGUS", "qty": 1})
+        check("invalid VAS type 400", st == 400, (st, r))
+        st, r = call("/api/wms/v4/vas", {"order_id": 999999, "service_type": "ANOTHER", "qty": 1})
+        check("VAS missing order 404", st == 404, (st, r))
+    else:
+        check("open order for header/VAS (skipped)", True)
+
     print("\n%s" % ("ALL V4 CHECKS PASSED" if not FAILS else ("FAILURES: %s" % FAILS)))
     return 1 if FAILS else 0
 

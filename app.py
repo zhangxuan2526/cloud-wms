@@ -4035,6 +4035,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "report": name, "columns": cfg["columns"],
                                        "count": len(rows), "data": rows}) or True
 
+            # ---- value-added service list ----
+            if path == "/api/wms/v4/vas":
+                sql = """SELECT v.*, o.no AS order_no, p.sku AS line_sku
+                         FROM vas_orders v
+                         LEFT JOIN orders o ON o.id=v.order_id
+                         LEFT JOIN order_items oi ON oi.id=v.order_item_id
+                         LEFT JOIN products p ON p.id=oi.product_id
+                         WHERE 1=1"""
+                args = []
+                for key, col in (("order_id", "v.order_id"), ("status", "v.status"),
+                                 ("service_type", "v.service_type"), ("carton_id", "v.carton_id")):
+                    val = (qs.get(key) or [""])[0].strip()
+                    if val:
+                        sql += " AND " + col + "=?"
+                        args.append(val)
+                sql += " ORDER BY v.id DESC LIMIT 500"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
             return False
         finally:
             conn.close()
@@ -4121,6 +4139,100 @@ class Handler(BaseHTTPRequestHandler):
                          v["color"], v["size"], v["qty"], 0, 0, 0))
                 conn.commit()
                 return self.send_json({"ok": True, "data": self._v4_carton_row(conn, cid)}) or True
+
+            # ---- order document header: PO / PT# / container / CONTROL# (partial update) ----
+            m = re.match(r"^/api/wms/v4/orders/(\d+)/header$", path)
+            if m:
+                oid = int(m.group(1))
+                o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                if not o:
+                    return self.send_json({"ok": False, "error": "Order not found."}, 404)
+                # Only these document fields are editable here; omitted keys are preserved.
+                header_fields = ["po_no", "pt_no", "container_no", "control_by", "sf_po",
+                                  "invoice_no", "vessel", "voyage", "etd", "awb", "pro_no",
+                                  "via", "remark", "due_date", "ship_date", "carrier", "tracking_no"]
+                sets, args = [], []
+                for f in header_fields:
+                    if f in b:
+                        val = b.get(f)
+                        val = ("" if val is None else str(val)).strip()
+                        if f == "control_by" and val:
+                            u = conn.execute("SELECT username FROM users WHERE username=? AND COALESCE(status,'active')='active'",
+                                             (val,)).fetchone()
+                            if not u:
+                                return self.send_json({"ok": False,
+                                                       "error": "CONTROL# owner must be an active user: " + val}, 400)
+                        sets.append(f + "=?")
+                        args.append(val or None)
+                if not sets:
+                    return self.send_json({"ok": False, "error": "No editable header fields provided."}, 400)
+                args.append(oid)
+                conn.execute("UPDATE orders SET " + ", ".join(sets) + " WHERE id=?", args)
+                audit(conn, user, "v4_order_header", "order", oid,
+                     "updated: " + ",".join(s.split("=")[0] for s in sets))
+                conn.commit()
+                row = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                return self.send_json({"ok": True, "data": dict(row)}) or True
+
+            # ---- value-added services: add hang tag / add hanger / remove hanger / another ----
+            if path == "/api/wms/v4/vas":
+                order_id = b.get("order_id")
+                service_type = (b.get("service_type") or b.get("service_code") or "").strip().upper()
+                allowed_vas = {"ADD HANG TAG", "ADD HANGER", "REMOVE HANGER", "ANOTHER"}
+                if service_type not in allowed_vas:
+                    return self.send_json({"ok": False,
+                                           "error": "service_type must be one of: " + ", ".join(sorted(allowed_vas))}, 400)
+                if not order_id:
+                    return self.send_json({"ok": False, "error": "order_id is required."}, 400)
+                o = conn.execute("SELECT id FROM orders WHERE id=? AND COALESCE(voided_at,'')=''",
+                                 (int(order_id),)).fetchone()
+                if not o:
+                    return self.send_json({"ok": False, "error": "Order not found or voided."}, 404)
+                order_item_id = b.get("order_item_id") or None
+                if order_item_id:
+                    oi = conn.execute("SELECT id FROM order_items WHERE id=? AND order_id=?",
+                                     (int(order_item_id), int(order_id))).fetchone()
+                    if not oi:
+                        return self.send_json({"ok": False, "error": "Order line not found for this order."}, 400)
+                qty = int(b.get("qty") or 0)
+                if qty <= 0:
+                    return self.send_json({"ok": False, "error": "qty must be greater than zero."}, 400)
+                no = doc_no(conn, "vas_orders", "no", "VAS-", 4)
+                cur = conn.execute("""INSERT INTO vas_orders
+                    (no, order_id, customer_id, service_type, target_type, target_ref, sku, qty,
+                     priority, status, note, service_code, carton_id, shipment_id, shipment_item_id,
+                     order_item_id, lot_id, color, size, created_by, created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (no, int(order_id), b.get("customer_id") or None, service_type,
+                     (b.get("target_type") or "order_item").strip(),
+                     str(b.get("target_ref") or "").strip() or None,
+                     (b.get("sku") or "").strip() or None, qty,
+                     (b.get("priority") or "normal").strip(), "pending",
+                     (b.get("note") or "").strip(), service_type,
+                     b.get("carton_id") or None, b.get("shipment_id") or None,
+                     b.get("shipment_item_id") or None, order_item_id,
+                     b.get("lot_id") or None, (b.get("color") or "").strip() or None,
+                     (b.get("size") or "").strip() or None, user.get("username") or "", now()))
+                vid = cur.lastrowid
+                audit(conn, user, "v4_vas_create", "vas", vid, "%s qty=%d order=%s" % (service_type, qty, order_id))
+                conn.commit()
+                row = conn.execute("SELECT * FROM vas_orders WHERE id=?", (vid,)).fetchone()
+                return self.send_json({"ok": True, "data": dict(row)}) or True
+
+            m = re.match(r"^/api/wms/v4/vas/(\d+)/complete$", path)
+            if m:
+                vid = int(m.group(1))
+                v = conn.execute("SELECT * FROM vas_orders WHERE id=?", (vid,)).fetchone()
+                if not v:
+                    return self.send_json({"ok": False, "error": "VAS order not found."}, 404)
+                if v["status"] in ("done", "cancelled"):
+                    return self.send_json({"ok": False, "error": "VAS order already closed."}, 400)
+                conn.execute("UPDATE vas_orders SET status='done', result_note=?, done_at=? WHERE id=?",
+                             ((b.get("result_note") or "").strip(), now(), vid))
+                audit(conn, user, "v4_vas_complete", "vas", vid, v["service_type"])
+                conn.commit()
+                row = conn.execute("SELECT * FROM vas_orders WHERE id=?", (vid,)).fetchone()
+                return self.send_json({"ok": True, "data": dict(row)}) or True
 
             # ---- split a carton (keeps original box number and remainder) ----
             m = re.match(r"^/api/wms/v4/cartons/(\d+)/split$", path)
