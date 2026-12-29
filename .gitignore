@@ -12,3 +12,6 @@ mobile/wmsapp/
 warehouse.db.bak-*
 *.db.bak-*
 wms.log
+
+# runtime export artifacts
+exports/

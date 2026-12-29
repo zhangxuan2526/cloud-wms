@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""V4 carton / fulfillment / availability smoke test.
+
+Runs against the server on 8130 with WMS_DB=/tmp/wmstest/test.db.
+"""
+import json
+import os
+import sqlite3
+import time
+import urllib.request
+import urllib.error
+
+BASE = os.environ.get("SMOKE_BASE") or "http://127.0.0.1:8130"
+DB = os.environ.get("WMS_DB") or "/tmp/wmstest/test.db"
+COOKIE = {}
+FAILS = []
+
+
+def call(path, body=None, method=None):
+    url = BASE + path
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if COOKIE.get("sid"):
+        headers["Cookie"] = "sid=" + COOKIE["sid"]
+    req = urllib.request.Request(url, data=data, headers=headers,
+                                 method=method or ("POST" if data is not None else "GET"))
+    try:
+        with urllib.request.urlopen(req) as r:
+            payload = r.read()
+            setc = r.headers.get("Set-Cookie") or ""
+            if "sid=" in setc:
+                COOKIE["sid"] = setc.split("sid=")[1].split(";")[0]
+            return r.status, json.loads(payload.decode())
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode())
+        except Exception:
+            return e.code, {}
+
+
+def check(name, cond, extra=""):
+    print(("  PASS " if cond else "  FAIL ") + name + (("  " + str(extra)) if extra and not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+def pick_product():
+    c = sqlite3.connect(DB)
+    row = c.execute("SELECT sku, color, size FROM products WHERE status='active' AND sku IS NOT NULL "
+                    "ORDER BY id LIMIT 1").fetchone()
+    c.close()
+    return row
+
+
+def main():
+    print("[1] login")
+    st, r = call("/api/login", {"username": "admin", "password": "admin123"})
+    check("admin login", st == 200 and r.get("ok"), r)
+
+    sku, color, size = pick_product()
+    check("found active product", bool(sku), sku)
+    print("    using", sku, color, size)
+
+    tag = "V4T%d" % int(time.time())
+    box = "SBX-" + tag
+    print("[2] register supplier carton", box)
+    st, r = call("/api/wms/v4/cartons", {
+        "supplier_box_no": box, "carton_type": "full",
+        "supplier": "V4 Supplier", "location": "A-01",
+        "gw": 12.5, "length": 60, "width": 40, "height": 30,
+        "items": [{"sku": sku, "color": color or "", "size": size or "",
+                   "qty": 40, "units_per_carton": 40}]})
+    check("carton created", st == 200 and r.get("ok"), r)
+    cid = (r.get("data") or {}).get("id")
+    check("remaining=40", (r.get("data") or {}).get("remaining_qty") == 40, r.get("data"))
+    check("one line", len((r.get("data") or {}).get("items") or []) == 1)
+
+    print("[3] duplicate supplier box rejected")
+    st, r = call("/api/wms/v4/cartons", {
+        "supplier_box_no": box, "items": [{"sku": sku, "qty": 1}]})
+    check("409 duplicate", st == 409 and not r.get("ok"), (st, r))
+
+    print("[4] missing box number rejected")
+    st, r = call("/api/wms/v4/cartons", {"items": [{"sku": sku, "qty": 1}]})
+    check("400 missing box", st == 400, (st, r))
+
+    print("[5] list / detail")
+    st, r = call("/api/wms/v4/cartons?supplier_box_no=" + urllib.parse.quote(box))
+    check("list finds carton", st == 200 and any(x.get("id") == cid for x in r.get("data") or []), r)
+    st, r = call("/api/wms/v4/cartons/%d" % cid)
+    check("detail ok", st == 200 and r["data"]["supplier_box_no"] == box, r)
+
+    print("[6] split 15 units")
+    st, r = call("/api/wms/v4/cartons/%d/split" % cid, {"qty": 15})
+    check("split ok", st == 200 and r.get("ok"), r)
+    parent = (r.get("data") or {}).get("parent") or {}
+    child = (r.get("data") or {}).get("child") or {}
+    check("parent remaining=25", parent.get("remaining_qty") == 25, parent.get("remaining_qty"))
+    check("child remaining=15", child.get("remaining_qty") == 15, child.get("remaining_qty"))
+    check("child type=split", child.get("carton_type") == "split")
+    check("child keeps original box", child.get("original_box_no") == box, child.get("original_box_no"))
+    check("child parent link", child.get("parent_carton_id") == cid)
+    check("child line qty=15", (child.get("items") or [{}])[0].get("original_qty") == 15)
+
+    print("[7] over-split rejected")
+    st, r = call("/api/wms/v4/cartons/%d/split" % cid, {"qty": 9999})
+    check("400 exceeds remaining", st == 400, (st, r))
+
+    print("[8] availability ledger")
+    st, r = call("/api/wms/v4/availability?carton_id=%d" % cid)
+    check("availability 200", st == 200 and r.get("ok"), r)
+    rows = r.get("data") or []
+    check("parent row on_hand=25", any(x.get("carton_id") == cid and x.get("on_hand") == 25 for x in rows), rows)
+
+    print("[9] fulfillment rollup")
+    c = sqlite3.connect(DB)
+    oid = c.execute("SELECT id FROM orders WHERE COALESCE(voided_at,'')='' ORDER BY id LIMIT 1").fetchone()
+    c.close()
+    if oid:
+        st, r = call("/api/wms/v4/orders/%d/fulfillment" % oid[0])
+        check("fulfillment 200", st == 200 and r.get("ok"), r)
+        d = r.get("data") or {}
+        check("totals present", all(k in d.get("totals", {}) for k in
+                                    ("ordered", "allocated", "picked", "shipped", "remaining", "short")), d)
+        check("computed status valid", d.get("computed_status") in
+              ("ORDERED", "ALLOCATED", "PICKED", "SHIPPED", "VOIDED"), d.get("computed_status"))
+    else:
+        check("open order exists (skipped)", True)
+
+    st, r = call("/api/wms/v4/orders?open=1")
+    check("open orders list", st == 200 and isinstance(r.get("data"), list), r)
+
+    print("\n%s" % ("ALL V4 CHECKS PASSED" if not FAILS else ("FAILURES: %s" % FAILS)))
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    import urllib.parse  # noqa: E402
+    raise SystemExit(main())

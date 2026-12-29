@@ -727,7 +727,7 @@ def migrate(conn):
         ("length", "REAL DEFAULT 0"), ("width", "REAL DEFAULT 0"), ("height", "REAL DEFAULT 0"),
         ("volume", "REAL DEFAULT 0"), ("pallet_no", "TEXT"),
         ("asn_id", "INTEGER"), ("lot_id", "INTEGER DEFAULT 0"),
-        ("supplier", "TEXT"), ("status", "TEXT DEFAULT 'open'"),
+        ("supplier", "TEXT"), ("supplier_id", "INTEGER"), ("status", "TEXT DEFAULT 'open'"),
         ("created_by", "TEXT"),
     ])
     # 功能3 箱内明细：批次/入库行/库位/色码、原始量与预留/拣货/发运量（拆箱留痕）
@@ -3713,9 +3713,350 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
         return True
 
+    # ================= V4: carton / lot / fulfillment =================
+    V4_CARTON_TYPES = ("full", "original", "split", "loose", "mixed")
+    V4_FULFILL_STATES = ("ORDERED", "ALLOCATED", "PICKED", "SHIPPED", "SHORT")
+
+    def _v4_product(self, conn, sku, pid):
+        if pid:
+            try:
+                return conn.execute(
+                    "SELECT * FROM products WHERE id=? AND status='active'", (int(pid),)).fetchone()
+            except (TypeError, ValueError):
+                return None
+        if sku:
+            return conn.execute(
+                "SELECT * FROM products WHERE UPPER(sku)=UPPER(?) AND status='active'",
+                (str(sku).strip(),)).fetchone()
+        return None
+
+    def _v4_carton_items(self, conn, cid):
+        rows = []
+        for r in conn.execute("""SELECT ci.*, p.sku, p.name, p.color AS p_color, p.size AS p_size,
+                                        p.unit
+                                 FROM carton_items ci
+                                 LEFT JOIN products p ON p.id=ci.product_id
+                                 WHERE ci.carton_id=? ORDER BY p.sku, ci.color, ci.size""", (cid,)):
+            d = dict(r)
+            d["color"] = d.get("color") or d.get("p_color") or ""
+            d["size"] = d.get("size") or d.get("p_size") or ""
+            d["remaining_qty"] = max(0, (d.get("original_qty") or 0)
+                                     - (d.get("reserved_qty") or 0)
+                                     - (d.get("picked_qty") or 0)
+                                     - (d.get("shipped_qty") or 0))
+            rows.append(d)
+        return rows
+
+    def _v4_carton_row(self, conn, cid):
+        c = conn.execute("""SELECT c.*, s.name AS supplier_name, l.no AS lot_no,
+                                   a.no AS asn_no
+                            FROM cartons c
+                            LEFT JOIN suppliers s ON s.id=c.supplier_id
+                            LEFT JOIN lots l ON l.id=c.lot_id
+                            LEFT JOIN asns a ON a.id=c.asn_id
+                            WHERE c.id=?""", (cid,)).fetchone()
+        if not c:
+            return None
+        d = dict(c)
+        d["items"] = self._v4_carton_items(conn, cid)
+        return d
+
+    def wms_v4_get(self, path, qs):
+        if not path.startswith("/api/wms/v4/"):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        conn = db()
+        try:
+            # ---- carton list / detail ----
+            if path == "/api/wms/v4/cartons":
+                sql = """SELECT c.*, s.name AS supplier_name, l.no AS lot_no, a.no AS asn_no
+                         FROM cartons c
+                         LEFT JOIN suppliers s ON s.id=c.supplier_id
+                         LEFT JOIN lots l ON l.id=c.lot_id
+                         LEFT JOIN asns a ON a.id=c.asn_id WHERE 1=1"""
+                args = []
+                for key, col in (("supplier_id", "c.supplier_id"), ("lot_id", "c.lot_id"),
+                                 ("asn_id", "c.asn_id"), ("status", "c.status"),
+                                 ("carton_type", "c.carton_type")):
+                    val = (qs.get(key) or [""])[0].strip()
+                    if val:
+                        sql += " AND " + col + "=?"
+                        args.append(val)
+                box = (qs.get("supplier_box_no") or [""])[0].strip()
+                if box:
+                    sql += " AND UPPER(c.supplier_box_no)=UPPER(?)"
+                    args.append(box)
+                q = (qs.get("q") or [""])[0].strip()
+                if q:
+                    sql += " AND (UPPER(c.supplier_box_no) LIKE UPPER(?) OR UPPER(c.barcode) LIKE UPPER(?))"
+                    args += ["%" + q + "%", "%" + q + "%"]
+                sql += " ORDER BY c.id DESC LIMIT 500"
+                out = []
+                for r in conn.execute(sql, args):
+                    d = dict(r)
+                    d["items"] = self._v4_carton_items(conn, d["id"])
+                    out.append(d)
+                return self.send_json({"ok": True, "data": out}) or True
+
+            m = re.match(r"^/api/wms/v4/cartons/(\d+)$", path)
+            if m:
+                d = self._v4_carton_row(conn, int(m.group(1)))
+                if not d:
+                    return self.send_json({"ok": False, "error": "Carton not found."}, 404)
+                return self.send_json({"ok": True, "data": d}) or True
+
+            # ---- order fulfillment rollup ----
+            m = re.match(r"^/api/wms/v4/orders/(\d+)/fulfillment$", path)
+            if m:
+                oid = int(m.group(1))
+                o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                if not o:
+                    return self.send_json({"ok": False, "error": "Order not found."}, 404)
+                items = []
+                tot = {"ordered": 0, "allocated": 0, "picked": 0, "shipped": 0,
+                       "remaining": 0, "short": 0}
+                for r in conn.execute("""SELECT oi.*, p.sku, p.name, p.unit
+                                          FROM order_items oi
+                                          LEFT JOIN products p ON p.id=oi.product_id
+                                          WHERE oi.order_id=? ORDER BY oi.id""", (oid,)):
+                    d = dict(r)
+                    ordered = int(d.get("qty") or 0)
+                    allocated = int(d.get("allocated_qty") or 0)
+                    picked = int(d.get("picked_qty") or 0)
+                    shipped = int(d.get("shipped_qty") or 0)
+                    remaining = int(d.get("remaining_qty") or (ordered - shipped))
+                    short = int(d.get("short_qty") or 0)
+                    d.update({"ordered": ordered, "allocated": allocated, "picked": picked,
+                              "shipped": shipped, "remaining": remaining, "short": short})
+                    for k, v in (("ordered", ordered), ("allocated", allocated), ("picked", picked),
+                                 ("shipped", shipped), ("remaining", remaining), ("short", short)):
+                        tot[k] += v
+                    items.append(d)
+                computed = "ORDERED"
+                if o["voided_at"]:
+                    computed = "VOIDED"
+                elif tot["shipped"] >= tot["ordered"] and tot["ordered"] > 0:
+                    computed = "SHIPPED"
+                elif tot["picked"] > 0:
+                    computed = "PICKED"
+                elif tot["allocated"] > 0:
+                    computed = "ALLOCATED"
+                return self.send_json({"ok": True, "data": {
+                    "order": dict(o), "items": items, "totals": tot,
+                    "computed_status": computed,
+                    "open_for_reissue": tot["remaining"] > 0 and not o["voided_at"]}}) or True
+
+            # ---- open orders for auto-match / reissue ----
+            if path == "/api/wms/v4/orders":
+                sql = """SELECT o.*, c.name AS customer_name,
+                                (SELECT COALESCE(SUM(oi.qty),0) FROM order_items oi WHERE oi.order_id=o.id) AS ordered_qty,
+                                (SELECT COALESCE(SUM(oi.shipped_qty),0) FROM order_items oi WHERE oi.order_id=o.id) AS shipped_qty,
+                                (SELECT COALESCE(SUM(oi.remaining_qty),0) FROM order_items oi WHERE oi.order_id=o.id) AS remaining_qty,
+                                (SELECT COALESCE(SUM(oi.short_qty),0) FROM order_items oi WHERE oi.order_id=o.id) AS short_qty
+                         FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
+                         WHERE COALESCE(o.voided_at,'')='' """
+                args = []
+                for key, col in (("customer_id", "o.customer_id"), ("po_no", "o.po_no"),
+                                 ("pt_no", "o.pt_no"), ("container_no", "o.container_no"),
+                                 ("control_by", "o.control_by"), ("fulfill_status", "o.fulfill_status")):
+                    val = (qs.get(key) or [""])[0].strip()
+                    if val:
+                        sql += " AND UPPER(" + col + ")=UPPER(?)"
+                        args.append(val)
+                if (qs.get("open") or [""])[0] in ("1", "true", "yes"):
+                    sql += " AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id=o.id AND COALESCE(oi.remaining_qty, oi.qty-oi.shipped_qty)>0)"
+                sql += " ORDER BY o.id DESC LIMIT 500"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            # ---- carton-level availability ledger ----
+            if path == "/api/wms/v4/availability":
+                sql = """SELECT ci.carton_id, c.supplier_box_no, c.carton_type, c.original_box_no,
+                                c.lot_id, c.supplier, c.asn_id, c.status AS carton_status,
+                                ci.product_id, p.sku, p.name, ci.color, ci.size, ci.location,
+                                ci.original_qty, ci.reserved_qty, ci.picked_qty, ci.shipped_qty,
+                                (ci.original_qty - COALESCE(ci.shipped_qty,0)) AS on_hand,
+                                COALESCE(ci.reserved_qty,0) AS allocated,
+                                COALESCE(ci.picked_qty,0) AS picked,
+                                (ci.original_qty - COALESCE(ci.shipped_qty,0) - COALESCE(ci.reserved_qty,0)) AS available
+                         FROM carton_items ci
+                         JOIN cartons c ON c.id=ci.carton_id
+                         LEFT JOIN products p ON p.id=ci.product_id
+                         WHERE 1=1"""
+                args = []
+                for key, col in (("lot_id", "ci.lot_id"), ("supplier", "c.supplier"),
+                                 ("carton_id", "ci.carton_id"), ("location", "ci.location"),
+                                 ("product_id", "ci.product_id")):
+                    val = (qs.get(key) or [""])[0].strip()
+                    if val:
+                        sql += " AND " + col + "=?"
+                        args.append(val)
+                sku = (qs.get("sku") or [""])[0].strip()
+                if sku:
+                    sql += " AND UPPER(p.sku)=UPPER(?)"
+                    args.append(sku)
+                sql += " ORDER BY c.supplier_box_no, p.sku, ci.color, ci.size LIMIT 1000"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            return False
+        finally:
+            conn.close()
+
+    def wms_v4_post(self, path):
+        if not path.startswith("/api/wms/v4/"):
+            return False
+        user = self.require_login()
+        if not user:
+            return True
+        b = self.body_json() or {}
+        conn = db()
+        try:
+            # ---- register a supplier carton ----
+            if path == "/api/wms/v4/cartons":
+                sbn = (b.get("supplier_box_no") or "").strip()
+                ctype = (b.get("carton_type") or "full").strip()
+                if ctype not in self.V4_CARTON_TYPES:
+                    return self.send_json({"ok": False, "error": "Invalid carton type."}, 400)
+                if not sbn:
+                    return self.send_json({"ok": False, "error": "Supplier box number is required."}, 400)
+                if conn.execute("SELECT 1 FROM cartons WHERE UPPER(supplier_box_no)=UPPER(?) AND COALESCE(supplier_box_no,'')<>''",
+                                 (sbn,)).fetchone():
+                    return self.send_json({"ok": False, "error": "Supplier box number already exists: " + sbn}, 409)
+                if conn.execute("SELECT 1 FROM cartons WHERE UPPER(barcode)=UPPER(?)", (sbn,)).fetchone():
+                    return self.send_json({"ok": False, "error": "Barcode already exists: " + sbn}, 409)
+
+                items = b.get("items") or []
+                if not items:
+                    return self.send_json({"ok": False, "error": "At least one carton line is required."}, 400)
+
+                supplier_id = b.get("supplier_id") or None
+                lot_id = b.get("lot_id") or None
+                asn_id = b.get("asn_id") or None
+                if asn_id and not lot_id:
+                    lr = conn.execute("SELECT id FROM lots WHERE asn_id=? ORDER BY id LIMIT 1", (asn_id,)).fetchone()
+                    if lr:
+                        lot_id = lr["id"]
+                if not supplier_id and lot_id:
+                    lr = conn.execute("SELECT supplier_id FROM lots WHERE id=?", (lot_id,)).fetchone()
+                    if lr and lr["supplier_id"]:
+                        supplier_id = lr["supplier_id"]
+
+                merged = {}
+                for it in items:
+                    qty = int(it.get("qty") or 0)
+                    if qty <= 0:
+                        continue
+                    p = self._v4_product(conn, it.get("sku"), it.get("product_id"))
+                    if not p:
+                        return self.send_json({"ok": False, "error": "Product not found: " + str(it.get("sku") or it.get("product_id"))}, 400)
+                    color = str(it.get("color") or p["color"] or "").strip()
+                    size = str(it.get("size") or p["size"] or "").strip()
+                    key = (p["id"], color, size)
+                    if key in merged:
+                        merged[key]["qty"] += qty
+                    else:
+                        merged[key] = {"product_id": p["id"], "color": color, "size": size,
+                                       "qty": qty,
+                                       "units_per_carton": int(it.get("units_per_carton") or 0),
+                                       "location": (it.get("location") or b.get("location") or "").strip(),
+                                       "asn_item_id": it.get("asn_item_id") or None}
+                if not merged:
+                    return self.send_json({"ok": False, "error": "No valid carton lines."}, 400)
+
+                total = sum(v["qty"] for v in merged.values())
+                cur = conn.execute("""INSERT INTO cartons
+                    (barcode, supplier_box_no, carton_type, remaining_qty, gw, nw, length, width, height, volume,
+                     pallet_no, asn_id, lot_id, supplier, supplier_id, status, created_by, created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (sbn, sbn, ctype, total,
+                     float(b.get("gw") or 0), float(b.get("nw") or 0),
+                     float(b.get("length") or 0), float(b.get("width") or 0), float(b.get("height") or 0),
+                     float(b.get("volume") or 0), (b.get("pallet_no") or "").strip() or None,
+                     asn_id, lot_id, (b.get("supplier") or "").strip() or None, supplier_id,
+                     "open", user.get("username") or "", now()))
+                cid = cur.lastrowid
+                for v in merged.values():
+                    conn.execute("""INSERT INTO carton_items
+                        (carton_id, product_id, lot_id, asn_item_id, location, color, size,
+                         original_qty, reserved_qty, picked_qty, shipped_qty)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        (cid, v["product_id"], lot_id, v["asn_item_id"], v["location"],
+                         v["color"], v["size"], v["qty"], 0, 0, 0))
+                conn.commit()
+                return self.send_json({"ok": True, "data": self._v4_carton_row(conn, cid)}) or True
+
+            # ---- split a carton (keeps original box number and remainder) ----
+            m = re.match(r"^/api/wms/v4/cartons/(\d+)/split$", path)
+            if m:
+                cid = int(m.group(1))
+                parent = conn.execute("SELECT * FROM cartons WHERE id=?", (cid,)).fetchone()
+                if not parent:
+                    return self.send_json({"ok": False, "error": "Carton not found."}, 404)
+                qty = int(b.get("qty") or 0)
+                if qty <= 0:
+                    return self.send_json({"ok": False, "error": "Split quantity must be greater than zero."}, 400)
+                if qty > int(parent["remaining_qty"] or 0):
+                    return self.send_json({"ok": False, "error": "Split quantity exceeds remaining carton quantity."}, 400)
+                item_id = b.get("item_id")
+                if item_id:
+                    pi = conn.execute("SELECT * FROM carton_items WHERE id=? AND carton_id=?",
+                                      (int(item_id), cid)).fetchone()
+                    if not pi:
+                        return self.send_json({"ok": False, "error": "Carton line not found."}, 404)
+                    line_remain = (pi["original_qty"] or 0) - (pi["reserved_qty"] or 0) - \
+                                  (pi["picked_qty"] or 0) - (pi["shipped_qty"] or 0)
+                    if qty > line_remain:
+                        return self.send_json({"ok": False, "error": "Split quantity exceeds line remaining."}, 400)
+                else:
+                    # split across whole carton: require a single line or use first line
+                    lines = conn.execute("SELECT * FROM carton_items WHERE carton_id=? ORDER BY id", (cid,)).fetchall()
+                    if len(lines) != 1:
+                        return self.send_json({"ok": False, "error": "Specify item_id for a multi-line carton split."}, 400)
+                    pi = lines[0]
+
+                new_box = (b.get("new_box_no") or "").strip()
+                if not new_box:
+                    n = conn.execute("SELECT COUNT(*) c FROM cartons WHERE parent_carton_id=?", (cid,)).fetchone()["c"]
+                    new_box = "%s-S%d" % (parent["supplier_box_no"] or parent["barcode"], n + 1)
+                if conn.execute("SELECT 1 FROM cartons WHERE UPPER(supplier_box_no)=UPPER(?)", (new_box,)).fetchone():
+                    return self.send_json({"ok": False, "error": "Supplier box number already exists: " + new_box}, 409)
+
+                child_cur = conn.execute("""INSERT INTO cartons
+                    (barcode, supplier_box_no, carton_type, original_box_no, parent_carton_id,
+                     remaining_qty, gw, nw, length, width, height, volume, pallet_no, asn_id, lot_id,
+                     supplier, supplier_id, status, created_by, created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (new_box, new_box, "split", parent["supplier_box_no"] or parent["barcode"], cid,
+                     qty, parent["gw"], parent["nw"], parent["length"], parent["width"], parent["height"],
+                     parent["volume"], parent["pallet_no"], parent["asn_id"], parent["lot_id"],
+                     parent["supplier"], parent["supplier_id"], "open",
+                     user.get("username") or "", now()))
+                child_id = child_cur.lastrowid
+                conn.execute("""INSERT INTO carton_items
+                    (carton_id, product_id, lot_id, asn_item_id, location, color, size,
+                     original_qty, reserved_qty, picked_qty, shipped_qty)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    (child_id, pi["product_id"], pi["lot_id"], pi["asn_item_id"],
+                     b.get("location") or pi["location"], pi["color"], pi["size"], qty, 0, 0, 0))
+                # reduce parent line and carton remainder
+                conn.execute("UPDATE carton_items SET original_qty=original_qty-? WHERE id=?", (qty, pi["id"]))
+                conn.execute("UPDATE cartons SET remaining_qty=remaining_qty-? WHERE id=?", (qty, cid))
+                conn.commit()
+                return self.send_json({"ok": True, "data": {
+                    "parent": self._v4_carton_row(conn, cid),
+                    "child": self._v4_carton_row(conn, child_id)}}) or True
+
+            return False
+        finally:
+            conn.close()
+
     def route_get(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
+        if path.startswith("/api/wms/v4/"):
+            if self.wms_v4_get(path, qs):
+                return
 
         if path == "/favicon.ico":
             icon = (
@@ -4215,6 +4556,10 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             u0 = self.current_user()
             if u0 and (u0.get("role") or "") == "finance":
                 raise BizError("finance_readonly")
+
+        if path.startswith("/api/wms/v4/"):
+            if self.wms_v4_post(path):
+                return
 
         m = re.match(r"^/api/wms/orders/(\d+)/priority$", path)
         if m:
