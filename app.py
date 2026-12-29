@@ -307,6 +307,13 @@ def migrate(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS app_meta (
         k TEXT PRIMARY KEY,
         v TEXT)""")
+    # ---- 临时库位补英文描述：英文界面里不该露出中文描述 ----
+    try:
+        conn.execute("UPDATE locations SET description_en=? WHERE code='TBD-01'"
+                     " AND (description_en IS NULL OR description_en='')",
+                     ("Temporary TBD location",))
+    except Exception:
+        pass
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(products)")]
     if "barcode" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN barcode TEXT")

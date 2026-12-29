@@ -968,7 +968,8 @@ def _commit_invoice(h, body, user):
         sup = _find_or_create_customer(conn, hd.get("supplier") or "SUPPLIER", "supplier")
         loc = body.get("location") or "TBD-01"
         if not conn.execute("SELECT 1 FROM locations WHERE code=?", (loc,)).fetchone():
-            conn.execute("INSERT INTO locations(code,description) VALUES(?,?)", (loc, "待定库位（临时）"))
+            conn.execute("INSERT INTO locations(code,description,description_en) VALUES(?,?,?)",
+                         (loc, "待定库位（临时）", "Temporary TBD location"))
         asn_no = body.get("no") or ("ASN-" + datetime.now().strftime("%y%m%d%H%M%S"))
         cur = conn.execute("""INSERT INTO asns(no,customer_id,supplier,eta,status,remark,created_by,created_at,
                                 container_no,bl_no,trade_mode,invoice_no,vessel,voyage,etd,

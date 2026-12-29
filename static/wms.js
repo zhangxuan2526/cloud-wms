@@ -704,7 +704,10 @@ const PAGES = {
       selTools: n => `<button class="btn-ghost" data-act="printLocations">🖨 打印标签 (${n})</button>`,
       cols: [
         { t: 'Location', k: 'code', render: r => `<span class="link">${esc(r.code)}</span>` },
-        { t: 'Description', k: 'descr', render: r => `${esc(r.descr || '-')}${r.descr_en ? ` <span class="sub" style="color:#94a3b8">${esc(r.descr_en)}</span>` : ''}` },
+        { t: 'Description', k: 'descr', render: r => {
+            if (localStorage.getItem('wms_lang') === 'en') return esc(r.descr_en || r.descr || '-');
+            return `${esc(r.descr || '-')}${r.descr_en ? ` <span class="sub" style="color:#94a3b8">${esc(r.descr_en)}</span>` : ''}`;
+          } },
         { t: 'SKU Count', k: 'skus', cls: 'num', render: r => num(r.skus) },
         { t: 'On Hand', k: 'qty', cls: 'num', render: r => num(r.qty) },
       ],
@@ -2181,7 +2184,7 @@ function locDialog(row) {
           <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>`
         : `<div class="f-item" style="margin-top:10px"><label>描述（中文）</label>
           <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>`}
-        <div class="f-item" style="margin-top:10px"><label>Description (EN)</label>
+        <div class="f-item" style="margin-top:10px"><label>${en ? 'Description' : 'Description (EN)'}</label>
           <input id="locDescEn" value="${edit ? esc(row.descr_en || '') : ''}" placeholder="e.g. Zone C · Row 1"></div>
         ${edit ? '' : `<div style="margin-top:16px;border-top:1px dashed var(--line);padding-top:12px">
           <div style="font-size:12.5px;color:#64748b;margin-bottom:6px">${en ? 'Add a batch (one per line: code,description)' : '一次加一批（每行一个：库位码,描述）'}</div>

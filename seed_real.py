@@ -130,7 +130,8 @@ def import_pick_ticket(conn, pt):
     cust_id = row["id"] if row else find_or_create(conn, "customers", "C-SF", cust_name, "customer")
     loc = "TBD-01"
     if not conn.execute("SELECT 1 FROM locations WHERE code=?", (loc,)).fetchone():
-        conn.execute("INSERT INTO locations(code,description) VALUES(?,?)", (loc, "待定库位（临时）"))
+        conn.execute("INSERT INTO locations(code,description,description_en) VALUES(?,?,?)",
+                     (loc, "待定库位（临时）", "Temporary TBD location"))
     total = sum(sum(l[4].values()) for l in pt["lines"])
     cur = conn.execute("""INSERT INTO orders(no,customer_id,customer_ref,status,remark,created_by,created_at,
                             dest_country,due_date,sf_po,invoice_no,vessel,voyage,etd,awb,pro_no,via,
