@@ -129,9 +129,7 @@
 
   /* ===================== MENU / ROUTES ===================== */
   function register() {
-    const inbound = MENU.find(g => g.key === 'inbound');
-    if (inbound && !inbound.items.some(i => i.k === 'v4carton'))
-      inbound.items.push({ k: 'v4carton', t: 'Supplier Cartons' });
+    // 箱级信息属于入库单本身（到货箱数/件数/板数/重量），不再单独占一个一级菜单页面。
     const outbound = MENU.find(g => g.key === 'outbound');
     if (outbound && !outbound.items.some(i => i.k === 'v4fulfill'))
       outbound.items.push({ k: 'v4fulfill', t: 'Fulfillment' });
