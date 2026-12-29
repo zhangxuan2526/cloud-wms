@@ -615,3 +615,12 @@ html[lang="en"] .f-item label i.u { display: none !important; }
 .mx-block{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px 6px;margin:0 0 12px;background:#fff}
 .mx-block .mx-title{margin-top:0}
 .mx-del{margin-left:auto;color:#b91c1c}
+
+/* 发运明细：一张出库单一块，块头单号 + 本车小计 */
+.ship-block{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px 4px;margin:0 0 12px;background:#fff}
+.ship-block-h{display:flex;align-items:center;gap:14px;margin:0 0 6px}
+.ship-block-h .mx-sub{font-weight:400}
+.ship-block-h .blk-tot{font-style:normal;font-weight:700;color:#1d4ed8}
+.ship-block-h .btn-dash{margin-left:auto}
+.ship-total{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13px}
+.ship-total b{font-size:16px;color:#1d4ed8}

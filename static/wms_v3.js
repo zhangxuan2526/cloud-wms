@@ -1483,47 +1483,70 @@
     paintShipLines();
   }
 
+  /* 发运明细按出库单分块往下排：一张单一块，块头显示单号、未发合计和「整单移除」，
+     数量输入框保持在每一行右侧，输入后块小计与整车合计一起更新 */
   function paintShipLines() {
     const box = D.getElementById('s_lines');
     if (!box) return;
     const ps = V3.sh.picks;
-    if (!ps.length) { box.innerHTML = '<div class="mx-hint">尚未添加明细。</div>'; return; }
+    if (!ps.length) { box.innerHTML = '<div class="mx-hint">尚未添加明细。先在上面选一张出库单，点「＋ 加一张出库单」。</div>'; return; }
+    const groups = [], map = {};
+    ps.forEach((p, i) => {
+      if (!map[p.order_id]) { map[p.order_id] = { id: p.order_id, no: p.order_no, rows: [] }; groups.push(map[p.order_id]); }
+      map[p.order_id].rows.push({ p, i });
+    });
     let tot = 0;
     ps.forEach(p => { tot += Number(p.qty) || 0; });
-    const orders = [];
-    ps.forEach(p => { if (!orders.some(o => o.no === p.order_no)) orders.push({ no: p.order_no, id: p.order_id }); });
-    let h = `<div class="ship-orders"><span class="added-lbl">本车已加 ${orders.length} 张出库单</span>`
-      + orders.map(o => '<span class="added-chip"><b>' + esc(o.no) + '</b>'
-          + '<i data-v3="delorder" data-id="' + esc(o.id) + '" title="把这张单从本车移除">✕</i></span>').join('')
-      + '<span class="added-tip">同车多张单一起发：在下面选另一张单点「＋ 加这张单的行」，数量逐行可改</span></div>';
-    h += `<table class="lines"><thead><tr><th>出库单</th><th>SKU</th><th>品名</th><th>色 / 码</th>
-      <th>批次 Lot</th><th class="num">未发</th><th class="num">在库</th><th class="num">本次发</th><th></th></tr></thead><tbody>`;
-    ps.forEach((p, i) => {
-      const lotSel = (p.lots && p.lots.length)
-        ? `<select class="sh-lot" data-i="${i}" style="min-width:150px">` +
-          `<option value="0">最早的批次（系统按到货日先扣）</option>` +
-          p.lots.map(l => `<option value="${l.lot_id}" ${String(l.lot_id) === String(p.lot_id) ? 'selected' : ''}>` +
-            `${esc(l.lot_no || '未分批次')} · ${esc(l.location)} · ${num(l.qty)} 件${l.supplier ? ' · ' + esc(l.supplier) : ''}` +
-            `</option>`).join('') + `</select>`
-        : '<span class="sub">无批次</span>';
-      h += `<tr><td class="mono">${esc(p.order_no)}</td><td class="mono">${esc(p.sku)}</td>
-        <td>${esc(p.name || '-')}</td><td>${esc([p.color, p.size].filter(Boolean).join(' / ') || '-')}</td>
-        <td>${lotSel}</td>
-        <td class="num">${num(p.remain)}</td><td class="num ${p.on_hand < p.qty ? 'warn' : ''}">${num(p.on_hand)}</td>
-        <td class="num"><input type="number" min="0" step="1" class="sh-qty" data-i="${i}" value="${p.qty}" style="width:96px;font-weight:600;text-align:center" title="本次发多少件，可手改"></td>
-        <td><button class="xmini" data-v3="delpick" data-i="${i}">✕</button></td></tr>`;
+    let h = '<div class="ship-orders"><span class="added-lbl">本车已加 ' + groups.length + ' 张出库单</span>'
+      + '<span class="added-tip">要再加一张：在上面下拉框选中另一张出库单，点「＋ 加一张出库单」。每行数量默认按未发填好，可手改。</span></div>';
+    groups.forEach(g => {
+      let sub = 0, remain = 0;
+      g.rows.forEach(r => { sub += Number(r.p.qty) || 0; remain += Number(r.p.remain) || 0; });
+      h += '<div class="ship-block" data-oid="' + esc(g.id) + '">'
+        + '<div class="ship-block-h"><b class="mono">' + esc(g.no) + '</b>'
+        + '<span class="mx-sub">未发 ' + num(remain) + ' 件 · 本车发 <i class="blk-tot">' + num(sub) + '</i> 件</span>'
+        + '<button class="btn-dash mini" data-v3="delorder" data-id="' + esc(g.id) + '">✕ 整单移除</button></div>'
+        + '<table class="lines"><thead><tr><th>SKU</th><th>品名</th><th>色 / 码</th>'
+        + '<th>批次 Lot</th><th class="num">未发</th><th class="num">在库</th><th class="num">本次发</th><th></th></tr></thead><tbody>';
+      g.rows.forEach(({ p, i }) => {
+        const lotSel = (p.lots && p.lots.length)
+          ? '<select class="sh-lot" data-i="' + i + '" style="min-width:150px">'
+            + '<option value="0">最早的批次（系统按到货日先扣）</option>'
+            + p.lots.map(l => '<option value="' + l.lot_id + '" ' + (String(l.lot_id) === String(p.lot_id) ? 'selected' : '') + '>'
+              + esc(l.lot_no || '未分批次') + ' · ' + esc(l.location) + ' · ' + num(l.qty) + ' 件'
+              + (l.supplier ? ' · ' + esc(l.supplier) : '') + '</option>').join('')
+            + '</select>'
+          : '<span class="sub">无批次</span>';
+        h += '<tr><td class="mono">' + esc(p.sku) + '</td>'
+          + '<td>' + esc(p.name || '-') + '</td>'
+          + '<td>' + esc([p.color, p.size].filter(Boolean).join(' / ') || '-') + '</td>'
+          + '<td>' + lotSel + '</td>'
+          + '<td class="num">' + num(p.remain) + '</td>'
+          + '<td class="num ' + (p.on_hand < p.qty ? 'warn' : '') + '">' + num(p.on_hand) + '</td>'
+          + '<td class="num"><input type="number" min="0" step="1" class="sh-qty" data-i="' + i + '" value="' + p.qty + '" style="width:96px;font-weight:600;text-align:center" title="本次发多少件，可手改"></td>'
+          + '<td><button class="xmini" data-v3="delpick" data-i="' + i + '">✕</button></td></tr>';
+      });
+      h += '</tbody></table></div>';
     });
-    h += `</tbody><tfoot><tr><td colspan="7">合计 ${ps.length} 行`
-      + ` <button class="btn-dash mini" data-v3="shfill" style="margin-left:8px">全部按未发填入</button></td>`
-      + `<td class="num" id="s_tot">${num(tot)}</td><td></td></tr></tfoot></table>`
-      + `<div class="mx-hint">批次由人工指定，默认取最早到货批次；客户指定厂号等情形在此改选。库存不足部分计入未发，不影响本张发运单确认。</div>`;
+    h += '<div class="ship-total"><span>整车合计</span><b id="s_tot">' + num(tot) + '</b> 件'
+      + '<button class="btn-dash mini" data-v3="shfill" style="margin-left:12px">全部按未发填入</button></div>'
+      + '<div class="mx-hint">批次由人工指定，默认取最早到货批次；客户指定厂号等情形在此改选。库存不足部分计入未发，不影响本张发运单确认。</div>';
     box.innerHTML = h;
     $$v('#s_lines .sh-qty').forEach(x => x.addEventListener('input', () => {
-      V3.sh.picks[Number(x.dataset.i)].qty = Math.max(0, Number(x.value) || 0);
+      const p = V3.sh.picks[Number(x.dataset.i)];
+      p.qty = Math.max(0, Number(x.value) || 0);
       let t2 = 0;
-      V3.sh.picks.forEach(p => { t2 += Number(p.qty) || 0; });
+      V3.sh.picks.forEach(q => { t2 += Number(q.qty) || 0; });
       const cell = D.getElementById('s_tot');
       if (cell) cell.textContent = num(t2);
+      const blk = x.closest('.ship-block');
+      if (blk) {
+        const oid = blk.dataset.oid;
+        let s2 = 0;
+        V3.sh.picks.forEach(q => { if (String(q.order_id) === String(oid)) s2 += Number(q.qty) || 0; });
+        const subEl = blk.querySelector('.blk-tot');
+        if (subEl) subEl.textContent = num(s2);
+      }
     }));
     $$v('#s_lines .sh-lot').forEach(x => x.addEventListener('change', () => {
       const p = V3.sh.picks[Number(x.dataset.i)];
