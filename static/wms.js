@@ -2123,6 +2123,7 @@ function beep(freq) {
 /* ================= 库位新增 / 改名 / 批量新增 ================= */
 function locDialog(row) {
   const edit = !!row;
+  const en = (localStorage.getItem('wms_lang') || 'zh') === 'en';
   const el = document.createElement('div');
   el.id = 'locDlg';
   el.className = 'dlg-mask';
@@ -2132,16 +2133,16 @@ function locDialog(row) {
         <button class="scan-x" data-act="locDlgClose" style="color:#94a3b8">✕</button></div>
       <div class="dlg-body">
         <div class="f-item"><label>库位码 Location code</label>
-          <input id="locCode" value="${edit ? esc(row.code) : ''}" placeholder="例如 C-01 / C区-3架-2层 / COLD-01"></div>
-        <div class="f-item" style="margin-top:10px"><label>描述（中文）</label>
-          <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>
+          <input id="locCode" value="${edit ? esc(row.code) : ''}" placeholder="${en ? 'e.g. C-01 · Zone C-Rack3-Level2' : '例如 C-01 / C区-3架-2层 / COLD-01'}"></div>
+        ${en ? `<div class="f-item" style="margin-top:10px;display:none"><label>描述（中文）</label>
+          <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>`
+        : `<div class="f-item" style="margin-top:10px"><label>描述（中文）</label>
+          <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>`}
         <div class="f-item" style="margin-top:10px"><label>Description (EN)</label>
           <input id="locDescEn" value="${edit ? esc(row.descr_en || '') : ''}" placeholder="e.g. Zone C · Row 1"></div>
         ${edit ? '' : `<div style="margin-top:16px;border-top:1px dashed var(--line);padding-top:12px">
-          <div style="font-size:12.5px;color:#64748b;margin-bottom:6px">一次加一批（每行一个：库位码,描述）</div>
-          <textarea id="locBatch" rows="5" style="width:100%;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:13px/1.6 ui-monospace,monospace" placeholder="C-01,C区 第1排
-C-02,C区 第2排
-D-01,D区 第1排"></textarea>
+          <div style="font-size:12.5px;color:#64748b;margin-bottom:6px">${en ? 'Add a batch (one per line: code,description)' : '一次加一批（每行一个：库位码,描述）'}</div>
+          <textarea id="locBatch" rows="5" style="width:100%;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:13px/1.6 ui-monospace,monospace" placeholder="${en ? 'C-01,Zone C Row 1\nC-02,Zone C Row 2\nD-01,Zone D Row 1' : 'C-01,C区 第1排\nC-02,C区 第2排\nD-01,D区 第1排'}"></textarea>
         </div>`}
       </div>
       <div class="dlg-foot">

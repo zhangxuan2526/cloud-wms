@@ -47,6 +47,36 @@ def now():
 
 
 # ---------------------------------------------------------------- 迁移
+_DEP_TABLES = ("spus", "asns", "orders", "batches", "loads", "returns",
+               "shipments", "vas_orders", "stock_snapshots", "product_aliases",
+               "import_profiles", "users")
+
+
+def purge_operating_company_customer(conn):
+    """历史库里若把运营主体（FAMOUS TARGET）存成了客户，启动时清掉。
+
+    没有任何单据引用 => 直接删；有引用 => 软删除（deleted_at），单据仍可口径不变地回查名字。
+    """
+    rows = conn.execute("SELECT id, IFNULL(deleted_at,'') d FROM customers WHERE UPPER(TRIM(name))=?",
+                        (OPERATING_COMPANY.upper(),)).fetchall()
+    for r in rows:
+        cid = r["id"]
+        used = False
+        for tbl in _DEP_TABLES:
+            try:
+                if conn.execute("SELECT 1 FROM %s WHERE customer_id=? LIMIT 1" % tbl, (cid,)).fetchone():
+                    used = True
+                    break
+            except Exception:
+                continue          # 表不存在或字段缺失，跳过
+        if used:
+            if not r["d"]:
+                conn.execute("UPDATE customers SET deleted_at=? WHERE id=?", (now(), cid))
+        else:
+            conn.execute("DELETE FROM product_aliases WHERE customer_id=?", (cid,))
+            conn.execute("DELETE FROM customers WHERE id=?", (cid,))
+
+
 def migrate(conn):
     def cols(t):
         return [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % t)]
@@ -56,6 +86,8 @@ def migrate(conn):
                       ("short_name", "TEXT"), ("country", "TEXT")]:
         if col not in c:
             conn.execute("ALTER TABLE customers ADD COLUMN %s %s" % (col, decl))
+
+    purge_operating_company_customer(conn)
 
     s = cols("spus")
     for col, decl in [("customer_po", "TEXT"), ("customer_style", "TEXT"), ("cut_po", "TEXT"),

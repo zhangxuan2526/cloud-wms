@@ -7942,7 +7942,9 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                         JOIN products p2 ON p2.id=st.product_id
                         JOIN spus s3 ON s3.id=p2.spu_id
                         WHERE s3.customer_id=c.id AND p2.status='active') units
-                    FROM customers c WHERE IFNULL(c.deleted_at,'')='' ORDER BY LOWER(c.name)""").fetchall()
+                    FROM customers c WHERE IFNULL(c.deleted_at,'')=''
+                      AND UPPER(TRIM(c.name))<>? ORDER BY LOWER(c.name)""",
+                    (trade.OPERATING_COMPANY,)).fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             m = re.match(r"^/api/customers/(\d+)$", path)
