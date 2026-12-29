@@ -133,6 +133,21 @@ def main():
     st, r = call("/api/wms/v4/orders?open=1")
     check("open orders list", st == 200 and isinstance(r.get("data"), list), r)
 
+    print("[10] Power BI reports")
+    expected = {
+        "order_summary": "ORDERED_QTY", "style_detail": "SKU", "box_detail": "SUPPLIER_BOX_NO",
+        "shipment_summary": "SHIPMENT_NO", "shipment_detail": "SHIPPED_QTY",
+        "inventory_lot": "AVAILABLE",
+    }
+    for name, col in expected.items():
+        st, r = call("/api/wms/v4/reports/" + name)
+        ok = st == 200 and r.get("ok") and isinstance(r.get("data"), list) and col in (r.get("columns") or [])
+        check("report %s" % name, ok, (st, r.get("error"), r.get("columns")))
+    st, r = call("/api/wms/v4/reports/order_summary?from=2000-01-01&to=2099-12-31")
+    check("report date filter", st == 200 and r.get("ok"), r.get("error"))
+    st, r = call("/api/wms/v4/reports/nope")
+    check("unknown report 404", st == 404, (st, r))
+
     print("\n%s" % ("ALL V4 CHECKS PASSED" if not FAILS else ("FAILURES: %s" % FAILS)))
     return 1 if FAILS else 0
 

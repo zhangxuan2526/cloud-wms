@@ -3899,6 +3899,142 @@ class Handler(BaseHTTPRequestHandler):
                 sql += " ORDER BY c.supplier_box_no, p.sku, ci.color, ci.size LIMIT 1000"
                 return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
 
+            # ---- Power BI aligned reports (read-only) ----
+            # Date range: ?from=YYYY-MM-DD&to=YYYY-MM-DD applied to the given column.
+            def _v4_date(col):
+                where, a = "", []
+                dfrom = (qs.get("from") or [""])[0].strip()
+                dto = (qs.get("to") or [""])[0].strip()
+                if dfrom:
+                    where += " AND " + col + " >= ?"
+                    a.append(dfrom + " 00:00:00")
+                if dto:
+                    where += " AND " + col + " <= ?"
+                    a.append(dto + " 23:59:59")
+                return where, a
+
+            rep = re.match(r"^/api/wms/v4/reports/([a-z_]+)$", path)
+            if rep:
+                name = rep.group(1)
+                reports = {
+                    "order_summary": {
+                        "columns": ["ORDER_NO", "CUSTOMER", "PO_NO", "PT_NO", "CONTAINER_NO",
+                                    "CONTROL_BY", "ORDER_DATE", "DUE_DATE", "SHIP_DATE", "STATUS",
+                                    "FULFILL_STATUS", "ORDERED_QTY", "ALLOCATED_QTY", "PICKED_QTY",
+                                    "SHIPPED_QTY", "REMAINING_QTY", "SHORT_QTY"],
+                        "sql": """SELECT o.no AS order_no, c.name AS customer, o.po_no, o.pt_no,
+                                         o.container_no, o.control_by, o.created_at AS order_date,
+                                         o.due_date, o.ship_date, o.status, o.fulfill_status,
+                                         COALESCE(SUM(oi.qty),0) AS ordered_qty,
+                                         COALESCE(SUM(oi.allocated_qty),0) AS allocated_qty,
+                                         COALESCE(SUM(oi.picked_qty),0) AS picked_qty,
+                                         COALESCE(SUM(oi.shipped_qty),0) AS shipped_qty,
+                                         COALESCE(SUM(COALESCE(oi.remaining_qty, oi.qty-oi.shipped_qty)),0) AS remaining_qty,
+                                         COALESCE(SUM(COALESCE(oi.short_qty,0)),0) AS short_qty
+                                  FROM orders o
+                                  LEFT JOIN customers c ON c.id=o.customer_id
+                                  LEFT JOIN order_items oi ON oi.order_id=o.id
+                                  WHERE COALESCE(o.voided_at,'')='' {d}
+                                  GROUP BY o.id ORDER BY o.id DESC LIMIT 5000""",
+                        "datecol": "o.created_at",
+                    },
+                    "style_detail": {
+                        "columns": ["SKU", "STYLE_NAME", "COLOR", "SIZE", "ORDERED_QTY",
+                                    "ALLOCATED_QTY", "PICKED_QTY", "SHIPPED_QTY", "REMAINING_QTY", "SHORT_QTY"],
+                        "sql": """SELECT p.sku, p.name AS style_name,
+                                         COALESCE(NULLIF(oi.want_color,''), p.color) AS color,
+                                         COALESCE(NULLIF(oi.want_size,''), p.size) AS size,
+                                         COALESCE(SUM(oi.qty),0) AS ordered_qty,
+                                         COALESCE(SUM(oi.allocated_qty),0) AS allocated_qty,
+                                         COALESCE(SUM(oi.picked_qty),0) AS picked_qty,
+                                         COALESCE(SUM(oi.shipped_qty),0) AS shipped_qty,
+                                         COALESCE(SUM(COALESCE(oi.remaining_qty, oi.qty-oi.shipped_qty)),0) AS remaining_qty,
+                                         COALESCE(SUM(COALESCE(oi.short_qty,0)),0) AS short_qty
+                                  FROM order_items oi
+                                  JOIN orders o ON o.id=oi.order_id
+                                  LEFT JOIN products p ON p.id=oi.product_id
+                                  WHERE COALESCE(o.voided_at,'')='' {d}
+                                  GROUP BY p.sku, color, size ORDER BY p.sku, color, size LIMIT 5000""",
+                        "datecol": "o.created_at",
+                    },
+                    "box_detail": {
+                        "columns": ["SUPPLIER_BOX_NO", "BARCODE", "CARTON_TYPE", "ORIGINAL_BOX_NO",
+                                    "PARENT_CARTON_ID", "SUPPLIER", "LOT_NO", "ASN_NO", "LOCATION",
+                                    "CARTON_STATUS", "QTY", "SHIPPED_QTY", "REMAINING_QTY"],
+                        "sql": """SELECT c.supplier_box_no, c.barcode, c.carton_type, c.original_box_no,
+                                         c.parent_carton_id, c.supplier, l.no AS lot_no, a.no AS asn_no,
+                                         GROUP_CONCAT(DISTINCT ci.location) AS location, c.status AS carton_status,
+                                         COALESCE(SUM(ci.original_qty),0) AS qty,
+                                         COALESCE(SUM(ci.shipped_qty),0) AS shipped_qty,
+                                         COALESCE(SUM(ci.original_qty-COALESCE(ci.shipped_qty,0)),0) AS remaining_qty
+                                  FROM cartons c
+                                  LEFT JOIN lots l ON l.id=c.lot_id
+                                  LEFT JOIN asns a ON a.id=c.asn_id
+                                  LEFT JOIN carton_items ci ON ci.carton_id=c.id
+                                  WHERE 1=1 {d}
+                                  GROUP BY c.id ORDER BY c.id DESC LIMIT 5000""",
+                        "datecol": "c.created_at",
+                    },
+                    "shipment_summary": {
+                        "columns": ["SHIPMENT_NO", "CUSTOMER", "SHIP_DATE", "CARRIER", "DOC_NO",
+                                    "CONTAINER_NO", "SEAL_NO", "STATUS", "LINE_COUNT", "CARTON_COUNT",
+                                    "TOTAL_QTY", "SHORT_QTY"],
+                        "sql": """SELECT sh.no AS shipment_no, c.name AS customer, sh.ship_date, sh.carrier,
+                                         sh.doc_no, sh.container_no, sh.seal_no, sh.status,
+                                         COUNT(si.id) AS line_count,
+                                         COUNT(DISTINCT si.carton_id) AS carton_count,
+                                         COALESCE(SUM(si.shipped_qty),0) AS total_qty,
+                                         COALESCE(sh.short_qty,0) AS short_qty
+                                  FROM shipments sh
+                                  LEFT JOIN customers c ON c.id=sh.customer_id
+                                  LEFT JOIN shipment_items si ON si.shipment_id=sh.id
+                                  WHERE COALESCE(sh.cancelled_at,'')='' {d}
+                                  GROUP BY sh.id ORDER BY sh.id DESC LIMIT 5000""",
+                        "datecol": "sh.created_at",
+                    },
+                    "shipment_detail": {
+                        "columns": ["SHIPMENT_NO", "ORDER_NO", "PO_NO", "PT_NO", "CONTAINER_NO",
+                                    "SKU", "STYLE_NAME", "COLOR", "SIZE", "SHIPPED_QTY",
+                                    "LOT_ID", "SUPPLIER", "CARTON_ID", "LOCATION"],
+                        "sql": """SELECT sh.no AS shipment_no, o.no AS order_no, si.po_no, si.pt_no,
+                                         si.container_no, p.sku, p.name AS style_name, si.color, si.size,
+                                         si.shipped_qty, si.lot_id, si.supplier, si.carton_id, si.location
+                                  FROM shipment_items si
+                                  JOIN shipments sh ON sh.id=si.shipment_id
+                                  LEFT JOIN orders o ON o.id=si.order_id
+                                  LEFT JOIN products p ON p.id=si.product_id
+                                  WHERE COALESCE(sh.cancelled_at,'')='' {d}
+                                  ORDER BY sh.id DESC, si.id LIMIT 10000""",
+                        "datecol": "sh.created_at",
+                    },
+                    "inventory_lot": {
+                        "columns": ["LOT_NO", "SUPPLIER", "ASN_NO", "SUPPLIER_BOX_NO", "BARCODE",
+                                    "SKU", "STYLE_NAME", "COLOR", "SIZE", "LOCATION",
+                                    "ON_HAND", "ALLOCATED", "PICKED", "AVAILABLE"],
+                        "sql": """SELECT l.no AS lot_no, c.supplier, a.no AS asn_no, c.supplier_box_no,
+                                         c.barcode, p.sku, p.name AS style_name, ci.color, ci.size, ci.location,
+                                         (ci.original_qty-COALESCE(ci.shipped_qty,0)) AS on_hand,
+                                         COALESCE(ci.reserved_qty,0) AS allocated,
+                                         COALESCE(ci.picked_qty,0) AS picked,
+                                         (ci.original_qty-COALESCE(ci.shipped_qty,0)-COALESCE(ci.reserved_qty,0)) AS available
+                                  FROM carton_items ci
+                                  JOIN cartons c ON c.id=ci.carton_id
+                                  LEFT JOIN lots l ON l.id=c.lot_id
+                                  LEFT JOIN asns a ON a.id=c.asn_id
+                                  LEFT JOIN products p ON p.id=ci.product_id
+                                  WHERE 1=1 {d}
+                                  ORDER BY c.supplier_box_no, p.sku, ci.color, ci.size LIMIT 10000""",
+                        "datecol": "c.created_at",
+                    },
+                }
+                if name not in reports:
+                    return self.send_json({"ok": False, "error": "Unknown report: " + name}, 404)
+                cfg = reports[name]
+                dwhere, dargs = _v4_date(cfg["datecol"])
+                rows = [dict(r) for r in conn.execute(cfg["sql"].format(d=dwhere), dargs)]
+                return self.send_json({"ok": True, "report": name, "columns": cfg["columns"],
+                                       "count": len(rows), "data": rows}) or True
+
             return False
         finally:
             conn.close()
