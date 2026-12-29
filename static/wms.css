@@ -601,3 +601,8 @@ html[lang="en"] .f-item label i.u { display: none !important; }
 .added-chip i:hover{color:#dc2626}
 .added-tip{font-size:11px;color:#94a3b8}
 .pk-line input.pkpcs-g{width:56px;padding:1px 4px;border:1px solid #d9e0ea;border-radius:5px;font-size:11.5px}
+
+/* 左下角构建时间：用来确认页面拿到的是哪一版 */
+.side-build{font-size:10.5px;color:#64748b;padding:0 14px 10px;letter-spacing:.2px}
+.side-build b{color:#94a3b8;font-weight:500}
+.side.mini .side-build{display:none}

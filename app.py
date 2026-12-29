@@ -27,6 +27,16 @@ import trade
 import db as pgdb
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def build_stamp():
+    """构建时间戳：前端页面左下角显示，用来确认浏览器拿到的是不是最新一版"""
+    try:
+        f = os.path.join(BASE_DIR, "static", "wms_v3.js")
+        return datetime.fromtimestamp(os.path.getmtime(f)).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return "-"
+
 DB_PATH = os.environ.get("WMS_DB") or os.path.join(BASE_DIR, "warehouse.db")
 os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 PORT = int(os.environ.get("PORT", 8000))
@@ -2880,7 +2890,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        # 静态文件一律不缓存：发了新版刷新就能拿到，不用教用户强刷
+        self.send_header("Cache-Control", "no-store, max-age=0")
         self.end_headers()
         self.wfile.write(data)
 
@@ -4924,7 +4935,20 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/" or path == "/index.html":
-            return self.send_file(os.path.join(BASE_DIR, "templates", "index.html"), "text/html; charset=utf-8")
+            try:
+                with open(os.path.join(BASE_DIR, "templates", "index.html"), encoding="utf-8") as f:
+                    html = f.read()
+                html = html.replace("__BUILD__", build_stamp())
+                body = html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store, max-age=0")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            except OSError:
+                return self.send_error(404, "Not Found")
 
         if path in ("/w", "/worker", "/worker.html"):
             # V3 起仓库现场不再操作任何东西，全部由办公室在电脑上完成。

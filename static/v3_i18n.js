@@ -674,6 +674,7 @@
     "① 选款": "① Select style",
     '＋ 加入此款': '＋ Add this style',
     '每箱件数': 'Pcs per carton',
+    '构建': 'Build',
     '默认 24 件一箱、各码可混装；改这里全单箱数立刻重算': 'Defaults to 24 pcs per carton, sizes mixed; change it and cartons recalculate for the whole order',
     '从本单移除这个款': 'Remove this style from the order',
     '改动会写进款档案，本单箱数立即重算': 'Changes are saved to the style record and cartons recalculate at once',
