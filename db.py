@@ -414,8 +414,8 @@ def connect():
     """取一个 Postgres 连接（池化）。"""
     if not ENABLED:
         raise RuntimeError(
-            "PostgreSQL 未配置：请设置环境变量 DATABASE_URL，"
-            "例如 postgresql://user:pass@host:5432/wms"
+            "PostgreSQL is not configured: set the DATABASE_URL environment variable, "
+            "e.g. postgresql://user:pass@host:5432/wms"
         )
     try:
         raw = _pool.get_nowait()

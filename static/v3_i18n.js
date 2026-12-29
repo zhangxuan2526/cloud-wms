@@ -197,7 +197,7 @@
       'Green: exact match; yellow: fuzzy, needs review; red: no matching item in the system',
     '精准': 'Exact', '模糊': 'Fuzzy', '客户原文': 'Customer Text',
     '匹配到': 'Matched', '依据：': 'Basis: ',
-    '款号直接命中': 'Direct SKU hit', '客户别名记忆': 'Saved customer alias',
+    '款号直接命中': 'Direct SKU hit', '款号命中': 'Style code matched', '客户别名记忆': 'Saved customer alias',
     '款号+色+码': 'Style+color+size', '品名+色+码': 'Name+color+size',
     '精确': 'Exact', '模糊候选': 'Fuzzy candidate', '（跳过）': '(skip)',
     '已对上': 'Matched',
@@ -778,6 +778,88 @@
     '普通': 'Normal'
   };
 
+  /* ---- 第三批：模板插值片段与次要提示（静态门禁补齐） ---- */
+  Object.assign(CN, {
+    '待认领': 'Pending claim', '作业中': 'In progress',
+    '系统建议': 'Suggested', '板：': 'pallets:', '箱，': 'cartons,',
+    '″，每板约': '", approx.', '箱（48 × 40 ×': 'cartons (48 × 40 ×',
+    '板：按商品主数据的箱规估算，共': 'Pallets: estimated from the master carton spec; total',
+    '箱': 'cartons', '已填': 'Filled', '行 · 共': 'lines · total',
+    '箱 · 毛重': 'ctns · gross wt.', '按商品主数据汇总': 'Aggregated from product master data',
+    '行 · 实收': 'lines · received', '板（装载高度': 'pallets (load height',
+    '1|含停用': '1|Include inactive', '编辑商品 ·': 'Edit product ·',
+    '客户资料 ·': 'Customer profile ·', '批': 'batch',
+    '编辑供应商': 'Edit vendor', '批次追溯 ·': 'Lot traceability ·',
+    '期初库存导入（老系统余额转进来）': 'Opening stock import (balance carried over from the legacy system)',
+    '请先粘贴数据': 'Please paste data first',
+    '没有解析到有效行，格式是：款号, 批次号, 库位, 数量': 'No valid rows parsed. Format: Style, Lot No., Location, Qty',
+    '已导入': 'Imported', '行': 'rows',
+    '起': 'From', '止': 'To', '全部数据': 'All data',
+    '该数据类型只有明细': 'This data type has detail rows only',
+    '已生成': 'Generated', '行）': 'rows)',
+    '生成失败：': 'Generation failed:', '未知原因': 'Unknown reason',
+    '数据量较大，仍在后台生成，可稍后在导出记录下载': 'Large dataset; generation continues in the background. Download it later from export history.',
+    '先选目标库位': 'Select a target location first',
+    '先勾选要移动的库存行': 'Select stock rows to move first',
+    '移动数量超过在库：': 'Move quantity exceeds on-hand:',
+    '没有需要移动的行（目标库位可能与原库位相同）': 'No rows to move (the target location may be identical to the source)',
+    '移动': 'Move', '行到': 'rows to', '已移动': 'Moved', '件到': 'pcs to',
+    '移库失败': 'Stock move failed',
+    '已提交生成，完成后自动下载': 'Generation submitted; it downloads automatically when complete',
+    '导出失败': 'Export failed',
+    '改款名：当前「': 'Rename style: current "',
+    '款名已改为：': 'Style renamed to:', '改名失败': 'Rename failed',
+    '改颜色：当前「': 'Change color: current "',
+    '颜色已改为：': 'Color changed to:',
+    '解析失败': 'Parse failed', '请先解析': 'Please parse first',
+    '已建入库单': 'Inbound order created', '，共': ', total',
+    '建单失败': 'Order creation failed',
+    '收货已登记': 'Receipt registered', '登记失败': 'Registration failed',
+    '已保存：': 'Saved:',
+    '要放货就得选库位': 'Select a location to put away stock',
+    '新建款要填款名': 'A style name is required for a new style',
+    '已停用：': 'Deactivated:', '已启用：': 'Activated:', '操作失败': 'Operation failed',
+    '供应商名称必填': 'Vendor name is required',
+    '供应商已更新': 'Vendor updated', '已新建供应商：': 'Vendor created:',
+    '新供应商名称（来货的厂）': 'New vendor name (shipping factory)',
+    '档案已创建并选中：': 'Profile created and selected:',
+    '系统里没有「': 'Not found in system: "',
+    '」，已打开新建款号，填好点保存即可': '". A new style is open; fill it in and save.',
+    '款名必填': 'Style name is required',
+    '已新建款号': 'Style created',
+    '，在矩阵里填数量即可': '; enter quantities in the matrix',
+    '请先在矩阵里填数量': 'Enter quantities in the matrix first',
+    '请选择客户': 'Please select a customer',
+    '实收箱数 / 毛重': 'Received cartons / gross weight',
+    '箱 ·': 'ctns ·', '入账件数': 'Booked pcs',
+    '按箱规推算': 'Estimated from carton spec', '板 ·': 'pallets ·',
+    '来货批次': 'Inbound lot', '（自动用单号）': '(defaults to document no.)',
+    '本单明细 · 确认入库': 'Order details · Confirm inbound',
+    '本单明细 · 确认出库': 'Order details · Confirm outbound',
+    '提交失败': 'Submission failed', '更新失败': 'Update failed',
+    '注意：这批货还有': 'Note: this shipment still has',
+    '项增值服务没做完': 'value-added services pending',
+    '先读取粘贴内容': 'Read the pasted content first',
+    '已生成错误报告': 'Error report generated', '生成报告失败': 'Report generation failed',
+    '批次库存': 'Lot inventory', '帮助': 'Help', '操作手册': 'User guide'
+  });
+
+  /* ---- 第四批：后端硬编码备注 / 导入表头 / 尺码单位 / 演示纯中文 ---- */
+  Object.assign(CN, {
+    '新规格建档': 'New specification created',
+    '扫码新建': 'Created by scan',
+    '厂商吊牌原码': 'Vendor tag original code',
+    '没选 ASN': 'No ASN selected',
+    '连帽卫衣': 'Hoodie',
+    '服装': 'Apparel',
+    '货号': 'Style No.', '色': 'Color', '规格': 'Spec', '码': 'Size',
+    '中': 'M', '中码': 'M', '大': 'L', '大码': 'L', '小': 'S', '小码': 'S',
+    '加大': 'XL', '特大': 'XXL', '均码': 'One Size', '均': 'One Size',
+    '条': 'pcs', '个': 'pcs', '包': 'pack', '套': 'set', '台': 'unit',
+    '箱体破损待确认': 'Carton damaged, pending confirmation',
+    '已拍照留证，客户同意按短装': 'Photos on file; customer accepts short shipment'
+  });
+
   /* ---- 第二批：列表页与抽屉的全量补齐（供应商、库位、不良品、导出、批次、移库） ---- */
   Object.assign(CN, {
     /* 供应商 */
@@ -966,7 +1048,18 @@
     [/^计费口径：[\s\S]*?结算归属月为出清日所在月份。$/,
       function () {
         return 'Billing starts on the arrival date with no free period; the storage fee is the one-time batch total entered at inbound, independent of pcs, value or storage duration. Billing ends on the day the batch is fully cleared; the settlement month is the clearance month.';
-      }]
+      }],
+    [/^匹配依据：(.*)$/, function (m) {
+      var inner = translate(m[1]);
+      return 'Match basis: ' + (inner != null ? inner : m[1]);
+    }],
+    [/^由出货单据导入（(.+)）$/, function (m) { return 'Imported from shipment order (' + m[1] + ')'; }],
+    [/^(\d+)\s*(条|个|包|套|台)$/, function (m) {
+      var u = { '条': 'pcs', '个': 'pcs', '包': 'pack', '套': 'set', '台': 'unit' }[m[2]];
+      return m[1] + ' ' + u;
+    }],
+    [/^短装\s*(\d+)\s*件[，,]\s*客户已知$/, function (m) { return 'Short ' + m[1] + ' pcs, customer notified'; }],
+    [/^外箱压破[，,]\s*少\s*(\d+)\s*件$/, function (m) { return 'Carton crushed, ' + m[1] + ' pcs short'; }]
   ];
 
   /* 前导符号（emoji / 箭头 / 全角加号 / 序号等）剥离后再查词典 */
@@ -1001,6 +1094,19 @@
         var rm = rest.match(RULES[j][0]);
         if (rm) return lm[1] + RULES[j][1](rm);
       }
+    }
+    // Bilingual business data (e.g. "基础纯棉短袖T恤 Basic Cotton Tee",
+    // "黑 Black,灰 Grey"): keep only the Latin/number portion. Pure-Chinese
+    // strings are left untouched so we never blank a value; they must be
+    // translated via the dictionary or fixed at the data source.
+    if (/[A-Za-z]/.test(flat)) {
+      var en = flat
+        .replace(/[一-鿿]+[A-Za-z0-9#]*/g, ' ')
+        .replace(/[，,、：:；;（）()【】\[\]]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^[\s\-\/]+|[\s\-\/]+$/g, '');
+      if (en && en !== flat && /[A-Za-z]/.test(en)) return en;
     }
     return null;
   }
@@ -1043,6 +1149,16 @@
       scope.querySelectorAll('[placeholder]').forEach(function (el) { translateAttr(el, 'placeholder'); });
       scope.querySelectorAll('[title]').forEach(function (el) { translateAttr(el, 'title'); });
       scope.querySelectorAll('[aria-label]').forEach(function (el) { translateAttr(el, 'aria-label'); });
+      // Bilingual data inside editable fields: translate only when the field
+      // is not focused, so typing is never interrupted.
+      scope.querySelectorAll('input, textarea').forEach(function (el) {
+        if (el === document.activeElement) return;
+        var v = el.value;
+        if (v && /[一-鿿]/.test(v)) {
+          var nv = translate(v);
+          if (nv != null && nv !== v) el.value = nv;
+        }
+      });
       if (document.title) {
         var tt = translate(document.title);
         if (tt) document.title = tt;
