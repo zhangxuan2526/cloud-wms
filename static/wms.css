@@ -633,3 +633,7 @@ html[lang="en"] .mx-sub,html[lang="en"] .mx-hint,html[lang="en"] .hd-note,html[l
 html[lang="en"] .guide *,html[lang="en"] .guide,html[lang="en"] .note-warn,html[lang="en"] .note-row,
 html[lang="en"] .added-tip,html[lang="en"] .scan-tip,html[lang="en"] .hd-lede,html[lang="en"] .en-sub,
 html[lang="en"] .toast,html[lang="en"] .step,html[lang="en"] .k-hint,html[lang="en"] .gd-tb td{text-transform:none}
+
+/* 发运复核块：装车前把每张出库单摊开确认 */
+.review-box{margin-top:10px;border-top:1px dashed #e2e8f0;padding-top:8px}
+.review-box table.wt tr.tot td{background:#f8fafc;font-weight:600}

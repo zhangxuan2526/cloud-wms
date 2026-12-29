@@ -807,6 +807,8 @@ def migrate(conn):
         ("fulfill_status", "TEXT DEFAULT 'ORDERED'"),
         ("short_qty", "INTEGER DEFAULT 0"), ("closed_at", "TEXT"),
         ("client_id", "INTEGER"), ("client_po", "TEXT"),
+        # B 组：首末发货日期分开留痕（每次发货是流水，不能互相覆盖），备货完成时间
+        ("last_ship_date", "TEXT"), ("packed_at", "TEXT"),
     ])
     # 功能4/5/6 订单行：PO/PT/柜号/供应商、剩余与短装、履约状态、占用批次/箱/库位
     _add_cols("order_items", [
@@ -1297,6 +1299,124 @@ def ean13_svg(code, module=2, height=70):
 
 
 # ---------------------------------------------------------------- 业务逻辑
+def ship_confirm(conn, s, sid, user):
+    """一张发运单实际扣库存并回写订单行：按实发算，缺货记缺口不阻断。
+    事务由本函数自己开与提交；调用方不要在外面开事务。"""
+    conn.execute("BEGIN")
+    moved, short = 0, 0
+    touched_orders = {}
+    for si in conn.execute("SELECT * FROM shipment_items WHERE shipment_id=?", (sid,)).fetchall():
+        left = int(si["qty"] or 0)
+        if left <= 0:
+            continue
+        got = 0
+        pid = _resolve_pid(conn, si["sku"], si["product_id"])
+        if not pid:
+            short += left          # 商品都认不出来，整行记缺口，不阻断
+            continue
+        # 人工点过批次就只从那一批里拿货；没点就按到货日先后（不是自动配批，只是兜底）
+        pick_lot = int(si["lot_id"]) if ("lot_id" in si.keys() and si["lot_id"]) else 0
+        if pick_lot:
+            locs = conn.execute("""SELECT location, qty FROM stock_lots
+                                    WHERE product_id=? AND lot_id=? AND qty>0
+                                    ORDER BY location""", (pid, pick_lot)).fetchall()
+        else:
+            locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 " + FIFO_SQL,
+                                (pid,)).fetchall()
+        for L in locs:
+            if left <= 0:
+                break
+            take = min(left, L["qty"])
+            move_stock(user, "outbound", si["sku"], L["location"], take, "",
+                       "Ship " + s["no"], reference_no=s["no"], channel="order",
+                       courier=s["carrier"] or "", tracking_no=s["doc_no"] or "", _conn=conn,
+                       lot_id=pick_lot or None)
+            left -= take
+            got += take
+        if left > 0:            # 库存不足只记缺口，绝不整单回滚
+            short += left
+        if got > 0:
+            # 批次分摊：把出掉的件数摊回入库批次，批次清零就停止计费
+            batch_alloc_out(conn, pid, got)
+            # 精确回写订单行：优先用 item_id，同款多行时才不会记到错行
+            row = None
+            if si["item_id"]:
+                row = conn.execute("SELECT * FROM order_items WHERE id=?",
+                                   (int(si["item_id"]),)).fetchone()
+            if row is None and si["order_id"]:
+                row = conn.execute("""SELECT * FROM order_items
+                                      WHERE order_id=? AND product_id=?
+                                      ORDER BY id LIMIT 1""",
+                                   (si["order_id"], pid)).fetchone()
+            if row:
+                # 并发保护：只有「已发 + 本次 <= 订购」才写，别人同时做单也不会超发
+                cur2 = conn.execute("""UPDATE order_items
+                                        SET shipped_qty=IFNULL(shipped_qty,0)+?
+                                      WHERE id=? AND IFNULL(shipped_qty,0)+?<=qty""",
+                                    (got, row["id"], got))
+                if cur2.rowcount == 0:
+                    raise BizError("ship_over_remain", remain=max(0, int(row["qty"] or 0)
+                                                                   - int(row["shipped_qty"] or 0)),
+                                   qty=int(row["qty"] or 0), shipped=int(row["shipped_qty"] or 0))
+            conn.execute("UPDATE shipment_items SET shipped_qty=? WHERE id=?",
+                         (got, si["id"]))
+            touched_orders[si["order_id"]] = True
+            moved += got
+    if moved <= 0:          # 一件都没出成，这张单没有意义，整单回滚让人去补货
+        raise BizError("ship_no_stock")
+    # 订单状态：全发完 shipped，否则 partial
+    for oid in [k for k in touched_orders if k]:
+        o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+        if not o:
+            continue
+        tot = conn.execute("""SELECT IFNULL(SUM(qty),0) q, IFNULL(SUM(shipped_qty),0) s
+                              FROM order_items WHERE order_id=?""", (oid,)).fetchone()
+        st = "shipped" if (tot["q"] > 0 and tot["s"] >= tot["q"]) else "partial"
+        # 首次发货日只在第一次写，之后每批只更新「最近发货日」，日期流水看发运单
+        conn.execute("""UPDATE orders SET status=?,
+                          ship_date=COALESCE(NULLIF(IFNULL(ship_date,''),''), ?),
+                          last_ship_date=?, shipped_at=? WHERE id=?""",
+                     (st, s["ship_date"], s["ship_date"], now(), oid))
+    # 短装必须落库：否则「单据已确认、库存还在」事后查不出来
+    ship_st = "partial" if short > 0 else "confirmed"
+    # 短装不阻断，但必须留一行字：否则事后只看到「已确认」，不知道少发了什么
+    note = ("短装 %d 件：库存不足，留在原出库单未发，可另建一张补发" % short) if short > 0 else ""
+    conn.execute("""UPDATE shipments SET status=?, confirmed_at=?, short_qty=?,
+                   remark=CASE WHEN ?='' THEN IFNULL(remark,'')
+                               WHEN IFNULL(remark,'')='' THEN ?
+                               ELSE IFNULL(remark,'') || '；' || ? END,
+                   track_status=COALESCE(NULLIF(track_status,''),'in_transit') WHERE id=?""",
+                 (ship_st, now(), short, note, note, note, sid))
+    # 按箱取的货：只扣本单真正发掉的数量（实发），同一款跨箱时按行先后扣，剩下的留在原箱
+    try:
+        for si in conn.execute("""SELECT order_id, product_id, IFNULL(shipped_qty,0) got
+                                    FROM shipment_items
+                                   WHERE shipment_id=? AND order_id IS NOT NULL
+                                     AND IFNULL(shipped_qty,0)>0""", (sid,)).fetchall():
+            left = int(si["got"] or 0)
+            for bp in conn.execute("""SELECT carton_id FROM order_cartons
+                                        WHERE order_id=? AND product_id=? ORDER BY id""",
+                                    (si["order_id"], si["product_id"])).fetchall():
+                if left <= 0:
+                    break
+                have = conn.execute("""SELECT IFNULL(qty,0) q FROM carton_items
+                                         WHERE carton_id=? AND product_id=?""",
+                                    (bp["carton_id"], si["product_id"])).fetchone()
+                take = min(left, int((have["q"] if have else 0) or 0))
+                if take <= 0:
+                    continue
+                conn.execute("""UPDATE carton_items SET qty = MAX(qty - ?, 0)
+                                  WHERE carton_id=? AND product_id=?""",
+                             (take, bp["carton_id"], si["product_id"]))
+                left -= take
+    except Exception:
+        pass
+    closed = batch_close_zero(conn)
+    audit(conn, user, "confirm", "shipment", sid,
+          "%s out=%d short=%d%s" % (s["no"], moved, short, " partial" if short else ""))
+    conn.execute("COMMIT")
+    return {"qty": moved, "short": short, "status": ship_st, "closed": closed}
+
 class BizError(Exception):
     """带 key 的业务异常，由 handler 按当前语言翻译"""
     def __init__(self, key, **params):
@@ -1436,6 +1556,9 @@ MSG = {
         "st_arrived": "已到达",
         "st_delayed": "延迟",
         "ship_confirmed_lock": "已确认的发运单不能改",
+        "order_packed": "出库单 {no} 已标记为已备货，等车来提",
+        "order_unpacked": "出库单 {no} 已取消备货标记",
+        "order_pack_locked": "只有待发运或已备货的单可以改备货状态",
         "mode_required": "请选择运输方式",
         "ship_date_required": "请填发运日",
         "alias_saved": "已记住「{alias}」= {sku}",
@@ -1583,6 +1706,9 @@ MSG = {
         "st_arrived": "Arrived",
         "st_delayed": "Delayed",
         "ship_confirmed_lock": "A confirmed shipment cannot be edited",
+        "order_packed": "Outbound order {no} marked as packed, waiting for pickup",
+        "order_unpacked": "Packing mark cleared on outbound order {no}",
+        "order_pack_locked": "Only orders awaiting shipment or marked packed can change packing status",
         "ship_confirmed_short": "Shipment {no} confirmed: {qty} pcs shipped; {short} pcs short and kept open — create another shipment for the rest",
         "ship_over_remain": "Only {remain} pcs remain shippable on this line (ordered {qty}, shipped {shipped}). Please reduce the quantity.",
         "ship_cancel_only_draft": "Only draft shipments can be cancelled; for a confirmed one, ship the remainder or reverse it",
@@ -6151,9 +6277,10 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                             (product_id,)).fetchone()["q"]
 
     def _order_status_map(self, st):
-        """V3 只有四态：created / partial / shipped / cancelled。老状态统一归一。"""
+        """V3 出库单五态：created（待发运）/ packed（已备货待提）/ partial（部分发出）
+        / shipped（已发完）/ cancelled（已作废）。更老的状态统一归一。"""
         return {"draft": "created", "allocated": "created", "batched": "created",
-                "picked": "created", "packed": "created", "loaded": "shipped",
+                "picked": "created", "packed": "packed", "loaded": "shipped",
                 "shipped": "shipped", "closed": "shipped", "cancelled": "cancelled"}.get(st, st)
 
     def wms_get(self, path, qs):
@@ -7494,8 +7621,12 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                      int(ln.get("lot_id") or 0)))
                 if not rows:
                     raise BizError("ship_empty")
-                cust = body.get("customer_id") or \
-                       _first(conn.execute("SELECT customer_id FROM orders WHERE id=?", (rows[0][0],)).fetchone())
+                # 一车能装多张单，可能跨客户：跨了就不给发运单硬挂一个客户，明细里按单看
+                custs = {r[0] for r in conn.execute(
+                    "SELECT DISTINCT customer_id FROM orders WHERE id IN (%s)" %
+                    ",".join(str(x[0]) for x in rows)).fetchall()}
+                cust = (custs.pop() if len(custs) == 1 else None) \
+                    if custs else (body.get("customer_id") or None)
                 conn.execute("BEGIN")
                 no = doc_no(conn, "shipments", "no", "SHP-", 4)
                 cur = conn.execute("""INSERT INTO shipments(no,customer_id,ship_date,mode,carrier,doc_no,
@@ -7514,8 +7645,27 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                     VALUES(?,?,?,?,?,?,0,?)""", (sid, oid, item_id, pid, sku, q, lot_id or None))
                 audit(conn, user, "create", "shipment", sid, no)
                 conn.execute("COMMIT")
-                return self.send_json({"ok": True, "msg": tr(self.lang(), "ship_created", no=no),
-                                       "data": {"id": sid, "no": no}}) or True
+                # 建单即确认：库存当场扣，不留草稿。发不出去就整张删掉，让人先去补货
+                try:
+                    s_row = conn.execute("SELECT * FROM shipments WHERE id=?", (sid,)).fetchone()
+                    r = ship_confirm(conn, s_row, sid, user)
+                except Exception:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                    # 一件都没发成：不留草稿，把这张空单直接删掉，让人先去补货
+                    conn.execute("DELETE FROM shipment_items WHERE shipment_id=?", (sid,))
+                    conn.execute("DELETE FROM shipments WHERE id=?", (sid,))
+                    if hasattr(conn, "commit"):
+                        conn.commit()
+                    raise
+                msg_key = "ship_confirmed_short" if r["short"] > 0 else "ship_confirmed"
+                return self.send_json({"ok": True,
+                                       "msg": tr(self.lang(), msg_key, no=no, qty=r["qty"],
+                                                 short=r["short"]),
+                                       "data": {"id": sid, "no": no, "qty": r["qty"],
+                                                "short": r["short"], "status": r["status"]}}) or True
             except Exception:
                 try:
                     conn.execute("ROLLBACK")
@@ -7535,91 +7685,8 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     raise BizError("shipment_missing")
                 if s["status"] != "draft":
                     raise BizError("ship_confirmed_lock")
-                conn.execute("BEGIN")
-                moved, short = 0, 0
-                touched_orders = {}
-                for si in conn.execute("SELECT * FROM shipment_items WHERE shipment_id=?", (sid,)).fetchall():
-                    left = int(si["qty"] or 0)
-                    if left <= 0:
-                        continue
-                    got = 0
-                    pid = _resolve_pid(conn, si["sku"], si["product_id"])
-                    if not pid:
-                        short += left          # 商品都认不出来，整行记缺口，不阻断
-                        continue
-                    # 人工点过批次就只从那一批里拿货；没点就按到货日先后（不是自动配批，只是兜底）
-                    pick_lot = int(si["lot_id"]) if ("lot_id" in si.keys() and si["lot_id"]) else 0
-                    if pick_lot:
-                        locs = conn.execute("""SELECT location, qty FROM stock_lots
-                                                WHERE product_id=? AND lot_id=? AND qty>0
-                                                ORDER BY location""", (pid, pick_lot)).fetchall()
-                    else:
-                        locs = conn.execute("SELECT location, qty FROM stock WHERE product_id=? AND qty>0 " + FIFO_SQL,
-                                            (pid,)).fetchall()
-                    for L in locs:
-                        if left <= 0:
-                            break
-                        take = min(left, L["qty"])
-                        move_stock(user, "outbound", si["sku"], L["location"], take, "",
-                                   "Ship " + s["no"], reference_no=s["no"], channel="order",
-                                   courier=s["carrier"] or "", tracking_no=s["doc_no"] or "", _conn=conn,
-                                   lot_id=pick_lot or None)
-                        left -= take
-                        got += take
-                    if left > 0:            # 库存不足只记缺口，绝不整单回滚
-                        short += left
-                    if got > 0:
-                        # 批次分摊：把出掉的件数摊回入库批次，批次清零就停止计费
-                        batch_alloc_out(conn, pid, got)
-                        # 精确回写订单行：优先用 item_id，同款多行时才不会记到错行
-                        row = None
-                        if si["item_id"]:
-                            row = conn.execute("SELECT * FROM order_items WHERE id=?",
-                                               (int(si["item_id"]),)).fetchone()
-                        if row is None and si["order_id"]:
-                            row = conn.execute("""SELECT * FROM order_items
-                                                  WHERE order_id=? AND product_id=?
-                                                  ORDER BY id LIMIT 1""",
-                                               (si["order_id"], pid)).fetchone()
-                        if row:
-                            conn.execute("UPDATE order_items SET shipped_qty=IFNULL(shipped_qty,0)+? WHERE id=?",
-                                         (got, row["id"]))
-                        conn.execute("UPDATE shipment_items SET shipped_qty=? WHERE id=?",
-                                     (got, si["id"]))
-                        touched_orders[si["order_id"]] = True
-                        moved += got
-                if moved <= 0:          # 一件都没出成，这张单没有意义，整单回滚让人去补货
-                    raise BizError("ship_no_stock")
-                # 订单状态：全发完 shipped，否则 partial
-                for oid in [k for k in touched_orders if k]:
-                    o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
-                    if not o:
-                        continue
-                    tot = conn.execute("""SELECT IFNULL(SUM(qty),0) q, IFNULL(SUM(shipped_qty),0) s
-                                          FROM order_items WHERE order_id=?""", (oid,)).fetchone()
-                    st = "shipped" if (tot["q"] > 0 and tot["s"] >= tot["q"]) else "partial"
-                    conn.execute("UPDATE orders SET status=?, ship_date=?, shipped_at=? WHERE id=?",
-                                 (st, s["ship_date"], now(), oid))
-                # 短装必须落库：否则「单据已确认、库存还在」事后查不出来
-                ship_st = "partial" if short > 0 else "confirmed"
-                conn.execute("""UPDATE shipments SET status=?, confirmed_at=?, short_qty=?,
-                               track_status=COALESCE(NULLIF(track_status,''),'in_transit') WHERE id=?""",
-                             (ship_st, now(), short, sid))
-                # 按箱取的货：把箱内数量减掉，剩下的仍留在原箱
-                try:
-                    for bp in conn.execute("""SELECT * FROM order_cartons WHERE order_id IN
-                                               (SELECT DISTINCT order_id FROM shipment_items
-                                                WHERE shipment_id=? AND order_id IS NOT NULL)""",
-                                            (sid,)).fetchall():
-                        conn.execute("""UPDATE carton_items SET qty = MAX(qty - ?, 0)
-                                        WHERE carton_id=? AND product_id=?""",
-                                     (int(bp["qty"] or 0), bp["carton_id"], bp["product_id"]))
-                except Exception:
-                    pass
-                closed = batch_close_zero(conn)
-                audit(conn, user, "confirm", "shipment", sid,
-                      "%s out=%d short=%d%s" % (s["no"], moved, short, " partial" if short else ""))
-                conn.execute("COMMIT")
+                r = ship_confirm(conn, s, sid, user)
+                moved, short, ship_st, closed = r["qty"], r["short"], r["status"], r["closed"]
                 msg_key = "ship_confirmed_short" if short > 0 else "ship_confirmed"
                 vas_open = conn.execute("""SELECT COUNT(*) c FROM vas_orders v
                         WHERE v.status IN ('pending','working') AND v.order_id IN
@@ -7704,6 +7771,40 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 conn.commit()
                 audit(conn, user, "cancel", "shipment", sid, s["no"])
                 return self.send_json({"ok": True, "msg": tr(self.lang(), "ship_cancelled", no=s["no"])}) or True
+            finally:
+                conn.close()
+
+        m = re.match(r"^/api/wms/orders/(\d+)/(pack|unpack)$", path)
+        if m:
+            # 备货标记：货拣好、打包好，等车来提。只改状态，不动库存（库存以发运确认为准）
+            user = self.require_login()
+            if not user:
+                return
+            oid, act = int(m.group(1)), m.group(2)
+            conn = db()
+            try:
+                o = conn.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+                if not o:
+                    raise BizError("order_missing")
+                # 老单据状态可能是 draft/allocated 之类，先归一成 V3 五态再判断
+                if self._order_status_map(o["status"] or "") not in ("created", "packed"):
+                    raise BizError("order_pack_locked")
+                conn.execute("BEGIN")
+                if act == "pack":
+                    conn.execute("UPDATE orders SET status='packed', packed_at=? WHERE id=?", (now(), oid))
+                else:
+                    conn.execute("UPDATE orders SET status='created', packed_at=NULL WHERE id=?", (oid,))
+                audit(conn, user, act, "order", oid, o["no"])
+                conn.execute("COMMIT")
+                return self.send_json({"ok": True, "msg": tr(self.lang(), "order_packed" if act == "pack"
+                                                             else "order_unpacked", no=o["no"]),
+                                       "data": {"id": oid, "status": "packed" if act == "pack" else "created"}}) or True
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
             finally:
                 conn.close()
 

@@ -83,7 +83,8 @@
   const inPill = s => { const x = LINE_IN[s || 'ok'] || [s, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
   const stPill = s => { const x = STATE_CN[s || 'ok'] || [s, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
   const STATUS_CN = {
-    draft: ['草稿', 'grey'], created: ['待发运', 'amber'], partial: ['部分发运', 'blue'],
+    draft: ['草稿', 'grey'], created: ['待发运', 'amber'], packed: ['已备货待提', 'violet'],
+    partial: ['部分发运', 'blue'],
     shipped: ['已发运', 'green'], confirmed: ['已确认', 'green'], cancelled: ['已取消', 'grey'],
     open: ['待入库', 'amber'], closed: ['已完成', 'green'], voided: ['已作废', 'red']
   };
@@ -1319,7 +1320,8 @@
       fText('单号 / 客户单号', 'number', '模糊搜索', 180),
       fSel('客户', 'customer', ['- 全部 -', ...cs.map(c => c.name)]),
       fSel('品牌', 'client', ['- 全部 -', ...(cls || []).map(c => c.name)]),
-      fSel('状态', 'status', ['- 全部 -', 'created|待发运', 'partial|部分发出', 'shipped|已发完', 'cancelled|已作废']),
+      fSel('状态', 'status', ['- 全部 -', 'created|待发运', 'packed|已备货待提', 'partial|部分发出',
+             'shipped|已发完', 'cancelled|已作废']),
       fDate('下单日 从', 'df'), fDate('到', 'dt'),
     ], 'order');
     h += quickBar('order');
@@ -1340,7 +1342,11 @@
         { t: '状态', k: 'status', render: r => v3Status(r.status) },
       ],
       actions: r => `<button class="btn-dash mini" data-v3="printorder" data-id="${r.id}">出库单</button>
-        ${!isRO() && (r.status === 'created' || r.status === 'partial')
+        ${!isRO() && r.status === 'created'
+          ? `<button class="btn-dash mini" data-v3="ordpack" data-id="${r.id}">备货</button>` : ''}
+        ${!isRO() && r.status === 'packed'
+          ? `<button class="btn-dash mini" data-v3="ordunpack" data-id="${r.id}">撤销备货</button>` : ''}
+        ${!isRO() && (r.status === 'created' || r.status === 'packed' || r.status === 'partial')
           ? `<button class="btn-solid mini" data-v3="shipfrom" data-id="${r.id}">发运</button>` : ''}
         <button class="chev" data-v3="orderdetail" data-id="${r.id}">›</button>`,
     });
@@ -1524,6 +1530,7 @@
       if (V3.sh.picks.some(p => p.k === k)) continue;
       V3.sh.picks.push({ k, order_id: o.id, order_no: o.no, item_id: i.id, product_id: i.product_id, sku: i.sku || i.raw_text,
         name: i.name, color: i.color, size: i.size, remain: i.remain, lot_id: 0, lot_no: '',
+        cust: o.customer || '', cli: o.client || '', cli_po: o.client_po || '', cpo: o.customer_ref || '',
         lots: await lotOptions(i.product_id, i.sku),
         // 默认直接把「未发」填上：分批发运要的就是这个数，库存不足那部分系统按未发保留、
         // 在库列标红，不能再悄悄填 0 让人以为没地方填数量
@@ -1531,6 +1538,51 @@
         on_hand: i.on_hand });
     }
     paintShipLines();
+  }
+
+  /* 发运前的复核页：把要发的每张出库单摊开，客户、品牌、本次件数、发完还剩多少，
+     人点一次「以上无误」才真正扣库存 —— 车没来也照扣，否则别人同时做单会超发 */
+  function reviewShip(ps) {
+    const by = {};
+    ps.forEach(p => {
+      const k = p.order_id;
+      const b = by[k] = by[k] || { no: p.order_no, cust: p.cust, cli: p.cli, cpo: p.cpo,
+                                   cli_po: p.cli_po, qty: 0, remain: 0, plan: 0 };
+      b.qty += Number(p.qty) || 0;
+      b.remain += Number(p.remain) || 0;
+    });
+    const list = Object.values(by);
+    const tot = list.reduce((a, b) => a + b.qty, 0);
+    const box = D.getElementById('ship_review');
+    const html = `<div class="sec-t">请核对：本次装车要发的出库单
+        <span class="mx-sub">确认后立即扣库存，之后不能再改；库存不足的部分按未发留在原单</span></div>
+      <div class="tablewrap"><table class="wt">
+        <thead><tr><th>出库单</th><th>客户 CUSTOMER</th><th>品牌 CLIENT</th><th>客户 PO#</th>
+          <th class="num">本次件数</th><th class="num">原单未发</th><th class="num">发完剩余</th></tr></thead>
+        <tbody>${list.map(b => `<tr><td class="mono">${esc(b.no || '')}</td>
+          <td>${esc(b.cust || '-')}</td><td>${esc(b.cli || '-')}</td><td>${esc(b.cpo || '-')}</td>
+          <td class="num"><b>${num(b.qty)}</b></td><td class="num">${num(b.remain)}</td>
+          <td class="num">${num(Math.max(0, b.remain - b.qty))}</td></tr>`).join('')}
+          <tr class="tot"><td colspan="4">合计 ${list.length} 张单</td>
+            <td class="num"><b>${num(tot)}</b></td><td class="num">${num(list.reduce((a, b) => a + b.remain, 0))}</td>
+            <td class="num">${num(list.reduce((a, b) => a + Math.max(0, b.remain - b.qty), 0))}</td></tr>
+        </tbody></table></div>
+      <div class="note-warn">按实发扣库存：整车货未经确认离库的，只要点了确认就算出库，避免同一款被两张单同时发出去。</div>`;
+    if (box) box.innerHTML = html; else {
+      // 复核块挂在抽屉正文末尾、页脚按钮之前
+      const d = D.createElement('div'); d.id = 'ship_review'; d.className = 'review-box';
+      const foot = D.querySelector('#drawer .foot');
+      const body = D.querySelector('#drawer .body');
+      if (foot && foot.parentNode) foot.parentNode.insertBefore(d, foot);
+      else if (body) body.appendChild(d);
+      d.innerHTML = html;
+    }
+    const btn = D.querySelector("[data-v3='submitship']");
+    if (btn) btn.textContent = '以上无误，确认发运（扣库存）';
+    V3.sh.ok = true;
+    const rv = D.getElementById('ship_review');
+    if (rv && rv.scrollIntoView) rv.scrollIntoView({ block: 'center' });
+    return false;
   }
 
   /* 发运明细按出库单分块往下排：一张单一块，块头显示单号、未发合计和「整单移除」，
@@ -1620,7 +1672,7 @@
     openDrawer, closeDrawer,
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, paintAdded, stashMatrix, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
-    drop, V3, spuOf, customers, clients, clientOpts, filterClientSelect, custLabel, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
+    drop, V3, spuOf, customers, clients, clientOpts, filterClientSelect, custLabel, reviewShip, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER, toLb, toKg,
     supOpts, suppliers, lotOptions,
   };
@@ -3755,9 +3807,28 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       (V3.sh.picks || []).forEach(p => { p.qty = Number(p.remain) || 0; });
       U.paintShipLines();
     },
+    ordpack: async (el) => {
+      const id = el.dataset.id;
+      try {
+        const r = await api('/api/wms/orders/' + id + '/pack', { method: 'POST', body: {} });
+        toast(r.msg || '已标备货');
+        U.drop('orders'); openPage('order', true);
+      } catch (e) { toast(e.message || '操作失败', 'err'); }
+    },
+    ordunpack: async (el) => {
+      const id = el.dataset.id;
+      try {
+        const r = await api('/api/wms/orders/' + id + '/unpack', { method: 'POST', body: {} });
+        toast(r.msg || '已撤销备货');
+        U.drop('orders'); openPage('order', true);
+      } catch (e) { toast(e.message || '操作失败', 'err'); }
+    },
+
     submitship: async () => {
       const ps = (V3.sh.picks || []).filter(p => Number(p.qty) > 0);
       if (!ps.length) return toast('请选择需要发运的明细', 'err');
+      // 第一步：先复核，把每张出库单的客户、品牌、本次件数与发完剩余摆出来
+      if (!V3.sh.ok) return U.reviewShip(ps);
       const byOrder = {};
       ps.forEach(p => {
         byOrder[p.order_id] = byOrder[p.order_id] || { order_id: p.order_id, items: [] };
@@ -3771,9 +3842,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           flight_no: gv('s_flight'), plate_no: gv('s_plate'), dest: gv('s_dest'), remark: gv('s_rm'),
           orders: Object.values(byOrder),
         } });
-        const sid = (r.data && r.data.id) || r.id;
-        if (sid) await api('/api/wms/shipments/' + sid + '/confirm', { method: 'POST', body: {} });
-        toast('已发运：' + ((r.data && r.data.no) || ''));
+        toast(r.msg || ('已发运：' + ((r.data && r.data.no) || '')));
+        V3.sh.ok = false;
         closeDrawer(); U.drop(); openPage('order');
       } catch (e) { toast(e.message, 'err'); }
     },
