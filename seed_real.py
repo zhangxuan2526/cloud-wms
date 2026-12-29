@@ -14,10 +14,18 @@ os.chdir(HERE)
 import trade
 from app import db as _db, now, migrate, init_db
 
-XLSX = [
-    "/tmp/real_docs/ESSF26137 INVOICE AND PACKING LIST-116CTNS.xlsx",
-    "/tmp/real_docs/ESSF26166 INVOICE AND PACKING LIST-170CTNS.xlsx",
+HERE0 = os.path.dirname(os.path.abspath(__file__))
+_XLSX_NAMES = [
+    "ESSF26137-116CTNS.xlsx", "ESSF26166-170CTNS.xlsx",
 ]
+XLSX = []
+for _n in _XLSX_NAMES:
+    for _p in (os.path.join(HERE0, "data", "packing", _n),
+               os.path.join("/tmp/real_docs", _n.replace("-116CTNS", " INVOICE AND PACKING LIST-116CTNS")
+                            .replace("-170CTNS", " INVOICE AND PACKING LIST-170CTNS"))):
+        if os.path.exists(_p):
+            XLSX.append(_p)
+            break
 
 USER = {"username": "admin", "role": "admin", "user_id": 1}
 
@@ -47,6 +55,10 @@ def reset(conn):
 
 def import_invoice(conn, path, location="TBD-01"):
     parsed = trade.parse_packing_xlsx(open(path, "rb").read())
+    _no = "ASN-" + ((parsed["header"] or {}).get("invoice_no") or "")
+    if _no and _no != "ASN-" and conn.execute("SELECT 1 FROM asns WHERE no=?", (_no,)).fetchone():
+        print("入库单已存在，跳过:", _no)
+        return parsed
     hd = parsed["header"]
     hd["customer"] = "STITCH FUSION APPAREL GROUP"
     hd["supplier"] = "IT'S FASHION"
@@ -108,6 +120,8 @@ def find_or_create(conn, table, code, name, extra=None):
 
 
 def import_pick_ticket(conn, pt):
+    if conn.execute("SELECT 1 FROM orders WHERE no=?", (pt["no"],)).fetchone():
+        return (None, 0)
     # The 3PL client / inventory owner is STITCH FUSION (same party as the inbound
     # invoice). FAMOUS TARGET is the warehouse operator and must NOT be a customer.
     # CATO CORPORATION is the Mark-For consignee / ship-to, stored separately below.
@@ -167,7 +181,10 @@ def main():
             import_invoice(conn, p)
         for pt in PT:
             oid, q = import_pick_ticket(conn, pt)
-            print("出库单", pt["no"], "id", oid, "件数", q)
+            if oid:
+                print("出库单", pt["no"], "id", oid, "件数", q)
+            else:
+                print("出库单已存在，跳过:", pt["no"])
         # 板数落库
         for row in conn.execute("SELECT id FROM orders").fetchall():
             st = trade.order_pallet_stats(conn, row["id"], 80, "style")

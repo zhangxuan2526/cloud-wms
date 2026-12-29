@@ -329,17 +329,39 @@
     vars.forEach(x => { bySku[x.sku] = x; });
     let ctn = 0, first = null, gwKg = 0;
     const lines = [], miss = [];
+    // Packing List 口径：一箱装的是同一款同一色里各个码混装（4/8/8/4 = 24 件/箱），
+    // 所以箱数按「款 + 色」把各码件数加起来再除以 PCS/CTN，不能一个码一个码各算一箱
+    const groups = {};
+    const order = [];
     (ps || []).forEach(p => {
       const qty = Number(p.qty) || 0;
       if (qty <= 0) return;
       const v = bySku[p.sku] || {};
+      const sku = String(p.sku || '');
+      const key = (v.spu || sku.replace(/-[^-]+$/, '')) + '|' + (v.color || p.color || '');
+      if (!groups[key]) {
+        groups[key] = { label: (v.spu || sku) + (v.color ? ' / ' + v.color : ''), qty: 0, v: v, skus: [] };
+        order.push(key);
+      }
+      groups[key].qty += qty;
+      groups[key].skus.push(p.sku);
+    });
+    order.forEach(k => {
+      const gp = groups[k];
+      const v = gp.v || {};
       const pcs = Number(v.pcs_per_ctn || 0);
-      if (!pcs) { miss.push({ sku: p.sku, id: v.id, qty: qty }); return; }
-      const c = Math.ceil(qty / pcs);
+      if (!pcs) {
+        gp.skus.forEach(sk => {
+          const vv = bySku[sk] || {};
+          miss.push({ sku: sk, id: vv.id, qty: Number((ps || []).find(x => x.sku === sk).qty) || 0 });
+        });
+        return;
+      }
+      const c = Math.ceil(gp.qty / pcs);
       ctn += c;
       if (v.ctn_gw) gwKg += c * Number(v.ctn_gw);
       if (!first && v.ctn_l && v.ctn_w && v.ctn_h) first = v;
-      lines.push(p.sku + '：' + num(qty) + ' 件 ÷ ' + num(pcs) + ' 件/箱 = ' + c + ' 箱');
+      lines.push(gp.label + '：' + num(gp.qty) + ' 件 ÷ ' + num(pcs) + ' 件/箱 = ' + c + ' 箱');
     });
     if (ctnEl.dataset.auto !== '0' && ctn) ctnEl.value = ctn;
     if (hint) {
@@ -354,7 +376,13 @@
         + '<input id="pkpcs_' + m.id + '" type="number" min="1" step="1" placeholder="每箱件数" '
         + 'style="width:88px;padding:1px 4px"> '
         + '<button class="btn-dash mini" data-v3="savepcs" data-id="' + m.id + '" data-sku="' + esc(m.sku) + '">填入箱规</button></div>').join('');
-      brk.innerHTML = rowsHtml + missHtml;
+      // 有的款没填单箱毛重时，毛重只能按有箱规的款算，明说一句免得对不上
+      const gwMiss = order.filter(k => {
+        const v = groups[k].v || {};
+        return Number(v.pcs_per_ctn || 0) > 0 && !(Number(v.ctn_gw || 0) > 0);
+      }).length;
+      const gwNote = gwMiss ? '<div style="color:#b45309">有 ' + gwMiss + ' 个款没填单箱毛重，毛重只按有箱规的款合计</div>' : '';
+      brk.innerHTML = rowsHtml + missHtml + gwNote;
     }
     // 外箱尺寸：款档案是厘米，界面统一按英寸
     const dim = (id, v) => {

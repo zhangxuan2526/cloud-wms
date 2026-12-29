@@ -75,6 +75,16 @@ finally:
     conn.close()
 PY
 
+echo "== 5.45/6 按 Packing List 补箱规（PCS/CTN、外箱尺寸、单箱毛重）=="
+if [ -d "$APP_DIR/data/packing" ]; then
+  .venv/bin/python "$APP_DIR/scripts/apply_packing_lists.py" || echo "补箱规跳过（不影响更新）"
+fi
+
+if [ "${WMS_SEED_REAL:-0}" = "1" ]; then
+  echo "== 5.46/6 导入真实单据（WMS_SEED_REAL=1，已存在的单据会自动跳过）=="
+  .venv/bin/python "$APP_DIR/seed_real.py" || echo "导入跳过"
+fi
+
 if [ "${WMS_EN_CLEANUP:-0}" = "1" ]; then
   echo "== 5.4/6 演示数据英文化（WMS_EN_CLEANUP=1）=="
   .venv/bin/python "$APP_DIR/en_data_cleanup.py" --dry-run || true
