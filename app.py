@@ -698,6 +698,85 @@ def migrate(conn):
     for col, decl in [("item_id", "INTEGER"), ("shipped_qty", "INTEGER DEFAULT 0")]:
         if col not in si_c:
             conn.execute("ALTER TABLE shipment_items ADD COLUMN %s %s" % (col, decl))
+
+    # ================= V4 数据底座：箱级库存 / 履约 / 跨单发运 / 增值服务 =================
+    # 仅做加法：新增列与索引，不修改、不删除既有列，旧数据与旧接口行为不变。
+    def _add_cols(table, cols):
+        have = _cols(table)
+        for name, decl in cols:
+            if name not in have:
+                conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+
+    # 功能2 矩阵入库：实际色/码、每箱件数、箱数、重量体积板数与外箱尺寸
+    _add_cols("asn_items", [
+        ("color", "TEXT"), ("size", "TEXT"),
+        ("units_per_carton", "INTEGER DEFAULT 0"),
+        ("carton_count", "INTEGER DEFAULT 0"),
+        ("gw", "REAL DEFAULT 0"), ("nw", "REAL DEFAULT 0"),
+        ("volume", "REAL DEFAULT 0"), ("pallets", "REAL DEFAULT 0"),
+        ("dim_l", "REAL DEFAULT 0"), ("dim_w", "REAL DEFAULT 0"), ("dim_h", "REAL DEFAULT 0"),
+    ])
+    # 功能3 供应商箱号主表：全局唯一箱号、箱型、原箱号/父箱、剩余量、重量尺寸、批次/库位
+    _add_cols("cartons", [
+        ("supplier_box_no", "TEXT"),
+        ("carton_type", "TEXT DEFAULT 'full'"),   # full / original / split / loose / mixed
+        ("original_box_no", "TEXT"),
+        ("parent_carton_id", "INTEGER"),
+        ("remaining_qty", "INTEGER DEFAULT 0"),
+        ("gw", "REAL DEFAULT 0"), ("nw", "REAL DEFAULT 0"),
+        ("length", "REAL DEFAULT 0"), ("width", "REAL DEFAULT 0"), ("height", "REAL DEFAULT 0"),
+        ("volume", "REAL DEFAULT 0"), ("pallet_no", "TEXT"),
+        ("asn_id", "INTEGER"), ("lot_id", "INTEGER DEFAULT 0"),
+        ("supplier", "TEXT"), ("status", "TEXT DEFAULT 'open'"),
+        ("created_by", "TEXT"),
+    ])
+    # 功能3 箱内明细：批次/入库行/库位/色码、原始量与预留/拣货/发运量（拆箱留痕）
+    _add_cols("carton_items", [
+        ("lot_id", "INTEGER DEFAULT 0"), ("asn_item_id", "INTEGER"),
+        ("location", "TEXT"), ("color", "TEXT"), ("size", "TEXT"),
+        ("original_qty", "INTEGER DEFAULT 0"),
+        ("reserved_qty", "INTEGER DEFAULT 0"),
+        ("picked_qty", "INTEGER DEFAULT 0"),
+        ("shipped_qty", "INTEGER DEFAULT 0"),
+    ])
+    # 功能4/5 订单：客户 PO、PT#（可改、尽量保留）、CONTROL# 负责人、柜号、履约状态与短装
+    _add_cols("orders", [
+        ("po_no", "TEXT"), ("pt_no", "TEXT"), ("control_by", "TEXT"),
+        ("container_no", "TEXT"),
+        ("fulfill_status", "TEXT DEFAULT 'ORDERED'"),
+        ("short_qty", "INTEGER DEFAULT 0"), ("closed_at", "TEXT"),
+    ])
+    # 功能4/5/6 订单行：PO/PT/柜号/供应商、剩余与短装、履约状态、占用批次/箱/库位
+    _add_cols("order_items", [
+        ("po_no", "TEXT"), ("pt_no", "TEXT"), ("container_no", "TEXT"), ("supplier", "TEXT"),
+        ("remaining_qty", "INTEGER DEFAULT 0"), ("short_qty", "INTEGER DEFAULT 0"),
+        ("fulfill_status", "TEXT DEFAULT 'ORDERED'"),
+        ("lot_id", "INTEGER DEFAULT 0"), ("carton_id", "INTEGER"), ("location", "TEXT"),
+        ("closed_at", "TEXT"),
+    ])
+    # 功能4/6 发运行：跨供应商/批次/箱/库位/PO/PT/柜号的逐行归属
+    _add_cols("shipment_items", [
+        ("lot_id", "INTEGER DEFAULT 0"), ("supplier", "TEXT"),
+        ("carton_id", "INTEGER"), ("location", "TEXT"),
+        ("po_no", "TEXT"), ("pt_no", "TEXT"), ("container_no", "TEXT"),
+        ("color", "TEXT"), ("size", "TEXT"),
+    ])
+    # 功能7 增值服务：服务代码 + 箱/发运/订单行/批次/色码的强关联
+    _add_cols("vas_orders", [
+        ("service_code", "TEXT"), ("carton_id", "INTEGER"),
+        ("shipment_id", "INTEGER"), ("shipment_item_id", "INTEGER"),
+        ("order_item_id", "INTEGER"), ("lot_id", "INTEGER DEFAULT 0"),
+        ("color", "TEXT"), ("size", "TEXT"),
+    ])
+    # 供应商箱号全局唯一（仅对非空值生效，兼容历史无箱号数据）
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_cartons_supplier_box "
+                 "ON cartons(supplier_box_no) WHERE supplier_box_no IS NOT NULL AND supplier_box_no <> ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_carton_items_lot ON carton_items(lot_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_carton_items_carton ON carton_items(carton_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_order_items_fulfill ON order_items(fulfill_status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_pt ON shipment_items(pt_no)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_container ON shipment_items(container_no)")
+
     # 客户商品别名：客户的写法 -> 系统 SKU。只记「人工确认过」的，系统自己从不推断。
     conn.execute("""CREATE TABLE IF NOT EXISTS product_aliases (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
