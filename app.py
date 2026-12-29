@@ -3962,6 +3962,11 @@ class Handler(BaseHTTPRequestHandler):
                     if val:
                         sql += " AND " + col + "=?"
                         args.append(val)
+                for key, col in (("color", "ci.color"), ("size", "ci.size")):
+                    val = (qs.get(key) or [""])[0].strip()
+                    if val:
+                        sql += " AND UPPER(COALESCE(" + col + ",''))=UPPER(?)"
+                        args.append(val)
                 sku = (qs.get("sku") or [""])[0].strip()
                 if sku:
                     sql += " AND UPPER(p.sku)=UPPER(?)"
