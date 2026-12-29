@@ -95,7 +95,15 @@
     if (!st.spu) { box.innerHTML = '<div class="mx-hint">请先输入款号，再载入款式</div>'; return; }
     const vars = st.spu.variants || [];
     const colors = [];
-    vars.forEach(v => { const c = v.color || '-'; if (!colors.includes(c)) colors.push(c); });
+    vars.forEach(v => {
+      const c = v.color || '-';
+      // 出库时把「只有一个尺码 - 、而且没库存」的占位色藏掉（历史导入留下的空壳 SKU）
+      if (mode === 'out' && !(v.size)) {
+        const onlyOne = vars.filter(x => (x.color || '-') === c).length === 1;
+        if (onlyOne && !Number(v.total_qty || 0)) return;
+      }
+      if (!colors.includes(c)) colors.push(c);
+    });
     colors.sort((a, b) => String(a).localeCompare(String(b)));
     const sizes = Array.from(new Set(vars.map(v => v.size || '-'))).sort((a, b) => sizeRank(a) - sizeRank(b) || String(a).localeCompare(String(b)));
     const find = (c, s) => vars.find(v => (v.color || '-') === c && (v.size || '-') === s);
@@ -348,39 +356,28 @@
       groups[key].qty += qty;
       groups[key].skus.push(p.sku);
     });
+    // 每箱件数：全单一个口径，默认 24 件（各码混装），现场可改
+    const pcsEl = D.getElementById('v3_pk_pcs');
+    const PCS = Math.max(1, Number(pcsEl && pcsEl.value) || 24);
     order.forEach(k => {
       const gp = groups[k];
       const v = gp.v || {};
-      const pcs = Number(v.pcs_per_ctn || 0);
-      if (!pcs) {
-        gp.skus.forEach(sk => {
-          const vv = bySku[sk] || {};
-          miss.push({ sku: sk, id: vv.id, qty: Number((ps || []).find(x => x.sku === sk).qty) || 0 });
-        });
-        return;
-      }
-      const c = Math.ceil(gp.qty / pcs);
+      const c = Math.ceil(gp.qty / PCS);
       ctn += c;
-      if (v.ctn_gw) gwKg += c * Number(v.ctn_gw);
+      const unitGw = Number(v.ctn_gw || 0);
+      if (unitGw) gwKg += c * unitGw;
       if (!first && v.ctn_l && v.ctn_w && v.ctn_h) first = v;
-      lines.push({ label: gp.label, qty: gp.qty, pcs: pcs, c: c,
-                   ids: gp.skus.map(sk => (bySku[sk] || {}).id).filter(Boolean),
-                   skus: gp.skus.slice() });
+      lines.push({ label: gp.label, qty: gp.qty, pcs: PCS, c: c, skus: gp.skus.slice() });
     });
     if (ctnEl.dataset.auto !== '0' && ctn) ctnEl.value = ctn;
     if (hint) {
       hint.textContent = ctn
-        ? '按 Packing List 口径自动算出 ' + ctn + ' 箱，可手改'
-        : '款档案还没填单箱件数（PCS/CTN），箱数请按实际填';
+        ? '按「件数 ÷ 每箱件数」向上取整、各款相加：共 ' + ctn + ' 箱，可手改'
+        : '填入数量后按每箱件数自动算箱数，也可直接填实际箱数';
     }
     if (brk) {
-      // 每款色的「单箱件数」就地可改：改完直接写进款档案，箱数立刻重算
-      const rowsHtml = lines.map((t, i) => '<div class="pk-line">' + esc(t.label) + '：'
-        + num(t.qty) + ' 件 ÷ '
-        + '<input class="pkpcs-g" type="number" min="1" step="1" value="' + t.pcs + '"'
-        + ' data-i="' + i + '" data-ids="' + t.ids.join(',') + '"'
-        + ' data-skus="' + esc(t.skus.join(',')) + '" title="改动会写进款档案，本单箱数立即重算">'
-        + ' 件/箱 = ' + t.c + ' 箱</div>').join('');
+      const rowsHtml = lines.map(t => '<div class="pk-line">' + esc(t.label) + '：'
+        + num(t.qty) + ' 件 ÷ ' + num(t.pcs) + ' 件/箱 = ' + t.c + ' 箱</div>').join('');
       const missHtml = miss.map(m => '<div style="color:#b45309">' + esc(m.sku) + '：'
         + num(m.qty) + ' 件，款档案没有 PCS/CTN —— '
         + '<input id="pkpcs_' + m.id + '" type="number" min="1" step="1" placeholder="每箱件数" '
@@ -393,23 +390,6 @@
       }).length;
       const gwNote = gwMiss ? '<div style="color:#b45309">有 ' + gwMiss + ' 个款没填单箱毛重，毛重只按有箱规的款合计</div>' : '';
       brk.innerHTML = rowsHtml + missHtml + gwNote;
-      $$v('#v3_pk_break .pkpcs-g').forEach(inp => {
-        inp.addEventListener('change', async () => {
-          const n = Number(inp.value) || 0;
-          if (!n) { return mxSum(); }
-          const ids = (inp.dataset.ids || '').split(',').filter(Boolean);
-          const skus = (inp.dataset.skus || '').split(',').filter(Boolean);
-          try {
-            for (const id of ids) await api('/api/products/' + id, { method: 'PUT', body: { pcs_per_ctn: n } });
-          } catch (e) { return toast(e.message || '保存失败', 'err'); }
-          // 内存里的箱规也改掉，避免又拉一次接口
-          ((V3.b.items) || []).forEach(x => { if (skus.indexOf(x.sku) >= 0) x.pcs_per_ctn = n; });
-          (((V3.b.spu || {}).variants) || []).forEach(x => { if (skus.indexOf(x.sku) >= 0) x.pcs_per_ctn = n; });
-          if (window.V3UI && typeof V3UI.drop === 'function') V3UI.drop('items');
-          toast('已把 ' + n + ' 件/箱写进款档案，箱数已重算');
-          mxSum();
-        });
-      });
     }
     // 外箱尺寸：款档案是厘米，界面统一按英寸
     const dim = (id, v) => {
@@ -601,11 +581,14 @@
     const bySku = {};
     (st.items || []).forEach(i => { if (i && i.sku) bySku[i.sku] = i; });
     const map = {}, order = [];
+    // 先占位本单载入过的款（数量可能还是 0），再合并明细里的款
+    (st.loaded || []).forEach(code => { if (code && !map[code]) { map[code] = { code: code, qty: 0, skus: [] }; order.push(code); } });
     (st.rows || []).forEach(r => {
       if (!r || !r.sku) return;
       const it = bySku[r.sku] || {};
       const code = it.spu || String(r.sku).replace(/-[^-]+$/, '');
       if (!map[code]) { map[code] = { code: code, qty: 0, skus: [] }; order.push(code); }
+      if (!(st.loaded || []).includes(code)) { st.loaded = st.loaded || []; st.loaded.push(code); }
       map[code].qty += Number(r.qty) || 0;
       map[code].skus.push(r.sku);
     });
@@ -693,7 +676,7 @@
   /* ---------- 三张单的抽屉 ---------- */
   async function openBuilder(mode, keepHdr) {
     const hdr = keepHdr || {};
-    V3.b = { mode, rows: (keepHdr && keepHdr.__rows) || [], spu: null, hdr };
+    V3.b = { mode, rows: (keepHdr && keepHdr.__rows) || [], spu: null, hdr, loaded: [] };
     if (V3.b.hdr.__rows) delete V3.b.hdr.__rows;
     return drawBuilder();
   }
@@ -822,8 +805,11 @@
       ${mode === 'out' ? `
       <div class="sec-t">③ 待发件量 <span class="mx-sub">按现场称量填写：箱数、外箱尺寸（英寸）、毛重（磅）；体积与板数自动推算</span></div>
       <div class="f2">
+        <div class="field"><span>每箱件数 <i class="u no-i18n">Pcs per carton</i></span>
+          <input id="v3_pk_pcs" type="number" min="1" step="1" value="24">
+          <div class="mx-sub">默认 24 件一箱、各码可混装；改这里全单箱数立刻重算</div></div>
         <div class="field"><span>箱数 <i class="u no-i18n">Cartons</i></span>
-          <input id="v3_pk_ctn" type="number" min="0" placeholder="按件数 ÷ 单箱件数自动算，可手改">
+          <input id="v3_pk_ctn" type="number" min="0" placeholder="按件数 ÷ 每箱件数自动算，可手改">
           <div class="mx-sub" id="v3_pk_ctn_hint">按件数 ÷ 单箱件数自动推算，仅供参考，可手改</div>
           <div class="mx-sub" id="v3_pk_break" style="margin-top:4px"></div></div>
         <div class="field"><span>毛重 <i class="u no-i18n">Gross wt · lbs</i></span>
@@ -874,6 +860,10 @@
     const pkCbm = D.getElementById('v3_pk_cbm'), pkPal = D.getElementById('v3_pal');
     if (pkCbm) {
       pkCbm.addEventListener('input', () => { pkCbm.dataset.auto = '0'; });
+      ['v3_pk_pcs'].forEach(id => {
+        const el = D.getElementById(id);
+        if (el) el.addEventListener('input', () => { if (typeof mxSum === 'function') mxSum(); });
+      });
       ['v3_pk_ctn', 'v3_pk_gw', 'v3_pk_l', 'v3_pk_w', 'v3_pk_h'].forEach(id => {
         const el = D.getElementById(id);
         if (el) el.addEventListener('input', () => { el.dataset.auto = '0'; });
@@ -3140,6 +3130,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         const sp = it.spu || String(r.sku || '').replace(/-[^-]+$/, '');
         return String(sp).toUpperCase() !== code;
       });
+      st.loaded = (st.loaded || []).filter(c => String(c).toUpperCase() !== code);
       if (st.spu && String(st.spu.code || '').toUpperCase() === code) {
         // 当前矩阵就是这个款：清格子但保留款式，方便重新填
         $$v('#v3mx .mx-in').forEach(i => { i.value = ''; });
@@ -3173,6 +3164,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         return toast('「' + (spu.code || spu.name) + '」没有可用库存，不能出库', 'err');
       }
       if (V3.b.spu) U.stashMatrix(V3.b);   // 换款前先把当前款式的数量落进明细
+      V3.b.loaded = V3.b.loaded || [];
+      if (spu.code && !V3.b.loaded.some(c => String(c).toUpperCase() === String(spu.code).toUpperCase())) V3.b.loaded.push(spu.code);
       V3.b.spu = spu;
       U.paintMatrix(V3.b.mode);
       U.paintLines();
