@@ -1535,10 +1535,10 @@ MSG = {
         "sku_exists": "SKU {sku} already exists",
         "barcode_exists": "Barcode {code} is already bound to another product",
         "barcode_digits": "This looks like a retail barcode ({code}). Bind it to a SKU in Products first",
-        "location_dup": "Location {codes} already exists",
-        "location_mix_conflict": "Location {code} already holds {n} stock line(s) of the same SKU; renaming would merge them. Move the goods or pick another code.",
-        "location_not_found": "Location {code} not found",
-        "location_in_use": "Location {code} still holds {qty} pcs — move the stock before deleting",
+        "location_dup": "Lot {codes} already exists",
+        "location_mix_conflict": "Lot {code} already holds {n} stock line(s) of the same SKU; renaming would merge them. Move the goods or pick another code.",
+        "location_not_found": "Lot {code} not found",
+        "location_in_use": "Lot {code} still holds {qty} pcs — move the stock before deleting",
         "location_last": "Keep at least one location",
         "product_added": "Product {sku} has been added",
         "product_absent": "Product not found",
@@ -2495,17 +2495,17 @@ EXPORT_HEADERS = {
                "Destination", "Incoterm", "Customs"],
     "asn": ["ASN", "Customer", "Supplier", "ETA", "Status", "Expected", "Received",
             "Container", "B/L", "Trade mode", "Origin", "POL"],
-    "qc": ["QC #", "ASN id", "SKU", "Checked", "Pass", "Fail", "Defect", "Location", "Inspector",
+    "qc": ["QC #", "ASN id", "SKU", "Checked", "Pass", "Fail", "Defect", "Lot", "Inspector",
            "Inspection", "AQL sample", "Disposition", "Date"],
     "defect": ["SKU", "Item", "Qty", "Defect", "Source", "Status", "Received"],
-    "variance": ["Stocktake", "SKU", "Item", "Location", "System", "Counted", "Variance", "Reason", "Counted at"],
+    "variance": ["Stocktake", "SKU", "Item", "Lot", "System", "Counted", "Variance", "Reason", "Counted at"],
     "billing": ["Batch", "Customer", "Arrived", "Cleared", "Days held", "Received pcs",
                 "Remaining pcs", "Charge USD", "State", "Note"],
-    "settlement": ["Customer", "SKUs", "Closing units", "Closing CBM", "Closing N.W.(kg)",
+    "settlement": ["Customer", "SKUs", "Closing units", "Closing CBM", "Closing N.W.(lbs)",
                    "Avg units/day", "Snapshot days", "Inbound units", "Inbound docs",
                    "Outbound units", "Outbound docs", "Adjust events"],
-    "inventory": ["SKU", "Item", "Location", "Qty"],
-    "movements": ["Time", "Type", "SKU", "Qty", "Location", "Reference"],
+    "inventory": ["SKU", "Item", "Lot", "Qty"],
+    "movements": ["Time", "Type", "SKU", "Qty", "Lot", "Reference"],
     "import_errors": ["Excel row", "Reason", "Raw text", "SKU", "Item", "Color", "Size", "Qty", "Candidates"],
 }
 
@@ -2584,7 +2584,7 @@ def _export_dataset(conn, p):
     elif kind == "settlement":
         d = settlement_data(conn, (p.get("month") or "").strip())
         rows = [[r["customer"], r["skus"], r["closing_qty"], "%.3f" % r["closing_cbm"],
-                 "%.2f" % r["closing_nw"], r["avg_qty"], r["snap_days"],
+                 "%.2f" % (float(r["closing_nw"] or 0) * 2.2046226218), r["avg_qty"], r["snap_days"],
                  r["in_qty"], r["in_docs"], r["out_qty"], r["out_docs"], r["adj_docs"]] for r in d["rows"]]
     elif kind == "inventory":
         w, _p = ["st.qty>0"], []

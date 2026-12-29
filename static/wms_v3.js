@@ -18,6 +18,10 @@
   const pad = n => String(n).padStart(2, '0');
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', 'FREE'];
+  /* 重量：库里存的是公斤（来自客户装箱单），界面一律显示磅；输入磅、保存时换回公斤 */
+  const KG2LB = 2.2046226218;
+  const toLb = v => { const x = Number(v); return x ? Math.round(x * KG2LB * 100) / 100 : 0; };
+  const toKg = v => { const x = Number(v); return x ? Math.round(x / KG2LB * 1000) / 1000 : 0; };
   const sizeRank = s => { const i = SIZE_ORDER.indexOf(String(s || '').toUpperCase()); return i < 0 ? 99 : i; };
   const money = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -357,10 +361,16 @@
     const st = palletMix(ps, hEl.value, (gEl || {}).value || 'style');
     palHint(st);
     syncPkPack(st, ps);
+    // 入库：实收箱数是现场数的，只在下面给一行混装参考（24 件/箱）
+    const rcRef = D.getElementById('v3_rc_ctn_ref');
+    if (rcRef) {
+      const tot = ps.reduce((a, x) => a + x.qty, 0);
+      rcRef.textContent = tot ? '参考：按 ' + num(tot) + ' 件 ÷ 每箱 24 件（各色码混装）≈ ' + Math.ceil(tot / 24) + ' 箱；实收箱数以现场清点为准' : '';
+    }
     const c = D.getElementById('v3_calcout');
     if (c) {
       const txt = st.cartons
-        ? (st.cartons + ' 箱 · 毛重 ' + num(Math.round(st.gw * 10) / 10) + ' kg · ' + (Math.round(st.m3 * 1000) / 1000) + ' m³')
+        ? (st.cartons + ' 箱 · 毛重 ' + num(toLb(st.gw)) + ' lbs · ' + (Math.round(st.m3 * 1000) / 1000) + ' m³')
         : (c.dataset.blank || '按商品主数据汇总');
       if (c.tagName === 'INPUT') c.value = txt; else c.textContent = txt;
     }
@@ -393,15 +403,20 @@
       if (qty <= 0) return;
       const v = bySku[p.sku] || {};
       const sku = String(p.sku || '');
-      const key = (v.spu || sku.replace(/-[^-]+$/, '')) + '|' + (v.color || p.color || '');
+      // 混装：同一个款的各个颜色、各个尺码可以装进同一箱，所以按「款」合并件数再除，
+      // 不再按颜色分开各算各的
+      const code = v.spu || sku.replace(/-[^-]+$/, '');
+      const key = code;
       if (!groups[key]) {
-        groups[key] = { label: (v.spu || sku) + (v.color ? ' / ' + v.color : ''), qty: 0, v: v, skus: [] };
+        groups[key] = { label: code, qty: 0, v: v, skus: [], colors: [] };
         order.push(key);
       }
       groups[key].qty += qty;
       groups[key].skus.push(p.sku);
+      const col = v.color || p.color || '';
+      if (col && !groups[key].colors.includes(col)) groups[key].colors.push(col);
     });
-    // 每箱件数：全单一个口径，默认 24 件（各码混装），现场可改
+    // 每箱件数：全单一个口径，默认 24 件（各色码混装），现场可改
     const pcsEl = D.getElementById('v3_pk_pcs');
     const PCS = Math.max(1, Number(pcsEl && pcsEl.value) || 24);
     order.forEach(k => {
@@ -412,7 +427,7 @@
       const unitGw = Number(v.ctn_gw || 0);
       if (unitGw) gwKg += c * unitGw;
       if (!first && v.ctn_l && v.ctn_w && v.ctn_h) first = v;
-      lines.push({ label: gp.label, qty: gp.qty, pcs: PCS, c: c, skus: gp.skus.slice() });
+      lines.push({ label: gp.label + (gp.colors.length > 1 ? '（' + gp.colors.length + ' 色混装）' : ''), qty: gp.qty, pcs: PCS, c: c, skus: gp.skus.slice() });
     });
     // 箱数一律以自动算为准：只要件数或每箱件数变了就重写，
     // 只有用户正在这个输入框里打字时才不打断（手改的值保留到下一次数量变化）
@@ -421,10 +436,10 @@
       ctnEl.dataset.auto = '1';
     }
     const big = D.getElementById('v3_pk_ctn_big');
-    if (big) big.innerHTML = ctn ? '共 <b>' + ctn + '</b> 箱' : '';
+    if (big) big.innerHTML = ctn ? '<span>合计</span> <b>' + ctn + '</b> <span>箱</span>' : '';
     if (hint) {
       hint.textContent = ctn
-        ? '按「件数 ÷ 每箱件数」向上取整、各款相加：共 ' + ctn + ' 箱，可手改'
+        ? '按「件数 ÷ 每箱件数」向上取整、各款相加（同款各色码混装）：共 ' + ctn + ' 箱，可手改'
         : '填入数量后按每箱件数自动算箱数，也可直接填实际箱数';
     }
     if (brk) {
@@ -774,7 +789,7 @@
                <select id="v3_sup">${supOpts(sups, sel('v3_sup', ''))}</select>
                <button class="btn-dash mini" data-v3="newsup">＋ 新建</button>
              </div></div>
-           <div class="field"><span>来货批次号 <i class="u no-i18n">Lot</i> *</span>
+           <div class="field"><span>来货批次号 <i class="u no-i18n">Batch</i> *</span>
              <input id="v3_lotno" placeholder="默认取发票号，可按客户习惯改" value="${esc(sel('v3_lotno', ''))}"></div>
          </div>`;
     const headOut = `<div class="f2">
@@ -804,8 +819,8 @@
            <div class="field"><span>Via</span><input id="v3_via" placeholder="CUSTOM LOCAL PICKUP" value="${esc(sel('v3_via', ''))}"></div>
          </div>`;
     const locField = mode === 'in'
-      ? `<div class="field"><span>入库库位 <i class="u no-i18n">Location</i></span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
-    const nsLocField = `<div class="field"><span>入库库位 <i class="u no-i18n">Location</i></span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
+      ? `<div class="field"><span>入库库位 <i class="u no-i18n">Lot</i></span><select id="v3_loc">${locOpts(locs, sel('v3_loc', ''))}</select></div>` : '';
+    const nsLocField = `<div class="field"><span>入库库位 <i class="u no-i18n">Lot</i></span><select id="ns_loc">${locOpts(locs, '')}</select></div>`;
     openDrawer(mode === 'in' ? '新建入库单' : '新建出库单', `
       ${mode === 'in' ? headIn : headOut}
       <div class="sec-t">① 选款 <i class="u no-i18n">Select style</i> <span class="mx-sub">${mode === 'out' ? '只能选已有库存的款号：输入款号或品名检索库存，查不到库存的款不能出库' : '输入款号或品名检索库存，也可就地新建款号'}</span></div>
@@ -836,7 +851,8 @@
       <div class="hd-note" style="grid-column:1/-1;margin:0 0 4px">明细行「处理」为「已入库」时按实收数量入账；「待客户确认」「已拒收」只登记差异，不占用可用库存，确认后在入库单里放行或拒收。</div>
       <div class="f2">
         <div class="field"><span>实收箱数 <i class="u no-i18n">Cartons</i></span>
-          <input id="v3_rc_ctn" type="number" min="0" placeholder="例如 116"></div>
+          <input id="v3_rc_ctn" type="number" min="0" placeholder="例如 116">
+          <div class="mx-sub" id="v3_rc_ctn_ref"></div></div>
         <div class="field"><span>毛重 <i class="u no-i18n">Gross wt · lbs</i></span>
           <input id="v3_rc_gw" type="number" min="0" step="0.1" placeholder="整票实称，例如 2860"></div>
         <div class="field"><span>外箱长 <i class="u no-i18n">L · in</i></span>
@@ -1338,9 +1354,7 @@
         + '&group=' + (o.pallet_group || 'style'))).data || {};
       if (t.cartons) {
         trRows.push(['箱数', t.cartons + ' 箱']);
-        trRows.push(['净重 / 毛重 / 体积', (t.nw || 0) + ' / ' +
-          (t.gw_lbs ? t.gw_lbs + ' lbs（' + t.gw + ' kg）' : (t.gw || 0) + ' kg') +
-          ' · ' + (t.m3 || 0) + ' m³']);
+        trRows.push(['净重 / 毛重 / 体积', num(toLb(t.nw)) + ' / ' + num(toLb(t.gw)) + ' lbs · ' + (t.m3 || 0) + ' m³']);
       } else {
         trRows.push(['箱数', '箱规待补 · 本单仅有件数，无箱数与重量']);
       }
@@ -1507,7 +1521,7 @@
         + '<span class="mx-sub">未发 ' + num(remain) + ' 件 · 本车发 <i class="blk-tot">' + num(sub) + '</i> 件</span>'
         + '<button class="btn-dash mini" data-v3="delorder" data-id="' + esc(g.id) + '">✕ 整单移除</button></div>'
         + '<table class="lines"><thead><tr><th>SKU</th><th>品名</th><th>色 / 码</th>'
-        + '<th>批次 Lot</th><th class="num">未发</th><th class="num">在库</th><th class="num">本次发</th><th></th></tr></thead><tbody>';
+        + '<th>批次 Batch</th><th class="num">未发</th><th class="num">在库</th><th class="num">本次发</th><th></th></tr></thead><tbody>';
       g.rows.forEach(({ p, i }) => {
         const lotSel = (p.lots && p.lots.length)
           ? '<select class="sh-lot" data-i="' + i + '" style="min-width:150px">'
@@ -1571,7 +1585,7 @@
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
     paintMatrix, paintLines, paintAdded, stashMatrix, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
     drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
-    stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
+    stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER, toLb, toKg,
     supOpts, suppliers, lotOptions,
   };
 })();
@@ -1810,7 +1824,7 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>HS 编码</span><input id="ie_hs" value="${esc(it.hs_code || '')}"></div>
         <div class="field"><span>原产地</span><input id="ie_origin" value="${esc(it.origin_country || '')}" placeholder="CN"></div>
         <div class="field"><span>申报名称</span><input id="ie_decl" value="${esc(it.declared_name || '')}"></div>
-        <div class="field"><span>净重 kg</span><input id="ie_nw" type="number" step="0.001" value="${it.net_weight == null ? '' : it.net_weight}"></div>
+        <div class="field"><span>净重 (lbs)</span><input id="ie_nw" type="number" step="0.01" value="${it.net_weight == null ? '' : toLb(it.net_weight)}"></div>
         <div class="field"><span>体积 CBM</span><input id="ie_cbm" type="number" step="0.0001" value="${it.cbm == null ? '' : it.cbm}"></div>
         <div class="field"><span>安全库存</span><input id="ie_safety" type="number" min="0" value="${it.safety_stock || 0}"></div>
       </div>
@@ -1823,8 +1837,8 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>箱规 L (cm)</span><input id="ie_cl" type="number" step="0.1" value="${it.ctn_l || ''}"></div>
         <div class="field"><span>箱规 W (cm)</span><input id="ie_cw" type="number" step="0.1" value="${it.ctn_w || ''}"></div>
         <div class="field"><span>箱规 H (cm)</span><input id="ie_ch" type="number" step="0.1" value="${it.ctn_h || ''}"></div>
-        <div class="field"><span>单箱净重 (kg)</span><input id="ie_cnw" type="number" step="0.01" value="${it.ctn_nw || ''}"></div>
-        <div class="field"><span>单箱毛重 (kg)</span><input id="ie_cgw" type="number" step="0.01" value="${it.ctn_gw || ''}"></div>
+        <div class="field"><span>单箱净重 (lbs)</span><input id="ie_cnw" type="number" step="0.01" value="${it.ctn_nw ? toLb(it.ctn_nw) : ''}"></div>
+        <div class="field"><span>单箱毛重 (lbs)</span><input id="ie_cgw" type="number" step="0.01" value="${it.ctn_gw ? toLb(it.ctn_gw) : ''}"></div>
       </div>
       <div class="sec-t">库位（在库 ${num(it.on_hand)} 件 · 当前 ${esc(it.locations || '-')}）</div>
       <div class="f2">
@@ -1853,7 +1867,7 @@ Cotton Tee	Navy	L	5"></textarea>
         <div class="field"><span>颜色</span><input id="in_color" placeholder="黑 Black"></div>
         <div class="field"><span>尺码</span><input id="in_size" placeholder="M"></div>
         <div class="field"><span>初始数量</span><input id="in_qty" type="number" min="0" value="0"></div>
-        <div class="field"><span>入库库位 <i class="u no-i18n">Location</i></span><select id="in_loc">${locOpts(locs, '')}</select></div>
+        <div class="field"><span>入库库位 <i class="u no-i18n">Lot</i></span><select id="in_loc">${locOpts(locs, '')}</select></div>
         <div class="field"><span>安全库存</span><input id="in_safety" type="number" min="0" value="0"></div>
       </div>
       <div class="mx-hint">初始数量大于 0 时按一次入库处理，计入所选库位并写入库存流水。</div>`,
@@ -2202,7 +2216,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
          'In <b>Received cargo</b>, enter actual cartons, carton L/W/H in inches and gross weight in pounds; volume is calculated from cartons and dimensions and can be edited.',
          'Type a style code and click <b>Load style</b>, then enter quantities in the matrix by color × size; a customer Excel file can also be pasted in.',
          'Click <b>Create & receive</b> and check the confirmation page before submitting.'],
-        'Stock posts immediately and a lot is created; see <b>Inbound → Lots</b>.',
+        'Stock posts immediately and a batch is created; see <b>Inbound → Batches</b>.',
         'Discrepancies post at actual quantity: only lines marked <b>Received</b> enter stock. Lines marked <b>Pending customer</b> or <b>Rejected</b> record the difference without consuming available stock; release or reject them later on the same inbound order.')}
 
       ${howto('put', 'Putaway and locations',
@@ -2210,7 +2224,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         ['Open the inbound order and print the <b>putaway sheet</b>.',
          'Put the goods away style by style and change the location on each line to the actual one.',
          'To add or rename a location, use <b>Master data → Locations</b>; renaming does not break historical documents.'],
-        'Location labels print the location code and a QR code only; scanning shows what is stored in that location.')}
+        'Lot labels print the lot code and a QR code only; scanning shows what is stored in that lot.')}
 
       ${howto('move', 'Stock transfer',
         'Moves goods from one location to another: rack changes, freeing a location, or splitting by customer.',
@@ -2699,7 +2713,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           <input id="v3_exp_month" type="month"><span class="mx-sub">仓储费、月度结算按月份出；留空取当月</span></div>
         <div class="field"><span>起始日期 <i class="u no-i18n">From</i></span><input id="v3_exp_from" type="date"></div>
         <div class="field"><span>结束日期 <i class="u no-i18n">To</i></span><input id="v3_exp_to" type="date"></div>
-        <div class="field"><span>库位 <i class="u no-i18n">Location</i></span><input id="v3_exp_loc" placeholder="留空为全部"></div>
+        <div class="field"><span>库位 <i class="u no-i18n">Lot</i></span><input id="v3_exp_loc" placeholder="留空为全部"></div>
         <div class="field"><span>款号 / SKU <i class="u no-i18n">Style / SKU</i></span><input id="v3_exp_sku" placeholder="留空为全部"></div>
       </div>
       <div class="hd-note">日期按单据业务日期过滤（出库单按下单日、入库单按到货日、流水按发生日）；条件会写入文件头并在导出记录中留档。</div>
@@ -2977,11 +2991,11 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           <div><span>船名 / 航次</span><b>${esc((hd.vessel || '-') + ' / ' + (hd.voyage || '-'))}</b></div>
           <div><span>柜号 <i class="u no-i18n">Container</i></span><b>${esc(hd.container || '-')}</b></div>
         </div><table class="lines"><thead><tr><th>SF PO#</th><th>款号</th><th>颜色</th><th class="num">件数</th>
-          <th class="num">箱数</th><th class="num">PCS/CTN</th><th class="num">单箱毛重</th><th>箱规</th></tr></thead><tbody>`;
+          <th class="num">箱数</th><th class="num">PCS/CTN</th><th class="num">单箱毛重 (lbs)</th><th>箱规</th></tr></thead><tbody>`;
         (d.lines || []).forEach(l => {
           h += `<tr><td class="mono">${esc(l.sf_po)}</td><td class="mono">${esc(l.style)}</td>
             <td>${esc(l.color)}</td><td class="num">${num(l.qty)}</td><td class="num">${num(l.ctn)}</td>
-            <td class="num">${num(l.pcs_ctn)}</td><td class="num">${l.gw_ctn || '-'}</td>
+            <td class="num">${num(l.pcs_ctn)}</td><td class="num">${l.gw_ctn ? num(toLb(l.gw_ctn)) : '-'}</td>
             <td>${esc([l.l, l.w, l.h].join(' × '))}</td></tr>`;
         });
         h += `</tbody></table>`;
@@ -3049,7 +3063,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           await api('/api/spus/' + spuId, { method: 'PUT', body: {
             name: g('ie_spu_name') || undefined, customer_id: Number(g('ie_cust')) || null,
             hs_code: g('ie_hs'), origin_country: g('ie_origin'), declared_name: g('ie_decl'),
-            net_weight: g('ie_nw') === '' ? null : Number(g('ie_nw')),
+            net_weight: g('ie_nw') === '' ? null : toKg(g('ie_nw')),
             cbm: g('ie_cbm') === '' ? null : Number(g('ie_cbm')),
             customer_po: g('ie_cpo'), customer_style: g('ie_cstyle'),
             unit_price: g('ie_price') === '' ? null : Number(g('ie_price')),
@@ -3065,8 +3079,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           ctn_l: g('ie_cl') === '' ? null : Number(g('ie_cl')),
           ctn_w: g('ie_cw') === '' ? null : Number(g('ie_cw')),
           ctn_h: g('ie_ch') === '' ? null : Number(g('ie_ch')),
-          ctn_nw: g('ie_cnw') === '' ? null : Number(g('ie_cnw')),
-          ctn_gw: g('ie_cgw') === '' ? null : Number(g('ie_cgw')) } });
+          ctn_nw: g('ie_cnw') === '' ? null : toKg(g('ie_cnw')),
+          ctn_gw: g('ie_cgw') === '' ? null : toKg(g('ie_cgw')) } });
         const from = g('ie_from'), to = g('ie_to'), mq = Number(g('ie_moveqty')) || 0;
         if (from && to && from !== to && mq > 0) {
           await api('/api/wms/stock/move', { method: 'POST', body: { sku: sku, from: from, to: to, qty: mq } });
@@ -3798,10 +3812,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   /* ---------------- 菜单：办公室版精简 ---------------- */
   MENU.length = 0;
   MENU.push(
-    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Locations' }] },
-    { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Lots' }] },
+    { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Lots' }] },
+    { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Batches' }] },
     { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }, { k: 'vas', t: '增值服务', te: 'Value-Added' }] },
-    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Lot' }, { k: 'move', t: '移库', te: 'Stock Transfer' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
+    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Batch' }, { k: 'move', t: '移库', te: 'Stock Transfer' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
     { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出记录', te: 'Export History' }] },
     { key: 'help', label: '帮助', ge: 'Help', icon: '📖', items: [{ k: 'guide', t: '操作手册', te: 'Operations Manual' }] },
     { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'recycle', t: '回收站', te: 'Recycle Bin' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
@@ -3810,8 +3824,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   TITLES.sup = '供应商'; TITLES.sup_en = 'Suppliers';
   TITLES.guide = '操作手册'; TITLES.guide_en = 'Operations Manual';
   RO_PAGES.add('guide');
-  TITLES.lot = '来货批次'; TITLES.lot_en = 'Lots';
-  TITLES.invlot = '批次库存'; TITLES.invlot_en = 'Stock by Lot';
+  TITLES.lot = '来货批次'; TITLES.lot_en = 'Batches';
+  TITLES.invlot = '批次库存'; TITLES.invlot_en = 'Stock by Batch';
   TITLES.item = '商品'; TITLES.item_en = 'Items';
   RO_PAGES.add('cust');
   RO_PAGES.add('sup'); RO_PAGES.add('lot'); RO_PAGES.add('invlot');

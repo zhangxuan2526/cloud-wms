@@ -180,7 +180,7 @@ def import_pick_ticket(conn, pt):
             if row:
                 pid, sku = row["id"], row["sku"]
             else:
-                sku = "%s-%s-%s" % (style, color.split(" ")[0], sz)
+                sku = "%s-%s-%s" % (style, trade.color_token(color), sz)
                 c2 = conn.execute("""INSERT INTO products(sku,name,unit,created_at,spu_id,color,size,dim_unit)
                                       VALUES(?,?,?,?,?,?,?,'cm')""",
                                   (sku, desc, "件", now(), spu_id, color, sz))

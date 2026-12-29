@@ -213,7 +213,7 @@ def picklist(batch, lines, title="拣货单"):
         ("客户 / Customer", batch.get("customer")), ("订单数 / Orders", batch.get("orders")),
         ("行数 / Lines", len(lines)), ("总件数 / Units", sum(int(x.get("qty") or 0) for x in lines)),
     ]))
-    body.append('<table class="pick"><thead><tr><th class="ck">✓</th><th class="loc">库位 Location</th>'
+    body.append('<table class="pick"><thead><tr><th class="ck">✓</th><th class="loc">库位 Lot</th>'
                 '<th>SKU</th><th>品名 Item</th><th>颜色/尺码</th><th class="qty">应拣 Qty</th>'
                 '<th>订单 Order</th></tr></thead><tbody>')
     last = None
@@ -294,11 +294,11 @@ def packing_list(order, boxes, totals, title="装箱单"):
         ("柜号 / Container", order.get("container_no")),
         ("提单号 / B/L", order.get("bol_no")), ("总箱数 / Cartons", totals.get("boxes")),
         ("总件数 / Total pcs", totals.get("qty")),
-        ("净重 / N.W.(kg)", "%.2f" % float(totals.get("nw") or 0)),
+        ("净重 / N.W.(lbs)", "%.2f" % (float(totals.get("nw") or 0) * 2.2046226218)),
     ]))
     body.append('<table class="pl"><thead><tr><th>箱号 Carton</th><th class="sku">SKU</th><th>中文品名</th>'
                 '<th>申报品名 Description</th><th class="va">颜色/尺码</th><th class="num">数量 Pcs</th>'
-                '<th class="num">净重 N.W.(kg)</th><th class="num">体积 CBM</th>'
+                '<th class="num">净重 N.W.(lbs)</th><th class="num">体积 CBM</th>'
                 '<th>原产地 Origin</th><th>HS Code</th></tr></thead><tbody>')
     for b in boxes:
         body.append('<tr><td class="box">%s</td><td class="sku">%s</td><td>%s</td><td>%s</td><td class="va">%s</td>'
@@ -406,7 +406,7 @@ def vas_sheet(v, title="增值作业单"):
     body.append('<table><tbody>'
                 '<tr><td style="width:34mm">完成数量 Done qty</td><td style="width:34mm"></td>'
                 '<td style="width:34mm">不良数量 Defect qty</td><td></td></tr>'
-                '<tr><td>不良类型 Defect type</td><td></td><td>完工库位 Location</td><td></td></tr>'
+                '<tr><td>不良类型 Defect type</td><td></td><td>完工库位 Lot</td><td></td></tr>'
                 '<tr><td>备注 Remark</td><td colspan="3" style="height:16mm"></td></tr>'
                 '</tbody></table>')
     body.append('<div class="note">作业前先核对外箱与工单对象是否一致；开箱作业时发现封条已破损，'

@@ -31,6 +31,45 @@ SELLER = {
 OPERATING_COMPANY = "FAMOUS TARGET"
 
 
+def color_token(color):
+    """SKU 里的颜色段：只取色名第一个词（BLACK 19-3911 → BLACK，CREAM/BLK 11-4201 → CREAM），
+    不再截前 6 位截出 BLACK1 / CREAMB 这种半截字。"""
+    first = re.sub(r"[^A-Z0-9]", "", (color or "NA").upper().replace("/", " ").split()[0] if color else "NA")
+    return first or "NA"
+
+
+def rename_legacy_sku_tokens(conn):
+    """历史数据里按「前 6 位」生成的 SKU（BLACK1 / CREAMB / CABERN / BURGUN）改成按色名首词，
+    所有带 sku 列的表一起改，避免界面出现像录错的编码。"""
+    rows = conn.execute("""SELECT p.id, p.sku, p.color, IFNULL(sp.code,'') code FROM products p
+                            LEFT JOIN spus sp ON sp.id=p.spu_id WHERE IFNULL(sp.code,'')<>''""").fetchall()
+    tables = []
+    for t in [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]:
+        try:
+            cols = [c["name"] for c in conn.execute("PRAGMA table_info(%s)" % t)]
+            if "sku" in cols:
+                tables.append(t)
+        except Exception:
+            pass
+    for r in rows:
+        parts = r["sku"].split("-")
+        if len(parts) < 3:
+            continue
+        size = parts[-1]
+        token = "-".join(parts[1:-1])
+        want = color_token(r["color"])
+        if token == want:
+            continue
+        new_sku = "%s-%s-%s" % (r["code"], want, size)
+        if conn.execute("SELECT 1 FROM products WHERE sku=?", (new_sku,)).fetchone():
+            continue
+        for t in tables:
+            try:
+                conn.execute("UPDATE %s SET sku=? WHERE sku=?" % t, (new_sku, r["sku"]))
+            except Exception:
+                pass
+
+
 def is_operating_company(name):
     """True when the supplied name is the warehouse operator (case/space insensitive)."""
     return (name or "").strip().upper() == OPERATING_COMPANY.upper()
@@ -115,6 +154,7 @@ def migrate(conn):
             conn.execute("ALTER TABLE customers ADD COLUMN %s %s" % (col, decl))
 
     purge_operating_company_customer(conn)
+    rename_legacy_sku_tokens(conn)
 
     s = cols("spus")
     for col, decl in [("customer_po", "TEXT"), ("customer_style", "TEXT"), ("cut_po", "TEXT"),
@@ -1085,7 +1125,7 @@ def _commit_invoice(h, body, user):
                 sku = conn.execute("SELECT * FROM products WHERE spu_id=? AND color=? AND size=?",
                                    (spu_id, color, sz)).fetchone()
                 if not sku:
-                    base = "%s-%s-%s" % (code, re.sub(r"[^A-Z0-9]", "", (color or "NA").upper())[:6], sz)
+                    base = "%s-%s-%s" % (code, color_token(conn, spu_id, color), sz)
                     sku_code, k = base, 2
                     while conn.execute("SELECT 1 FROM products WHERE sku=?", (sku_code,)).fetchone():
                         sku_code, k = base + "-" + str(k), k + 1

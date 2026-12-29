@@ -2,6 +2,9 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = n => (Number(n) || 0).toLocaleString('en-US');
+const KG2LB = 2.2046226218;
+const toLb = v => { const x = Number(v); return x ? Math.round(x * KG2LB * 100) / 100 : 0; };
+const toKg = v => { const x = Number(v); return x ? Math.round(x / KG2LB * 1000) / 1000 : 0; };
 
 const S = {
   sid: localStorage.getItem('wms_sid') || '',
@@ -90,7 +93,7 @@ document.querySelectorAll('.desk-tile,.desk-dual').forEach(el => el.addEventList
 /* ================= 中英双语（EN ⇄ 中文） ================= */
 const ZH = {
   /* 菜单 / 标签页 / 标题 */
-  'Home': '首页', 'Master Data': '基础数据', 'Item': '商品', 'Location': '库位',
+  'Home': '首页', 'Master Data': '基础数据', 'Item': '商品', 'Lot': '库位',
   'Inbound': '入库', 'ASN': '入库通知单', 'Quality': '质检', 'QC Check': '质检单',
   'Defect Stock': '不良品库', 'Outbound': '出库', 'Order': '出库订单', 'Order Pool': '订单池',
   'Batch': '波次', 'Pick Confirm': '拣货确认', 'Pack': '打包', 'Freight Load': '装车发运',
@@ -112,11 +115,11 @@ const ZH = {
   'Add line': '添加行', 'More Filters': '更多筛选', 'Reset': '重置', 'Clear Filters': '清空筛选', 'Search': '查询',
   'Batching Mode': '波次模式', 'Run Batching': '执行波次', 'Print ASN Label': '打印入库标签',
   'Settlement': '月度结算', 'Export Task': '导出任务', 'Closing Units': '期末在库',
-  'Closing CBM': '期末体积', 'Closing N.W.(kg)': '期末净重(kg)', 'Avg Units/day': '日均在库',
+  'Closing CBM': '期末体积', 'Closing N.W.(lbs)': '期末净重(lbs)', 'Avg Units/day': '日均在库',
   'Snapshot days': '快照天数', 'Inbound·Docs': '入库·单数', 'Outbound·Docs': '出库·单数',
   /* 表头 / 字段 */
   'SKU': 'SKU', 'Item': '品名', 'Barcode': '条码', 'HS Code': 'HS 编码', 'Origin': '原产地',
-  'Customer': '客户', 'Supplier': '供应商', 'Locations': '库位', 'On Hand': '在库',
+  'Customer': '客户', 'Supplier': '供应商', 'Lots': '库位', 'On Hand': '在库',
   'Allocated': '已分配', 'Available': '可用', 'Safety': '安全库存', 'Safety stock': '安全库存',
   'SKU Count': 'SKU 数', 'Description': '描述', 'WMS Number': 'WMS 单号',
   'WMS #': 'WMS 单号', 'WMS# / OMS#': 'WMS 单号 / 客户单号', 'Lines · Qty': '行数 · 数量',
@@ -168,7 +171,7 @@ const ZH = {
   'Inspection location': '检验库位', 'Inspection lines': '检验明细',
   'Failed goods disposition': '不合格品处理', 'Put-away location': '上架库位',
   'Scan / Type SKU': '扫码 / 输入 SKU', 'Counted qty': '实盘数',
-  'Location (cycle only)': '库位（循环盘点）', 'Location (restock)': '库位（转良品）',
+  'Lot (cycle only)': '库位（循环盘点）', 'Lot (restock)': '库位（转良品）',
   'Whole warehouse': '全仓', 'Stocktake ·': '盘点单 ·', 'No records found': '没有符合条件的记录',
   'No freight loads — create one from Freight Load page': '暂无装车单 — 请到「装车发运」创建',
   'No open orders': '暂无进行中订单', 'No lines in scope': '盘点范围内没有库存行',
@@ -199,7 +202,7 @@ const ZH = {
   'Open freight loads': '未完成装车单', 'Loads': '装车单', 'Today': '今日', 'Tomorrow': '明日',
   'Load / Order / Customer': '装车单 / 订单 / 客户',
   'Scan & Lookup': '扫码看货', '＋ 新增库位': '＋ 新增库位', '⧉ 批量新增': '⧉ 批量新增',
-  'New location': '新增库位', 'Edit location': '编辑库位', 'Location code': '库位码',
+  'New location': '新增库位', 'Edit location': '编辑库位', 'Lot code': '库位码',
   'Description (EN)': '描述（英文）', 'Barcode Labels': '条码标签', 'Look up': '查询',
   'Barcode / SKU': '条码 / SKU', 'Move stock': '出入库操作', 'Quantity': '数量',
   'Same style · colour × size': '同款 · 颜色 × 尺码', 'Colour / Size': '颜色／尺码',
@@ -311,7 +314,7 @@ const RO_PAGES = new Set(['home','item','location','asn','order','freight','vas'
 const isRO = () => !!(S.user && S.user.role === 'finance');
 
 const MENU = [
-  { key: 'master', label: 'Master Data', icon: '🗂', items: [{ k: 'item', t: 'Items' }, { k: 'location', t: 'Location' }] },
+  { key: 'master', label: 'Master Data', icon: '🗂', items: [{ k: 'item', t: 'Items' }, { k: 'location', t: 'Lot' }] },
   { key: 'inbound', label: 'Inbound', icon: '📥', items: [{ k: 'asn', t: 'ASN' }] },
   { key: 'quality', label: 'Quality', icon: '🔎', items: [{ k: 'qc', t: 'QC Check' }, { k: 'defect', t: 'Defect Stock' }] },
   { key: 'outbound', label: 'Outbound', icon: '📤', items: [{ k: 'order', t: 'Order' }, { k: 'pool', t: 'Order Pool' }, { k: 'batch', t: 'Batch' }, { k: 'pick', t: 'Pick Confirm' }, { k: 'pack', t: 'Pack' }, { k: 'freight', t: 'Freight Load' }, { k: 'vas', t: 'Value-Added' }] },
@@ -320,7 +323,7 @@ const MENU = [
   { key: 'system', label: 'System', icon: '⚙', items: [{ k: 'export', t: 'Export Task' }, { k: 'settle', t: 'Settlement' }, { k: 'users', t: 'User' }, { k: 'audit', t: 'Audit Log' }] },
   { key: 'scan', label: 'Scan Station', icon: '📷', items: [{ k: 'scan', t: 'Scan Workstation' }, { k: 'lookup', t: 'Scan & Lookup' }] },
 ];
-const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Location', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', vas: 'Value-Added', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', settle: 'Settlement', users: 'User', audit: 'Audit Log' };
+const TITLES = { home: 'Home', lookup: 'Scan & Lookup', item: 'Items', qc: 'QC Check', defect: 'Defect Stock', stocktake: 'Stocktake', scan: 'Scan Workstation', location: 'Lot', asn: 'ASN', order: 'Order', pool: 'Order Pool', batch: 'Batch', pick: 'Pick Confirm', pack: 'Pack', freight: 'Freight Load', vas: 'Value-Added', invq: 'Inventory Query', invlog: 'Inventory Log', ret: 'Return Record', export: 'Export Task', settle: 'Settlement', users: 'User', audit: 'Audit Log' };
 
 function renderMenu() {
   const q = ($('#menuSearch').value || '').toLowerCase();
@@ -676,7 +679,7 @@ const PAGES = {
         { t: 'HS Code', k: 'hs_code', render: r => r.hs_code ? `<span class="mono">${esc(r.hs_code)}</span>` : '<span style="color:#94a3b8">-</span>' },
         { t: 'Origin', k: 'origin_country', render: r => r.origin_country ? `<span class="pill blue">${esc(r.origin_country)}</span>` : '<span style="color:#94a3b8">-</span>' },
         { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
-        { t: 'Location', k: 'locations', render: r => `<span class="sub" style="color:#334155;font-size:11.5px">${esc((r.locations || '-').replace(/:([0-9]+)/g, ' ($1)'))}</span>` },
+        { t: 'Lot', k: 'locations', render: r => `<span class="sub" style="color:#334155;font-size:11.5px">${esc((r.locations || '-').replace(/:([0-9]+)/g, ' ($1)'))}</span>` },
         { t: 'On Hand', k: 'on_hand', cls: 'num', render: r => num(r.on_hand) },
         { t: 'Allocated', k: 'allocated', cls: 'num', render: r => num(r.allocated) },
         { t: 'Available', k: 'available', cls: 'num', render: r => `<b>${num(r.available)}</b>` },
@@ -687,23 +690,23 @@ const PAGES = {
     return h;
   },
 
-  /* ---------------- Location ---------------- */
+  /* ---------------- Lot ---------------- */
   async location() {
     const d = await load('location');
     const q = S.q.location || {};
     const rows = filt(d.data, q, [['code', (r, v) => (r.code || '').toLowerCase().includes(v.toLowerCase())]]);
-    let h = head('Location', `<button class="btn-o" data-act="printDoc" data-url="/print/location?all=1&auto=1">🖨 打印全部库位标签</button>
+    let h = head('Lot', `<button class="btn-o" data-act="printDoc" data-url="/print/location?all=1&auto=1">🖨 打印全部库位标签</button>
       <button class="btn-o" data-act="export" data-kind="inventory">⬇ Export</button>
 
       <button class="btn-solid" data-act="locAdd">＋ 新增库位</button>`);
-    h += filterBar([fText('Location', 'code', 'Fuzzy search', 200)], 'location');
+    h += filterBar([fText('Lot', 'code', 'Fuzzy search', 200)], 'location');
     h += `<div style="padding:0 22px 10px;font-size:12.5px;color:#64748b">
       库位码可自定义，如 A-01、C-3-2、COLD-01；改名时在库、流水与盘点记录同步迁移，历史记录保持连续。</div>`;
     h += table({
       id: 'location', rows, key: 'code', select: true, selLabel: 'locations selected',
       selTools: n => `<button class="btn-ghost" data-act="printLocations">🖨 打印标签 (${n})</button>`,
       cols: [
-        { t: 'Location', k: 'code', render: r => `<span class="link">${esc(r.code)}</span>` },
+        { t: 'Lot', k: 'code', render: r => `<span class="link">${esc(r.code)}</span>` },
         { t: 'Description', k: 'descr', render: r => {
             if (localStorage.getItem('wms_lang') === 'en') return esc(r.descr_en || r.descr || '-');
             return `${esc(r.descr || '-')}${r.descr_en ? ` <span class="sub" style="color:#94a3b8">${esc(r.descr_en)}</span>` : ''}`;
@@ -907,7 +910,7 @@ Object.assign(PAGES, {
           <div style="display:flex;gap:10px"><button class="btn-ghost" data-act="closeTask">Cancel</button>
             <button class="btn-green" data-act="confirmPick" data-id="${t.data.id}">Confirm Picking</button></div>
         </div>
-        <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Location</th><th class="num">Qty to pick</th><th>Orders</th></tr></thead><tbody>
+        <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Lot</th><th class="num">Qty to pick</th><th>Orders</th></tr></thead><tbody>
         ${t.items.map(i => `<tr><td>${esc(i.sku)}</td><td>${esc(i.name)}<div class="sub">${esc([i.color, i.size].filter(Boolean).join(' / '))}</div></td>
           <td>${esc((i.orders || '').split(',')[0] || '-')}</td><td class="num"><b style="font-size:14px">${num(i.qty)}</b></td>
           <td class="sub">${esc(i.orders || '')}</td></tr>`).join('')}
@@ -1032,7 +1035,7 @@ Object.assign(PAGES, {
     let h = head('Inventory Log', `<button class="btn-o" data-act="export" data-kind="movements">⬇ Export</button>`);
     h += filterBar([
       fText('SKU', 'sku', 'Fuzzy search', 160),
-      fText('Location', 'location', 'Fuzzy search', 140),
+      fText('Lot', 'location', 'Fuzzy search', 140),
       fSel('Event Type', 'type', ['- All -', 'inbound', 'outbound', 'adjust']),
       fSel('Customer', 'customer', ['- All -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
     ], 'invlog');
@@ -1043,7 +1046,7 @@ Object.assign(PAGES, {
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
         { t: 'Item', k: 'name', render: r => esc(r.name) },
         { t: 'Customer', k: 'customer', render: r => esc(r.customer || '-') },
-        { t: 'Location', k: 'location', render: r => esc(r.location) },
+        { t: 'Lot', k: 'location', render: r => esc(r.location) },
         { t: 'Event Type', k: 'type', render: r => `<span class="pill ${r.type === 'inbound' ? 'green' : r.type === 'outbound' ? 'amber' : 'grey'}">${esc(r.type)}</span>` },
         { t: 'Qty', k: 'qty', cls: 'num', render: r => (r.type === 'outbound' ? '-' : '+') + num(r.qty) },
         { t: 'WMS# / OMS#', k: 'reference_no', render: r => esc(r.reference_no || '-') },
@@ -1082,7 +1085,7 @@ Object.assign(PAGES, {
         { t: 'Status', k: 'status', render: r => statusPill(r.status) },
         { t: 'Decision', k: 'decision', render: r => statusPill(r.decision === 'restock' ? 'Restock' : 'Scrap') },
         { t: 'LPN', k: 'lpn', render: r => esc(r.lpn || '-') },
-        { t: 'Location', k: 'location', render: r => esc(r.location || '-') },
+        { t: 'Lot', k: 'location', render: r => esc(r.location || '-') },
         { t: 'Note', k: 'note', render: r => esc(r.note || '-') },
         { t: 'Received', k: 'received_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.received_at))}</span>` },
         { t: 'Reviewed', k: 'reviewed_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.reviewed_at) || '-')}</span>` },
@@ -1200,7 +1203,7 @@ Object.assign(PAGES, {
       ${card('日均在库 Avg/day', money(t.avg_qty), `快照天数 ${d.snapshot_days} / ${d.days} 天`)}
       ${card('本月入库 Inbound', money(t.in_qty), `${money(t.in_docs)} 单`)}
       ${card('本月出库 Outbound', money(t.out_qty), `${money(t.out_docs)} 单`)}
-      ${card('净重 N.W.', money(t.closing_nw, 2), 'kg（期末）')}
+      ${card('净重 N.W.', money(toLb(t.closing_nw), 2), 'lbs（期末）')}
     </div></div>`;
     h += table({
       id: 'settle', rows: d.rows, key: 'customer',
@@ -1208,7 +1211,7 @@ Object.assign(PAGES, {
         { t: 'Customer', k: 'customer', render: r => `<b>${esc(r.customer)}</b><div class="sub">${num(r.skus)} SKU</div>` },
         { t: 'Closing Units', k: 'closing_qty', cls: 'num', render: r => `<b>${num(r.closing_qty)}</b>` },
         { t: 'Closing CBM', k: 'closing_cbm', cls: 'num', render: r => money(r.closing_cbm, 3) },
-        { t: 'Closing N.W.(kg)', k: 'closing_nw', cls: 'num', render: r => money(r.closing_nw, 2) },
+        { t: 'Closing N.W.(lbs)', k: 'closing_nw', cls: 'num', render: r => money(toLb(r.closing_nw), 2) },
         { t: 'Avg Units/day', k: 'avg_qty', cls: 'num', render: r => num(r.avg_qty) },
         { t: 'Snapshot days', k: 'snap_days', cls: 'num', render: r => num(r.snap_days) },
         { t: 'Inbound·Docs', k: 'in_qty', cls: 'num', render: r => `${num(r.in_qty)} · ${num(r.in_docs)}` },
@@ -1294,14 +1297,14 @@ async function itemDrawer(sku) {
       <div class="k">Colour / Size</div><div>${esc([r.color, r.size].filter(Boolean).join(' / ') || '-')}</div>
       <div class="k">Barcode</div><div>${esc(r.barcode || '-')}</div>
       <div class="k">Customer</div><div>${esc(r.customer || '-')}</div>
-      <div class="k">Locations</div><div>${esc(r.locations || '-')}</div>
+      <div class="k">Lots</div><div>${esc(r.locations || '-')}</div>
       <div class="k">On hand</div><div>${num(r.on_hand)}</div>
       <div class="k">Allocated</div><div>${num(r.allocated)}</div>
       <div class="k">Available</div><div><b>${num(r.available)}</b></div>
       <div class="k">HS code</div><div>${r.hs_code ? `<b class="mono">${esc(r.hs_code)}</b>` : '<span style="color:#94a3b8">not set</span>'}</div>
       <div class="k">Declared name</div><div>${esc(r.declared_name || '-')}</div>
       <div class="k">Origin</div><div>${r.origin_country ? `<span class="pill blue">${esc(r.origin_country)}</span>` : '-'}</div>
-      <div class="k">Net weight</div><div>${r.net_weight ? num(r.net_weight) + ' kg/pc' : '-'}</div>
+      <div class="k">Net weight</div><div>${r.net_weight ? num(toLb(r.net_weight)) + ' lbs/pc' : '-'}</div>
       <div class="k">CBM</div><div>${r.cbm ? num(r.cbm) + ' cbm/pc' : '-'}</div>
       ${r.safety_stock < r.on_hand ? '' : ''}</div>
     <div style="border-top:1px solid var(--line);margin:14px 0 10px"></div>
@@ -1309,7 +1312,7 @@ async function itemDrawer(sku) {
     <div class="field"><span>HS code</span><input id="itHs" value="${esc(r.hs_code || '')}" placeholder="6109.10"></div>
     <div class="field"><span>Declared name (EN)</span><input id="itDecl" value="${esc(r.declared_name || '')}" placeholder="Cotton knitted T-shirt"></div>
     <div class="field"><span>Country of origin</span><input id="itOrigin" value="${esc(r.origin_country || '')}" placeholder="CN / VN / BD"></div>
-    <div class="field"><span>Net weight (kg/pc)</span><input id="itNet" type="number" step="0.001" value="${r.net_weight || 0}"></div>
+    <div class="field"><span>Net weight (lbs/pc)</span><input id="itNet" type="number" step="0.01" value="${toLb(r.net_weight || 0)}"></div>
     <div class="field"><span>CBM (per pc)</span><input id="itCbm" type="number" step="0.0001" value="${r.cbm || 0}"></div>`,
     `<a class="btn-ghost" href="/qr/${encodeURIComponent(r.sku)}.png" target="_blank">QR label</a>
      <button class="btn-green" data-act="saveItemTrade" data-sku="${esc(r.sku)}">Save</button>
@@ -1527,7 +1530,7 @@ function retDrawer(id) {
       <div class="k">Qty</div><div>${num(r.qty)}</div>
       <div class="k">Decision</div><div>${statusPill(r.decision === 'restock' ? 'Restock' : 'Scrap')}</div>
       <div class="k">LPN</div><div>${esc(r.lpn || '-')}</div>
-      <div class="k">Location</div><div>${esc(r.location || '-')}</div>
+      <div class="k">Lot</div><div>${esc(r.location || '-')}</div>
       <div class="k">Received / Reviewed</div><div>${esc(fmtDate(r.received_at))} / ${esc(fmtDate(r.reviewed_at) || '-')}</div>
       <div class="k">Note</div><div>${esc(r.note || '-')}</div></div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Close</button>
@@ -1599,7 +1602,7 @@ async function newReturnDrawer() {
     <div class="field"><span>Customer</span><select id="r_cust">${c.cust.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
     <div class="field"><span>Tracking #</span><input id="r_track"></div>
     <div class="field"><span>Decision</span><select id="r_decision"><option value="restock">Restock</option><option value="scrap">Scrap</option></select></div>
-    <div class="field"><span>Location (restock)</span><input id="r_loc" value="A-01"></div>
+    <div class="field"><span>Lot (restock)</span><input id="r_loc" value="A-01"></div>
     <div class="field"><span>Note</span><input id="r_note"></div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
      <button class="btn-green" data-act="submitReturn">Create Return</button>`);
@@ -2178,7 +2181,7 @@ function locDialog(row) {
       <div class="dlg-head"><b>${edit ? '编辑库位 Edit location' : '新增库位 New location'}</b>
         <button class="scan-x" data-act="locDlgClose" style="color:#94a3b8">✕</button></div>
       <div class="dlg-body">
-        <div class="f-item"><label>库位码 Location code</label>
+        <div class="f-item"><label>库位码 Lot code</label>
           <input id="locCode" value="${edit ? esc(row.code) : ''}" placeholder="${en ? 'e.g. C-01 · Zone C-Rack3-Level2' : '例如 C-01 / C区-3架-2层 / COLD-01'}"></div>
         ${en ? `<div class="f-item" style="margin-top:10px;display:none"><label>描述（中文）</label>
           <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>`
@@ -2246,7 +2249,7 @@ Object.assign(PAGES, {
           <div class="k">Origin</div><div>${esc(p.origin_country || '-')}</div>
           <div class="k">HS code</div><div>${esc(p.hs_code || '-')}</div>
           <div class="k">Declared name</div><div>${esc(p.declared_name || '-')}</div>
-          <div class="k">Location</div><div>${(p.locs || []).map(l => esc(l.location) + ' <b>' + num(l.qty) + '</b>').join(' · ') || '-'}</div>
+          <div class="k">Lot</div><div>${(p.locs || []).map(l => esc(l.location) + ' <b>' + num(l.qty) + '</b>').join(' · ') || '-'}</div>
         </div>
         <div style="margin-top:12px;border-top:1px dashed var(--line);padding-top:10px">
           <div style="font-size:12px;color:#64748b;margin-bottom:6px">厂商吊牌条码 Vendor hangtag barcodes</div>
@@ -2262,7 +2265,7 @@ Object.assign(PAGES, {
       <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px">
         <div style="font-weight:600;margin-bottom:10px">Move stock</div>
         <div class="field"><span>Quantity</span><input id="scanQty" type="number" min="1" value="1"></div>
-        <div class="field"><span>Location</span><input id="scanLoc" value="${esc(((p.locs || [])[0] || {}).location || 'A-01')}"></div>
+        <div class="field"><span>Lot</span><input id="scanLoc" value="${esc(((p.locs || [])[0] || {}).location || 'A-01')}"></div>
         <div style="display:flex;gap:8px;margin-top:6px">
           <button class="btn-green" style="flex:1" data-act="scanMove" data-type="inbound" data-sku="${esc(p.sku)}">＋ Inbound</button>
           <button class="btn-o" style="flex:1;border-color:#fecaca;color:#b91c1c" data-act="scanMove" data-type="outbound" data-sku="${esc(p.sku)}">－ Outbound</button>
@@ -2280,7 +2283,7 @@ Object.assign(PAGES, {
       </tbody></table></div>`;
     h += `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:14px;padding:16px 18px">
       <div style="font-weight:600;margin-bottom:8px">Recent movements</div>
-      <table class="wt"><thead><tr><th>Type</th><th class="num">Qty</th><th>Location</th><th>Operator</th><th>Time</th></tr></thead><tbody>
+      <table class="wt"><thead><tr><th>Type</th><th class="num">Qty</th><th>Lot</th><th>Operator</th><th>Time</th></tr></thead><tbody>
       ${mv.length ? mv.map(m => `<tr><td>${statusPill(m.type === 'outbound' ? 'Outbound' : 'Inbound')}</td><td class="num">${num(m.qty)}</td><td>${esc(m.location || '-')}</td><td>${esc(m.who || '-')}</td><td class="sub">${esc(fmtDate(m.created_at))}</td></tr>`).join('') : '<tr><td colspan="5" class="empty">No movements yet</td></tr>'}
       </tbody></table></div></div>`;
     return h;
@@ -2314,7 +2317,7 @@ Object.assign(PAGES, {
         { t: 'Defect', k: 'defect_type', render: r => r.qty_fail ? `<span class="pill red">${esc(r.defect_type || 'unspecified')}</span>` : '-' },
         { t: 'Inspection', k: 'inspect_type', render: r => `<span class="pill ${r.inspect_type === 'ciq' ? 'violet' : r.inspect_type === 'client' ? 'blue' : 'grey'}">${esc(inspectLabel(r.inspect_type))}</span>` },
         { t: 'Disposition', k: 'disposition', render: r => r.qty_fail ? `<span class="pill ${r.disposition === 'return' ? 'red' : r.disposition === 'concession' ? 'amber' : 'grey'}">${esc(dispLabel(r.disposition))}</span>` : '-' },
-        { t: 'Location', k: 'location', render: r => esc(r.location || '-') },
+        { t: 'Lot', k: 'location', render: r => esc(r.location || '-') },
         { t: 'Inspector', k: 'inspector', render: r => esc(r.inspector || '-') },
         { t: 'Date', k: 'created_at', render: r => `<span class="sub" style="font-size:11.5px">${esc(fmtDate(r.created_at))}</span>` },
       ],
@@ -2421,7 +2424,7 @@ async function stocktakeCountView() {
     </div>`;
   }
   h += `<div style="background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:12px;overflow:hidden">
-    <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Location</th><th class="num">System</th><th class="num">Counted</th><th class="num">Variance</th><th>Counted At</th></tr></thead><tbody>
+    <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Lot</th><th class="num">System</th><th class="num">Counted</th><th class="num">Variance</th><th>Counted At</th></tr></thead><tbody>
     ${lines.length ? lines.map(i => {
       const has = i.counted_qty !== null && i.counted_qty !== undefined;
       const diff = has ? (i.diff || 0) : null;
@@ -2458,7 +2461,7 @@ async function stocktakeVarianceView() {
       <div class="kpi"><div class="k">Stock accuracy</div><div class="v">${d.accuracy}%</div><div class="meta">1 − |net| ÷ system qty</div></div>
     </div>
     <div style="background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:14px;overflow:hidden">
-      <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Location</th>
+      <table class="wt"><thead><tr><th>SKU</th><th>Item</th><th>Lot</th>
         <th class="num">System</th><th class="num">Counted</th><th class="num">Variance</th><th class="num">Var %</th><th>Reason</th></tr></thead><tbody>
       ${rows.length ? rows.map(i => {
         const diff = i.counted_qty - i.system_qty;
@@ -2557,7 +2560,7 @@ async function newTakeDrawer() {
   const locs = await api('/api/wms/locations');
   openDrawer('New Stocktake', `
     <div class="field"><span>Type</span><select id="stType"><option value="cycle">Cycle count (by location)</option><option value="full">Full stocktake (whole warehouse)</option></select></div>
-    <div class="field"><span>Location (cycle only)</span><select id="stLoc">${(locs.data || []).map(l => `<option value="${esc(l.code)}">${esc(l.code)} · ${esc(l.descr || '')}</option>`).join('')}</select></div>
+    <div class="field"><span>Lot (cycle only)</span><select id="stLoc">${(locs.data || []).map(l => `<option value="${esc(l.code)}">${esc(l.code)} · ${esc(l.descr || '')}</option>`).join('')}</select></div>
     <div class="field"><span>Note</span><input id="stNote" placeholder="Reason / shift"></div>
     <div style="font-size:12px;color:#64748b">While a stocktake is open the location is frozen: inbound and outbound movements are blocked until it is approved or cancelled.</div>`,
     `<button class="btn-ghost" data-act="closeDrawer">Cancel</button>
@@ -2569,7 +2572,7 @@ Object.assign(ACT, {
     try {
       await api('/api/wms/items/' + encodeURIComponent(el.dataset.sku), { method: 'POST', body: {
         hs_code: $('#itHs').value, declared_name: $('#itDecl').value, origin_country: $('#itOrigin').value,
-        net_weight: Number($('#itNet').value || 0), cbm: Number($('#itCbm').value || 0) } });
+        net_weight: toKg($('#itNet').value || 0), cbm: Number($('#itCbm').value || 0) } });
       closeDrawer(); refresh('item'); toast('Customs attributes saved');
     } catch (e) { toast(e.message, 'err'); }
   },
