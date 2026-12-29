@@ -708,6 +708,8 @@ const PAGES = {
       selTools: n => `<button class="btn-ghost" data-act="printLocations">🖨 打印标签 (${n})</button>`,
       cols: [
         { t: 'Lot', k: 'code', render: r => `<span class="link">${esc(r.code)}</span>` },
+        { t: 'Aisle', k: 'aisle', render: r => `<b>${esc(r.aisle || '-')}</b>` },
+        { t: 'Spot', k: 'spot', render: r => esc(r.spot || '-') },
         { t: 'Description', k: 'descr', render: r => {
             if (localStorage.getItem('wms_lang') === 'en') return esc(r.descr_en || r.descr || '-');
             return `${esc(r.descr || '-')}${r.descr_en ? ` <span class="sub" style="color:#94a3b8">${esc(r.descr_en)}</span>` : ''}`;
@@ -716,7 +718,7 @@ const PAGES = {
         { t: 'On Hand', k: 'qty', cls: 'num', render: r => num(r.qty) },
       ],
       actions: r => `<span class="link" style="font-size:12px;margin-right:10px" data-act="printDoc" data-url="/print/location?code=${encodeURIComponent(r.code)}&auto=1">打印</span>
-        <span class="link" style="font-size:12px;margin-right:10px" data-act="locEdit" data-code="${esc(r.code)}" data-desc="${esc(r.descr || '')}" data-descen="${esc(r.descr_en || '')}">编辑</span>
+        <span class="link" style="font-size:12px;margin-right:10px" data-act="locEdit" data-code="${esc(r.code)}" data-desc="${esc(r.descr || '')}" data-descen="${esc(r.descr_en || '')}" data-aisle="${esc(r.aisle || '')}" data-spot="${esc(r.spot || '')}">编辑</span>
         <span class="link" style="font-size:12px;color:#b91c1c" data-act="locDel" data-code="${esc(r.code)}" data-qty="${r.qty}">删除</span>`,
     });
     return h;
@@ -990,6 +992,8 @@ Object.assign(PAGES, {
       ['location', (r, v) => (r.location || '').toLowerCase().includes(v.toLowerCase())],
       ['ctr', (r, v) => (r.containers || '').toLowerCase().includes(v.toLowerCase())],
       ['customer', (r, v) => (r.customer || '') === v],
+      ['color', (r, v) => (r.color || '') === v],
+      ['status', (r, v) => (r.status || 'AVAILABLE') === v],
       ['supplier', (r, v) => (r.suppliers || '').includes(v)],
       // 日期按「批次到货日」筛：只要这堆货里有落在这个区间的批次就出来，数量仍是合计
       ['df', (r, v) => !r.arrived_to || (r.arrived_to || '') >= v],
@@ -1002,6 +1006,8 @@ Object.assign(PAGES, {
       fText('库位', 'location', '模糊搜索', 150),
       fText('柜号', 'ctr', '模糊搜索', 140),
       fSel('客户', 'customer', ['- 全部 -', ...Array.from(new Set(d.data.map(r => r.customer).filter(Boolean)))]),
+      fSel('颜色 COLOR', 'color', ['- 全部 -', ...Array.from(new Set(d.data.map(r => r.color).filter(Boolean)))]),
+      fSel('状态 STATUS', 'status', ['- 全部 -', 'AVAILABLE', 'ERROR', 'REPACKED']),
       fSel('供应商', 'supplier', ['- 全部 -', ...sup.map(x => x.name)]),
       fDate('到货日 从', 'df'), fDate('到', 'dt'),
     ], 'invq');
@@ -1009,10 +1015,19 @@ Object.assign(PAGES, {
       id: 'invq', rows, key: 'sku', select: true, selLabel: '行已选',
       cols: [
         { t: 'SKU', k: 'sku', render: r => `<span class="link" data-act="itemDetail" data-sku="${esc(r.sku)}">${esc(r.sku)}</span>` },
+        { t: 'STATUS', k: 'status', render: r => {
+            const st = r.status || 'AVAILABLE';
+            const cls = st === 'ERROR' ? 'pill red' : (st === 'REPACKED' ? 'pill amber' : 'pill green');
+            const tip = st === 'ERROR' ? (r.note || (r.customer ? '' : '')) : (st === 'REPACKED' ? '已换包装，出库前确认包装' : '');
+            return `<span class="${cls}" ${tip ? `title="${esc(tip)}"` : ''}>${st}</span>`
+              + (r.note ? `<div class="sub">${esc(r.note)}</div>` : '');
+          } },
         { t: '品名', k: 'name', render: r => `${esc(r.name)}<div class="sub">${esc([r.color, r.size].filter(Boolean).join(' / '))}</div>` },
         { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
         { t: '供应商', k: 'suppliers', render: r => esc(r.suppliers || '-') },
-        { t: '库位', k: 'location', render: r => esc(r.location) },
+        { t: '通道 AISLE', k: 'aisle', render: r => `<b>${esc(r.aisle || '-')}</b>` },
+        { t: '货位 SPOT', k: 'spot', render: r => esc(r.spot || '-') },
+        { t: '库位', k: 'location', render: r => `<span class="sub">${esc(r.location)}</span>` },
         { t: '柜号', k: 'containers', render: r => `<span class="sub">${esc(r.containers || '-')}</span>` },
         { t: '批次到货', k: 'arrived_from', render: r => r.arrived_from
             ? `<span class="sub">${esc(r.arrived_from)}${r.arrived_to && r.arrived_to !== r.arrived_from ? ' ~ ' + esc(r.arrived_to) : ''}</span>`
@@ -2194,6 +2209,12 @@ function locDialog(row) {
           <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>`
         : `<div class="f-item" style="margin-top:10px"><label>描述（中文）</label>
           <input id="locDesc" value="${edit ? esc(row.desc || '') : ''}" placeholder="例如 C区 第1排"></div>`}
+        <div style="display:flex;gap:10px;margin-top:10px">
+          <div class="f-item" style="flex:1"><label>Aisle 通道</label>
+            <input id="locAisle" value="${edit ? esc(row.aisle || '') : ''}" placeholder="A"></div>
+          <div class="f-item" style="flex:1"><label>Spot 货位</label>
+            <input id="locSpot" value="${edit ? esc(row.spot || '') : ''}" placeholder="01"></div>
+        </div>
         <div class="f-item" style="margin-top:10px"><label>${en ? 'Description' : 'Description (EN)'}</label>
           <input id="locDescEn" value="${edit ? esc(row.descr_en || '') : ''}" placeholder="e.g. Zone C · Row 1"></div>
         ${edit ? '' : `<div style="margin-top:16px;border-top:1px dashed var(--line);padding-top:12px">
@@ -2584,17 +2605,20 @@ Object.assign(ACT, {
     } catch (e) { toast(e.message, 'err'); }
   },
   locAdd: () => locDialog(null),
-  locEdit: (el) => locDialog({ code: el.dataset.code, desc: el.dataset.desc, descr_en: el.dataset.descen }),
+  locEdit: (el) => locDialog({ code: el.dataset.code, desc: el.dataset.desc, descr_en: el.dataset.descen,
+    aisle: el.dataset.aisle || '', spot: el.dataset.spot || '' }),
   locDlgClose: () => { const d = document.getElementById('locDlg'); if (d) d.remove(); },
   locSave: async (el) => {
     const oldCode = el.dataset.old || '';
     const code = (($('#locCode') || {}).value || '').trim();
     const description = (($('#locDesc') || {}).value || '').trim();
     const description_en = (($('#locDescEn') || {}).value || '').trim();
+    const aisle = (($('#locAisle') || {}).value || '').trim().toUpperCase();
+    const spot = (($('#locSpot') || {}).value || '').trim();
     if (!code) return toast('库位码不能为空', 'warn');
     try {
-      if (oldCode) await api('/api/wms/locations/' + encodeURIComponent(oldCode), { method: 'POST', body: { code, description, description_en } });
-      else await api('/api/wms/locations', { method: 'POST', body: { code, description, description_en } });
+      if (oldCode) await api('/api/wms/locations/' + encodeURIComponent(oldCode), { method: 'POST', body: { code, description, description_en, aisle, spot } });
+      else await api('/api/wms/locations', { method: 'POST', body: { code, description, description_en, aisle, spot } });
       ACT.locDlgClose();
       toast(oldCode ? '库位已更新' : '库位已新增');
       S.cache.location = null; S.cache.invq = null; S.cache.item = null;

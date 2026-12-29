@@ -801,6 +801,21 @@ def migrate(conn):
         ("shipped_qty", "INTEGER DEFAULT 0"),
     ])
     # 功能4/5 订单：客户 PO、PT#（可改、尽量保留）、CONTROL# 负责人、柜号、履约状态与短装
+    # 库位拆成「通道 AISLE + 货位 SPOT」：客户的表就是这么看货的（A-01 = A 通道 01 位）
+    _add_cols("locations", [("aisle", "TEXT"), ("spot", "TEXT")])
+    # 库存三态：AVAILABLE 可分配 / ERROR 不良品（不可分配）/ REPACKED 已换包装待出
+    _add_cols("stock", [("status", "TEXT")])
+    try:
+        _c = db()
+        for _r in _c.execute("SELECT code, aisle, spot FROM locations").fetchall():
+            _code = (_r["code"] or "").strip()
+            if _code and not (_r["aisle"] or "").strip():
+                _m = re.match(r"^([A-Za-z]+)[-\s]?(\d+)$", _code)
+                _a, _sp = ((_m.group(1).upper(), _m.group(2)) if _m else (_code, ""))
+                _c.execute("UPDATE locations SET aisle=?, spot=? WHERE code=?", (_a, _sp, _code))
+        _c.commit()
+    except Exception:
+        pass
     _add_cols("orders", [
         ("po_no", "TEXT"), ("pt_no", "TEXT"), ("control_by", "TEXT"),
         ("container_no", "TEXT"),
@@ -3645,6 +3660,18 @@ class Handler(BaseHTTPRequestHandler):
                                           (body.get("result_note") or "").strip(), now(),
                                           (body.get("defect_location") or "DEF-01").strip(), from_loc,
                                           "vas", user["username"]))
+                    # 换包装（repack）完成后把该款在该库位的库存标成 REPACKED：
+                    # 数量不动，只标状态，出库建单时会提示这批货是换过包装的
+                    if (v["service_type"] or "") == "repack":
+                        _rl = (body.get("location") or v["location"] or "").strip()
+                        _rs = (body.get("sku") or v["sku"] or "").strip()
+                        if _rl and _rs:
+                            _rp = conn.execute("SELECT id FROM products WHERE UPPER(sku)=UPPER(?)",
+                                               (_rs,)).fetchone()
+                            if _rp:
+                                conn.execute("""UPDATE stock SET status='REPACKED', updated_at=?
+                                                 WHERE product_id=? AND location=?""",
+                                             (now(), _rp["id"], _rl))
                     conn.execute("""UPDATE vas_orders SET status='done', result_note=?, defect_qty=?, defect_type=?,
                                       location=?, done_at=?, assignee=COALESCE(assignee,?) WHERE id=?""",
                                  ((body.get("result_note") or "").strip(), dq,
@@ -6468,7 +6495,8 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
 
             if path == "/api/wms/locations":
                 rows = conn.execute("""
-                    SELECT l.code, COALESCE(l.description,'') descr, COALESCE(l.description_en,'') descr_en,
+                    SELECT l.code, COALESCE(l.aisle,'') aisle, COALESCE(l.spot,'') spot,
+                      COALESCE(l.description,'') descr, COALESCE(l.description_en,'') descr_en,
                       (SELECT COUNT(DISTINCT st.product_id) FROM stock st WHERE st.location=l.code AND st.qty>0) skus,
                       (SELECT IFNULL(SUM(st.qty),0) FROM stock st WHERE st.location=l.code) qty
                     FROM locations l WHERE IFNULL(l.deleted_at,'')='' ORDER BY l.code""").fetchall()
@@ -6807,31 +6835,41 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                            sl.lot_id, IFNULL(l.no,'') lot_no, IFNULL(l.invoice_no,'') invoice_no,
                            IFNULL(l.arrived_date,'') arrived_date, IFNULL(s.name,'') supplier,
                            IFNULL(c.name,'') customer, sl.location, sl.qty,
-                           IFNULL(l.container_no,'') container_no
+                           IFNULL(l.container_no,'') container_no,
+                           IFNULL(loc2.aisle,'') aisle, IFNULL(loc2.spot,'') spot
                          FROM stock_lots sl JOIN products p ON p.id=sl.product_id AND p.status='active'
                          LEFT JOIN lots l ON l.id=sl.lot_id
                          LEFT JOIN suppliers s ON s.id=l.supplier_id
                          LEFT JOIN customers c ON c.id=l.customer_id
+                         LEFT JOIN locations loc2 ON loc2.code=sl.location
                          WHERE sl.qty>0"""
                 args = []
                 if q:
                     sql += " AND (p.sku LIKE ? OR IFNULL(l.no,'') LIKE ? OR sl.location LIKE ?)"
                     args = ["%%%s%%" % q] * 3
+                _color = (qs.get("color") or [""])[0].strip()
+                if _color:
+                    sql += " AND p.color=?"; args.append(_color)
                 sql += " ORDER BY p.sku, IFNULL(l.arrived_date,'9999'), sl.location LIMIT 2000"
                 return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
 
             if path == "/api/wms/inventory":
                 q = (qs.get("q") or [""])[0].strip()
                 sql = """SELECT p.id product_id, p.sku, p.name, p.color, p.size, IFNULL(c.name,'') customer,
-                           st.location, st.qty total, IFNULL(loc.description_en,'') loc_desc
+                           st.location, st.qty total, IFNULL(loc.description_en,'') loc_desc,
+                           IFNULL(loc.aisle,'') aisle, IFNULL(loc.spot,'') spot,
+                           UPPER(COALESCE(NULLIF(st.status,''),'AVAILABLE')) st_status
                          FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
                          LEFT JOIN spus s ON s.id=p.spu_id LEFT JOIN customers c ON c.id=s.customer_id
                          LEFT JOIN locations loc ON loc.code=st.location
                          WHERE st.qty>0"""
                 args = []
+                color = (qs.get("color") or [""])[0].strip()
                 if q:
                     sql += " AND (p.sku LIKE ? OR st.location LIKE ?)"
                     args = ["%%%s%%" % q] * 2
+                if color:
+                    sql += " AND p.color=?"; args.append(color)
                 sql += " ORDER BY p.sku LIMIT 2000"
                 # 每个「款 × 库位」背后压着哪几家供应商、哪段到货日：给库存查询按供应商/日期筛用
                 agg = {}
@@ -6862,8 +6900,13 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                         alloc = self._allocated_qty(conn, pid)
                         seen[r["sku"]] = alloc
                     d["allocated"] = alloc
-                    d["available"] = max(0, (r["total"] or 0) - alloc)
-                    d["status"] = "Good"
+                    stt = (d.get("st_status") or "AVAILABLE").upper()
+                    if stt not in ("AVAILABLE", "ERROR", "REPACKED"):
+                        stt = "AVAILABLE"
+                    # 只有 AVAILABLE 能被分配；ERROR / REPACKED 都算不可用
+                    d["available"] = max(0, (r["total"] or 0) - alloc) if stt == "AVAILABLE" else 0
+                    d["status"] = stt
+                    d.pop("st_status", None)
                     a = agg.get((r["product_id"], r["location"])) or {}
                     d["suppliers"] = " / ".join(a.get("sup") or [])
                     d["arrived_from"] = a.get("from") or ""
@@ -6871,7 +6914,41 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     d["containers"] = ", ".join(a.get("ctr") or [])
                     d["cartons"] = ((d["total"] or 0) + 23) // 24
                     rows.append(d)
+                # 不良品台账里还有货的行，作为 ERROR 单独列出：不可分配，不计入可用
+                dsql = ("SELECT p.id product_id, p.sku, p.name, p.color, p.size,"
+                        " IFNULL(c.name,'') customer, IFNULL(d.location,'') location,"
+                        " SUM(d.qty) total, IFNULL(MAX(d.defect_type),'') defect_type,"
+                        " IFNULL(MAX(d.source_no),'') source_no,"
+                        " IFNULL(loc3.aisle,'') aisle, IFNULL(loc3.spot,'') spot"
+                        " FROM defect_stock d JOIN products p ON p.id=d.product_id"
+                        " LEFT JOIN spus s ON s.id=p.spu_id LEFT JOIN customers c ON c.id=s.customer_id"
+                        " LEFT JOIN locations loc3 ON loc3.code=d.location"
+                        " WHERE d.qty>0")
+                dargs = []
+                if q:
+                    dsql += " AND p.sku LIKE ?"; dargs.append("%%%s%%" % q)
+                if color:
+                    dsql += " AND p.color=?"; dargs.append(color)
+                dsql += " GROUP BY p.id, d.location ORDER BY p.sku"
+                for r in conn.execute(dsql, dargs):
+                    d = dict(r)
+                    d["allocated"] = 0
+                    d["available"] = 0
+                    d["status"] = "ERROR"
+                    d["suppliers"] = ""
+                    d["arrived_from"] = ""; d["arrived_to"] = ""
+                    d["containers"] = ""; d["cartons"] = 0
+                    d["loc_desc"] = ""
+                    d["note"] = (d.pop("defect_type", "") or "") + (
+                        (" · " + d.pop("source_no", "")) if d.get("source_no") else "")
+                    rows.append(d)
+                rows.sort(key=lambda x: (x.get("sku") or "", x.get("status") or ""))
                 return self.send_json({"ok": True, "data": rows}) or True
+
+            if path == "/api/wms/colors":
+                rows = conn.execute("""SELECT DISTINCT p.color FROM stock st JOIN products p ON p.id=st.product_id
+                                        WHERE st.qty>0 AND IFNULL(p.color,'')<>'' ORDER BY p.color""").fetchall()
+                return self.send_json({"ok": True, "data": [r["color"] for r in rows]}) or True
 
             if path == "/api/wms/moves/history":
                 days = 30
@@ -7130,8 +7207,12 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     if conn.execute("SELECT 1 FROM locations WHERE code=?", (code,)).fetchone():
                         skipped.append(code)
                         continue
-                    conn.execute("INSERT INTO locations(code,description,description_en) VALUES(?,?,?)",
-                                 (code, (it.get("description") or "").strip(),
+                    _m = re.match(r"^([A-Za-z]+)[-\s]?(\d+)$", code)
+                    aisle = (it.get("aisle") or (_m.group(1).upper() if _m else code)).strip().upper()
+                    spot = (it.get("spot") or (_m.group(2) if _m else "")).strip()
+                    conn.execute("""INSERT INTO locations(code,aisle,spot,description,description_en)
+                                    VALUES(?,?,?,?,?)""",
+                                 (code, aisle, spot, (it.get("description") or "").strip(),
                                   (it.get("description_en") or "").strip()))
                     added.append(code)
                 conn.commit()
@@ -7172,8 +7253,17 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     if clash and clash["c"] > 0:
                         raise BizError("location_mix_conflict", code=new_code, n=clash["c"])
                 conn.execute("BEGIN")
-                conn.execute("UPDATE locations SET code=?, description=?, description_en=? WHERE code=?",
-                             (new_code, (body.get("description", row["description"]) or "").strip(),
+                _mm = re.match(r"^([A-Za-z]+)[-\s]?(\d+)$", new_code)
+                aisle = (body.get("aisle", row["aisle"] if "aisle" in row.keys() else "") or "").strip()
+                spot = (body.get("spot", row["spot"] if "spot" in row.keys() else "") or "").strip()
+                if not aisle:
+                    aisle = (_mm.group(1).upper() if _mm else new_code)
+                if not spot and _mm:
+                    spot = _mm.group(2)
+                conn.execute("""UPDATE locations SET code=?, aisle=?, spot=?, description=?, description_en=?
+                                 WHERE code=?""",
+                             (new_code, aisle.upper(), spot,
+                              (body.get("description", row["description"]) or "").strip(),
                               (body.get("description_en", row["description_en"]) or "").strip(), old_code))
                 if new_code != old_code:
                     # 改名必须把库存 / 流水 / 盘点行一起搬，否则历史全断

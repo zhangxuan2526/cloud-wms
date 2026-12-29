@@ -983,7 +983,7 @@
     '⇪ Excel 导单': '⇪ Import Excel', '⬆ 期初库存导入': '⬆ Opening Balance Import',
 
     /* 列表页 */
-    '📦 批次库存': '📦 Stock by Lot', '🎫 来货批次': '🎫 Lots',
+    '📦 批次库存': '📦 Stock by Batch', '🎫 来货批次': '🎫 Lots',
     '批次号': 'Lot no.', '已出': 'Shipped out', '未建档': 'Not on file',
     '批次号 / 发票号 / 柜号 / 供应商': 'Lot / Invoice / Container / Vendor',
     '款号 / 批次号 / 库位': 'Style / Lot / Lot',

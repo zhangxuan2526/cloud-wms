@@ -2227,11 +2227,17 @@ Cotton Tee	Navy	L	5"></textarea>
 
   async function pageInvLot() {
     const kw = (S.q.invlot || {}).kw || '';
-    const rows = (await api('/api/wms/inventory/by-lot?q=' + encodeURIComponent(kw))).data || [];
+    const cl = (S.q.invlot || {}).color || '';
+    const rows = (await api('/api/wms/inventory/by-lot?q=' + encodeURIComponent(kw)
+      + (cl ? '&color=' + encodeURIComponent(cl) : ''))).data || [];
+    const colors = Array.from(new Set(rows.map(r => r.color).filter(Boolean))).sort();
     let h = head('📦 批次库存 <span class="mx-sub">同一款不同批次分列；出库按批次指定发货</span>',
       `<button class="btn-o" data-v3="opening">⬆ 期初库存导入</button>
        <button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
-    h += filterBar([fText('款号 / 批次号 / 库位', 'kw', '模糊搜索', 280)], 'invlot');
+    h += filterBar([
+      fText('款号 / 批次号 / 库位', 'kw', '模糊搜索', 240),
+      fSel('颜色 COLOR', 'color', ['- 全部 -', ...colors]),
+    ], 'invlot');
     h += table({
       id: 'invlot', rows, key: 'lot_id',
       cols: [
@@ -2242,7 +2248,9 @@ Cotton Tee	Navy	L	5"></textarea>
         { t: '供应商', k: 'supplier', render: r => esc(r.supplier || '-') },
         { t: '到货日', k: 'arrived_date', render: r => esc(r.arrived_date || '-') },
         { t: '柜号', k: 'container_no', render: r => `<span class="mono">${esc(r.container_no || '-')}</span>` },
-        { t: '库位', k: 'location', render: r => `<span class="mono">${esc(r.location || '')}</span>` },
+        { t: '通道 AISLE', k: 'aisle', render: r => `<b>${esc(r.aisle || '-')}</b>` },
+        { t: '货位 SPOT', k: 'spot', render: r => esc(r.spot || '-') },
+        { t: '库位 Lot', k: 'location', render: r => `<span class="mono">${esc(r.location || '')}</span>` },
         { t: '件数', k: 'qty', render: r => `<b>${num(r.qty || 0)}</b>` },
         { t: '箱数', k: 'cartons', render: r => Math.ceil((r.qty || 0) / 24) },
       ],
@@ -2358,6 +2366,15 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         'Customers and styles appear in the dropdowns and search boxes when you build a document.',
         'Keep style names exactly as they appear on the customer Invoice; import matching is more accurate.')}
 
+      ${howto('client', 'Clients (brands) under a customer',
+        'A customer is the trading group you invoice. Each group has one or more receiving brands; a brand is the CLIENT that the goods finally go to.',
+        ['Go to <b>Master data → Clients</b> and click <b>New</b>.',
+         'Pick the <b>customer</b> (the group) it belongs to, then enter the client code, brand name, receiving address, contact, email and phone.',
+         'On an outbound order, choose the <b>CLIENT</b> after the customer (the list only shows that customer\'s brands) and enter <b>CLIENT PO#</b> when the brand issues its own purchase order.',
+         'Filter outbound orders, inventory and shipments by CLIENT; Pick Ticket and Packing List print both CLIENT and CLIENT PO# next to the customer.'],
+        'A customer can have many clients. Stock is still owned by the customer; the client only decides where the goods are shipped and whose PO number is printed.',
+        'Deleting a client keeps its historical orders; the client is hidden from new documents but old documents still print its name.')}
+
       ${howto('in', 'Receive cargo',
         'Records one shipment: one lot per vendor Invoice, with actual cartons and quantities; stock is posted on submit.',
         ['Go to <b>Inbound → Inbound Orders</b> and click <b>New Inbound Order</b>.',
@@ -2400,14 +2417,14 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
          'When the work is done, open the ticket and click <b>Complete</b>; if goods are defective, record which location to deduct from and which defect location to book into.'],
         'Open tickets appear on the outbound order and the shipping confirmation prompts the quantity.')}
 
-      ${howto('ship', 'Ship',
-        'Records loading or container stuffing and deducts stock on confirmation. One shipment is one departure; an order can ship in several shipments.',
-        ['Open the outbound order and click <b>Ship</b> at the end of the line, or create a shipment from <b>Outbound → Shipments</b>.',
-         'Select the lines and lots to ship; the earliest arrival lot is selected by default, change it when the customer designates a lot.',
-         'Enter ship date, mode, carrier, container and seal.',
-         'Check and click <b>Confirm shipment</b>.'],
-        'Stock is deducted at the shipped quantity; anything not shipped stays on the original order and can be shipped later.',
-        'Cancelling a shipment does not roll back confirmed stock; process it as an actual return.')}
+      ${howto('ship', 'Staging and shipping',
+        'Staging marks an order as ready for pickup; shipping records the actual loading, deducts stock at the shipped quantity and keeps one date line per departure. One shipment can carry several outbound orders from the same truckload.',
+        ['Optional: on the outbound order click <b>Pack</b> when the goods are picked and staged. The order shows <b>PACKED</b> and can be unpacked again.',
+         'Open the outbound order and click <b>Ship</b>, or go to <b>Outbound → Shipments</b> and add several outbound orders to the same shipment.',
+         'Enter the ship date (required, one date per departure), carrier, container and seal; pick the lot manually for each line — the system does not pick a lot for you.',
+         'The default shipped quantity is what is still open on the order and can be lowered. The <b>review</b> table shows order, client, CLIENT PO#, this shipment, remaining and total — check it, then click <b>Confirm (deduct stock)</b>; a second click posts it.'],
+        'Stock is deducted immediately at the shipped quantity, so nobody can oversell the same style while the truck is still on its way. If an order cannot be fully covered, what is available ships first and the shortage is written into the shipment remark as a separate note line, leaving the rest open on the order.',
+        'There is no draft state: creating a shipment posts it. If the shipment covers several customers the shipment header leaves the customer blank and each line keeps its own.')}
 
       ${howto('bill', 'Storage billing',
         'Charges storage per batch. The amount is entered at receiving and settles when the batch is fully cleared.',
