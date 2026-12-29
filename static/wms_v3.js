@@ -78,6 +78,12 @@
   };
   const v3Status = s => { const x = STATUS_CN[s] || [s, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
   const PRIO_CN = { normal: ['普通', 'grey'], urgent: ['加急', 'amber'], critical: ['特急', 'red'] };
+  /* 运营主体（我们自己）不是客户：历史数据里万一把它挂成客户，界面一律不显示 */
+  const OPERATOR = 'FAMOUS TARGET';
+  function custLabel(v) {
+    const t = String(v == null ? '' : v).trim();
+    return t.toUpperCase() === OPERATOR ? '' : t;
+  }
   const v3Prio = v => { const x = PRIO_CN[v || 'normal'] || [v, 'grey']; return `<span class="pill ${x[1]}">${x[0]}</span>`; };
   const dueCell = (due, status) => {
     if (!due) return '-';
@@ -1069,7 +1075,7 @@
         const remain = Math.max(0, (o.qty || 0) - (o.shipped || 0));
         const pr = o.priority || 'normal';
         h += `<tr class="${pr === 'critical' ? 'row-critical' : pr === 'urgent' ? 'row-urgent' : ''}">
-          <td class="mono">${esc(o.no)}</td><td>${esc(o.customer || '-')}</td>
+          <td class="mono">${esc(o.no)}</td><td>${esc(custLabel(o.customer) || '-')}</td>
           <td>${esc((o.created_at || '').slice(0, 10))}</td>
           <td>${dueCell(o.due_date, o.status)}</td>
           <td class="num">${num(o.qty)}</td><td class="num">${num(o.shipped)}</td>
@@ -1087,7 +1093,7 @@
         <th>运输方式</th><th>承运商</th><th class="num">订单</th><th class="num">件数</th><th>状态</th><th></th></tr></thead><tbody>`;
       loads.forEach(s => {
         h += `<tr><td class="mono">${esc(s.no)}</td><td>${esc(s.ship_date || '-')}</td>
-          <td>${esc(s.customer || '-')}</td><td>${esc(MODE_CN[s.mode] || s.mode || '-')}</td>
+          <td>${esc(custLabel(s.customer) || '-')}</td><td>${esc(MODE_CN[s.mode] || s.mode || '-')}</td>
           <td>${esc(s.carrier || '-')}</td><td class="num">${num(s.orders)}</td><td class="num">${num(s.qty)}</td>
           <td>${v3Status(s.status)}</td>
           <td class="act">${s.status === 'draft' && !isRO()
@@ -1163,7 +1169,7 @@
         { t: '入库单', k: 'no', render: r => `<span class="link" data-v3="asndetail" data-id="${r.id}">${esc(r.no)}</span>
             ${r.voided_at ? '<span class="pill red" style="margin-left:6px">入库单已作废</span>' : ''}
             <div class="sub">${esc(r.container_no || '')}${r.bl_no ? ' · ' + esc(r.bl_no) : ''}</div>` },
-        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '客户', k: 'customer', render: r => esc(custLabel(r.customer) || '-') },
         { t: '到货日', k: 'arrived_date', render: r => esc((r.arrived_date || r.created_at || '').slice(0, 10)) },
         { t: '行 · 实收 / 入账', k: 'lines', render: r => `${num(r.lines)} 行 · 实收 ${num(r.received)}
             ${Number(r.posted) !== Number(r.received)
@@ -1196,7 +1202,7 @@
     const rcDim = (a.rc_l && a.rc_w && a.rc_h)
       ? `${a.rc_l} × ${a.rc_w} × ${a.rc_h} in` : '-';
     let h = `<div class="kv2">
-      <div><span>客户</span><b>${esc(a.customer || '-')}</b></div>
+      <div><span>客户</span><b>${esc(custLabel(a.customer) || '-')}</b></div>
       <div><span>供应商</span><b>${esc(a.supplier_name || a.supplier || '-')}</b></div>
       <div><span>到货日</span><b>${esc((a.arrived_date || '').slice(0, 10) || '-')}</b></div>
       <div><span>实收箱数</span><b>${a.rc_cartons ? num(a.rc_cartons) + ' 箱' : '-'}</b></div>
@@ -1275,7 +1281,7 @@
       cols: [
         { t: '单号', k: 'no', render: r => `<span class="link" data-v3="orderdetail" data-id="${r.id}">${esc(r.no)}</span>
             ${r.customer_ref ? `<div class="sub">客户 ${esc(r.customer_ref)}</div>` : ''}` },
-        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '客户', k: 'customer', render: r => esc(custLabel(r.customer) || '-') },
         { t: '下单日', k: 'created_at', render: r => esc((r.created_at || '').slice(0, 10)) },
         { t: '要求交期', k: 'due_date', render: r => dueCell(r.due_date, r.status) },
         { t: '订购 · 未发', k: 'qty', render: r => `${num(r.qty)} · <b class="${r.remaining ? 'warn' : ''}">${num(r.remaining)}</b>` },
@@ -1301,7 +1307,7 @@
     const vas = vr.data || [];
     const overdue = (o.status === 'created' || o.status === 'partial') && o.due_date && o.due_date < today();
     let h = `<div class="kv2">
-      <div><span>客户</span><b>${esc(o.customer || '-')}</b></div>
+      <div><span>客户</span><b>${esc(custLabel(o.customer) || '-')}</b></div>
       <div><span>客户单号 <i class="u no-i18n">Customer ref</i></span><b>${esc(o.customer_ref || '-')}</b></div>
       <div><span>下单日</span><b>${esc((o.created_at || '').slice(0, 10))}</b></div>
       <div><span>要求交期 <i class="u no-i18n">Due date</i></span><b class="${overdue ? 'due-late' : ''}">${esc(o.due_date || '-')}${overdue ? ' ⚠ 已超期' : ''}</b></div>
@@ -1448,7 +1454,7 @@
       <div class="sec-t">选择待发运出库单 <span class="mx-sub">支持分批发运，未发数量保留在原订单</span></div>
       <div class="pick-row">
         <select id="s_order" style="flex:1">${open.map(o =>
-          `<option value="${o.id}" ${String(o.id) === String(presetOrderId) ? 'selected' : ''}>${esc(o.no)} · ${esc(o.customer || '-')} · 未发 ${num(o.remaining)}</option>`).join('')}</select>
+          `<option value="${o.id}" ${String(o.id) === String(presetOrderId) ? 'selected' : ''}>${esc(o.no)} · ${esc(custLabel(o.customer) || '-')} · 未发 ${num(o.remaining)}</option>`).join('')}</select>
         <button class="btn-solid mini" data-v3="addorder">＋ 加这张单的行</button>
       </div>
       <div id="s_lines"></div>`;
@@ -1585,7 +1591,7 @@
       <th>出清日</th><th class="num">停留天</th><th class="num">实收</th><th class="num">余量</th>
       <th class="num">仓储费 USD</th><th>状态</th><th>费用备注</th></tr></thead><tbody>`;
     rows.forEach(r => {
-      h += `<tr><td class="mono">${esc(r.no)}</td><td>${esc(r.customer || '-')}</td>
+      h += `<tr><td class="mono">${esc(r.no)}</td><td>${esc(custLabel(r.customer) || '-')}</td>
         <td>${esc(String(r.arrived || '').slice(0, 10))}</td>
         <td>${esc(String(r.charge_closed_at || '').slice(0, 10) || '—')}</td>
         <td class="num">${r.days == null ? '-' : num(r.days)}</td>
@@ -1722,7 +1728,7 @@ Cotton Tee	Navy	L	5"></textarea>
         { t: 'SKU', k: 'sku', render: r => `<span class="mono">${esc(r.sku)}</span>` },
         { t: '品名', k: 'name', render: r => `${esc(r.name || '')}${r.status === 'inactive' ? ' <span class="pill grey">已停用</span>' : ''}` },
         { t: '颜色 / 尺码', k: 'color', render: r => esc([r.color, r.size].filter(Boolean).join(' / ') || '-') },
-        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '客户', k: 'customer', render: r => esc(custLabel(r.customer) || '-') },
         { t: '库位', k: 'locations', render: r => `<span class="sub">${esc(r.locations || '-')}</span>` },
         { t: '在库', k: 'on_hand', cls: 'num', render: r => num(r.on_hand) },
         { t: '可用', k: 'available', cls: 'num', render: r => `<b>${num(r.available)}</b>` },
@@ -1976,7 +1982,7 @@ Cotton Tee	Navy	L	5"></textarea>
       cols: [
         { t: '批次号', k: 'no', render: r => `<b class="mono">${esc(r.no || '')}</b>` },
         { t: '供应商', k: 'supplier', render: r => esc(r.supplier || '未建档') },
-        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '客户', k: 'customer', render: r => esc(custLabel(r.customer) || '-') },
         { t: '发票号', k: 'invoice_no', render: r => `<span class="mono">${esc(r.invoice_no || '-')}</span>` },
         { t: '到货日', k: 'arrived_date', render: r => esc(r.arrived_date || '-') },
         { t: '柜号', k: 'container_no', render: r => esc(r.container_no || '-') },
@@ -2007,7 +2013,7 @@ Cotton Tee	Navy	L	5"></textarea>
     h += `<div class="sec-t">出库去向</div>`;
     h += (d.outbound || []).length ? `<table class="mini-tb"><thead><tr><th>发运单</th><th>出库单</th><th>客户</th><th>发运日</th><th class="r">件数</th><th>状态</th></tr></thead><tbody>
       ${d.outbound.map(x => `<tr><td class="mono">${esc(x.no)}</td><td class="mono">${esc(x.order_no || '-')}</td>
-        <td>${esc(x.customer || '-')}</td><td>${esc(x.ship_date || '-')}</td><td class="r">${num(x.qty)}</td>
+        <td>${esc(custLabel(x.customer) || '-')}</td><td>${esc(x.ship_date || '-')}</td><td class="r">${num(x.qty)}</td>
         <td>${esc(x.status || '')}</td></tr>`).join('')}</tbody></table>`
       : '<div class="mx-hint">暂无出库记录。</div>';
     h += `<div class="sec-t">库存动作记录</div>`;
@@ -2466,7 +2472,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     const h = rows.length ? `<table class="mini-tb"><thead><tr><th>发运单</th><th>发运日</th><th>客户</th>
         <th>运输方式</th><th>柜号 / 封条</th><th class="r">件数</th><th></th></tr></thead><tbody>
       ${rows.map(r => `<tr><td class="mono">${esc(r.no)}</td><td>${esc(r.ship_date || '-')}</td>
-        <td>${esc(r.customer || '-')}</td><td>${esc(U.MODE_CN[r.mode] || r.mode || '-')}</td>
+        <td>${esc(custLabel(r.customer) || '-')}</td><td>${esc(U.MODE_CN[r.mode] || r.mode || '-')}</td>
         <td>${esc(r.container_no || '-')}<div class="sub">${esc(r.seal_no || '')}</div></td>
         <td class="r">${num(r.qty)}</td>
         <td><span class="link" data-v3="shipdetail" data-id="${r.id}">明细 ›</span></td></tr>`).join('')}
@@ -2494,7 +2500,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         { t: '发运单', k: 'no', render: r => `<span class="link" data-v3="shipdetail" data-id="${r.id}">${esc(r.no)}</span>
             <div class="sub">${esc(r.doc_no || '')}</div>` },
         { t: '发运日', k: 'ship_date', render: r => esc(r.ship_date || '-') },
-        { t: '客户', k: 'customer', render: r => esc(r.customer || '-') },
+        { t: '客户', k: 'customer', render: r => esc(custLabel(r.customer) || '-') },
         { t: '运输方式', k: 'mode', render: r => esc(U.MODE_CN[r.mode] || r.mode || '-') },
         { t: '承运商', k: 'carrier', render: r => esc(r.carrier || '-') },
         { t: '柜号 / 封条', k: 'container_no', render: r => `${esc(r.container_no || '-')}<div class="sub">${esc(r.seal_no || '')}</div>` },

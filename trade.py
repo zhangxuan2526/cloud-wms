@@ -52,10 +52,24 @@ _DEP_TABLES = ("spus", "asns", "orders", "batches", "loads", "returns",
                "import_profiles", "users")
 
 
+def _client_customer(conn, skip_id):
+    """挑一个真正的货主客户：单据引用最多、且不是运营主体自己的那条档案。"""
+    try:
+        row = conn.execute("""SELECT c.id, COUNT(o.id) n FROM customers c
+                                LEFT JOIN orders o ON o.customer_id=c.id
+                               WHERE c.id<>? AND UPPER(TRIM(c.name))<>? AND COALESCE(c.deleted_at,'')=''
+                               GROUP BY c.id ORDER BY n DESC, c.id ASC LIMIT 1""",
+                           (skip_id, OPERATING_COMPANY.upper())).fetchone()
+        return row["id"] if row else None
+    except Exception:
+        return None
+
+
 def purge_operating_company_customer(conn):
     """历史库里若把运营主体（FAMOUS TARGET）存成了客户，启动时清掉。
 
-    没有任何单据引用 => 直接删；有引用 => 软删除（deleted_at），单据仍可口径不变地回查名字。
+    单据还引用着这条错档案时，先把引用整体挪给真正的货主客户（引用最多的那条），
+    再把这条档案删掉——不能留着，否则出库单、发运单上会把我们自己的公司名当客户显示。
     """
     rows = conn.execute("SELECT id, IFNULL(deleted_at,'') d FROM customers WHERE UPPER(TRIM(name))=?",
                         (OPERATING_COMPANY.upper(),)).fetchall()
@@ -69,7 +83,20 @@ def purge_operating_company_customer(conn):
                     break
             except Exception:
                 continue          # 表不存在或字段缺失，跳过
-        if used:
+        target = _client_customer(conn, cid) if used else None
+        if target:
+            for tbl in _DEP_TABLES:
+                try:
+                    conn.execute("UPDATE %s SET customer_id=? WHERE customer_id=?" % tbl, (target, cid))
+                except Exception:
+                    continue
+            try:
+                conn.execute("UPDATE spus SET customer_id=? WHERE customer_id=?", (target, cid))
+            except Exception:
+                pass
+            conn.execute("DELETE FROM product_aliases WHERE customer_id=?", (cid,))
+            conn.execute("DELETE FROM customers WHERE id=?", (cid,))
+        elif used:
             if not r["d"]:
                 conn.execute("UPDATE customers SET deleted_at=? WHERE id=?", (now(), cid))
         else:
