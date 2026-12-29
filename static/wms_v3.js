@@ -88,12 +88,23 @@
   /* ================================================================
      矩阵录入：款号 → 颜色 × 尺码 → 填数
      ================================================================ */
-  function paintMatrix(mode) {
-    const box = D.getElementById('v3mx');
-    if (!box) return;
-    const st = V3.b;
-    if (!st.spu) { box.innerHTML = '<div class="mx-hint">请先输入款号，再载入款式</div>'; return; }
-    const vars = st.spu.variants || [];
+  /* 一个款一块矩阵：本单加了几个款就往下排几块，全部同时可见、都能直接填，
+     不需要点上面的款式条切换。块内一行 = 一个颜色，行合计随填随算。 */
+  function spuStore(st) {
+    st.spus = st.spus || {};
+    return st.spus;
+  }
+  function spuList(st) {
+    const m = spuStore(st);
+    let codes = (st.loaded || []).slice();
+    if (!codes.length && st.spu && st.spu.code) codes = [st.spu.code];
+    const out = [];
+    codes.forEach(c => { const k = String(c).toUpperCase(); if (!out.some(x => String(x.code).toUpperCase() === k)) {
+      if (m[k]) out.push(m[k]); else if (st.spu && String(st.spu.code).toUpperCase() === k) out.push(st.spu); } });
+    return out;
+  }
+  function blockHtml(spu, mode, multi) {
+    const vars = spu.variants || [];
     const colors = [];
     vars.forEach(v => {
       const c = v.color || '-';
@@ -106,46 +117,61 @@
     });
     colors.sort((a, b) => String(a).localeCompare(String(b)));
     const sizes = Array.from(new Set(vars.map(v => v.size || '-'))).sort((a, b) => sizeRank(a) - sizeRank(b) || String(a).localeCompare(String(b)));
-    const find = (c, s) => vars.find(v => (v.color || '-') === c && (v.size || '-') === s);
-    let h = `<div class="mx-title">${esc(st.spu.code)} · ${esc(st.spu.name)}
-        <button class="mx-ren-txt" data-v3="rnspu" data-id="${st.spu.id}" data-name="${esc(st.spu.name)}">✎ 改款名</button>
-        <span class="mx-sub">${colors.length} 色 × ${sizes.length} 码 · 在库合计 ${num(st.spu.total_qty || 0)}</span></div>`;
-    h += `<div class="mx-scroll"><table class="mx"><thead><tr><th class="mx-corner">颜色 \\ 尺码</th>`;
-    sizes.forEach(s => { h += `<th>${esc(s)}</th>`; });
-    h += `<th class="mx-tot">行合计</th></tr></thead><tbody>`;
+    const find = (c, sz) => vars.find(v => (v.color || '-') === c && (v.size || '-') === sz);
+    let h = '<div class="mx-block" data-block="' + esc(String(spu.code || '').toUpperCase()) + '">';
+    h += '<div class="mx-title">' + esc(spu.code) + ' · ' + esc(spu.name)
+      + '<button class="mx-ren-txt" data-v3="rnspu" data-id="' + spu.id + '" data-name="' + esc(spu.name) + '">✎ 改款名</button>'
+      + '<span class="mx-sub">' + colors.length + ' 色 × ' + sizes.length + ' 码 · 在库合计 ' + num(spu.total_qty || 0) + '</span>'
+      + (multi ? '<button class="mx-ren-txt mx-del" data-v3="rmstyle" data-code="' + esc(spu.code) + '">✕ 移除此款</button>' : '')
+      + '</div>';
+    h += '<div class="mx-scroll"><table class="mx"><thead><tr><th class="mx-corner">颜色 \\ 尺码</th>';
+    sizes.forEach(sz => { h += '<th>' + esc(sz) + '</th>'; });
+    h += '<th class="mx-tot">行合计</th></tr></thead><tbody>';
     colors.forEach(c => {
-      h += `<tr><th class="mx-color">${esc(c)}<span class="mx-ren" data-v3="rncolor" data-id="${st.spu.id}" data-from="${esc(c)}" title="改颜色名">✎</span></th>`;
-      sizes.forEach(s => {
-        const v = find(c, s);
-        if (!v) { h += `<td class="mx-na">·</td>`; return; }
+      h += '<tr><th class="mx-color">' + esc(c) + '<span class="mx-ren" data-v3="rncolor" data-id="' + spu.id + '" data-from="' + esc(c) + '" title="改颜色名">✎</span></th>';
+      sizes.forEach(sz => {
+        const v = find(c, sz);
+        if (!v) { h += '<td class="mx-na">·</td>'; return; }
         const oh = Number(v.total_qty || 0);
         const locTxt = (v.locs && v.locs.length)
           ? v.locs.map(l => l.location + (mode === 'out' ? ' (' + num(l.qty) + ')' : '')).join(' / ') : '';
-        h += `<td class="mx-cell" data-color="${esc(c)}" data-size="${esc(s)}" data-sku="${esc(v.sku)}" data-oh="${oh}" data-loc="${esc(locTxt)}">
-            <input type="number" min="0" step="1" class="mx-in" data-sku="${esc(v.sku)}" data-color="${esc(c)}" data-size="${esc(s)}">
-            <div class="mx-oh" data-ohlab>${mode === 'out' ? '在库 ' + num(oh) + (locTxt ? ' · ' + esc(locTxt) : '') : esc(v.sku)}</div></td>`;
+        h += '<td class="mx-cell" data-color="' + esc(c) + '" data-size="' + esc(sz) + '" data-sku="' + esc(v.sku) + '" data-oh="' + oh + '" data-loc="' + esc(locTxt) + '">'
+          + '<input type="number" min="0" step="1" class="mx-in" data-sku="' + esc(v.sku) + '" data-color="' + esc(c) + '" data-size="' + esc(sz) + '">'
+          + '<div class="mx-oh" data-ohlab>' + (mode === 'out' ? '在库 ' + num(oh) + (locTxt ? ' · ' + esc(locTxt) : '') : esc(v.sku)) + '</div></td>';
       });
       const rowAv = sizes.reduce((a, sz) => { const v2 = find(c, sz); return a + (v2 ? Number(v2.total_qty || 0) : 0); }, 0);
-      h += `<td class="mx-tot" data-rowtot="${esc(c)}" data-avail="${rowAv}">0<div class="mx-oh" data-rowsub>${mode === 'out' ? '可发 ' + num(rowAv) : ''}</div></td></tr>`;
+      h += '<td class="mx-tot" data-rowtot="' + esc(c) + '" data-avail="' + rowAv + '">0<div class="mx-oh" data-rowsub>' + (mode === 'out' ? '可发 ' + num(rowAv) : '') + '</div></td></tr>';
     });
-    h += `</tbody></table></div>`;
-    h += `<div class="mx-foot"><span>键盘也能用：Tab 换格、↑↓ 改数量</span>
-        <span id="mxsum" class="mx-sub" style="margin-left:auto"></span>
-        <button class="btn-dash mini" data-v3="mxclear">清空</button></div>`;
-    box.innerHTML = h;
-    paintAdded();
-    // 切回这个款式时，把已经填过的数量还原到格子里
-    $$v('#v3mx .mx-in').forEach(inp => {
+    h += '</tbody></table></div></div>';
+    return h;
+  }
+  function bindBlock(block, mode) {
+    const st = V3.b;
+    const inputs = Array.prototype.slice.call(block.querySelectorAll('.mx-in'));
+    inputs.forEach(inp => {
       const hit = (st.rows || []).find(x => x.sku === inp.dataset.sku);
       if (hit && Number(hit.qty) > 0) inp.value = hit.qty;
     });
-    $$v('#v3mx .mx-in').forEach(inp => {
+    const rowTot = (c, t) => {
+      const td = block.querySelector('td[data-rowtot="' + c.replace(/"/g, '\\"') + '"]');
+      if (!td) return;
+      const sub = td.querySelector('[data-rowsub]');
+      const rowAvail = Number(td.dataset.avail || 0);
+      const shortRow = mode === 'out' ? Math.max(0, t - rowAvail) : 0;
+      if (td.childNodes[0]) td.childNodes[0].nodeValue = (t ? num(t) : '0');
+      if (sub) sub.innerHTML = mode === 'out'
+        ? '可发 ' + num(rowAvail) + (shortRow ? ' · <b style="color:#dc2626">缺 ' + num(shortRow) + '</b>' : '') : '';
+    };
+    // 先把已有的量画进行合计
+    const byColor = {};
+    inputs.forEach(x => { const q = Number(x.value) || 0; const c = x.dataset.color; byColor[c] = (byColor[c] || 0) + q; });
+    Object.keys(byColor).forEach(c => rowTot(c, byColor[c]));
+    inputs.forEach(inp => {
       inp.addEventListener('input', () => {
         const cell = inp.closest('.mx-cell');
         const c = cell.dataset.color;
         let t = 0;
-        // 每格按自己的在库量判定：要的比在库多就标红并在格下写「缺 N」，库位一直显示
-        $$v(`#v3mx .mx-in[data-color="${c}"]`).forEach(x => {
+        block.querySelectorAll('.mx-in[data-color="' + c.replace(/"/g, '\\"') + '"]').forEach(x => {
           const q = Number(x.value) || 0;
           t += q;
           const cl = x.closest('.mx-cell');
@@ -159,27 +185,35 @@
               + (short ? ' · <b style="color:#dc2626">缺 ' + num(q - oh) + '</b>' : '');
           }
         });
-        const td = $v(`#v3mx td[data-rowtot="${c}"]`);
-        if (td) {
-          const sub = td.querySelector('[data-rowsub]');
-          const rowAvail = Number(td.dataset.avail || 0);
-          const shortRow = mode === 'out' ? Math.max(0, t - rowAvail) : 0;
-          if (td.childNodes[0]) td.childNodes[0].nodeValue = (t ? num(t) : '0');
-          if (sub) sub.innerHTML = mode === 'out'
-            ? '可发 ' + num(rowAvail) + (shortRow ? ' · <b style="color:#dc2626">缺 ' + num(shortRow) + '</b>' : '')
-            : '';
-        }
+        rowTot(c, t);
         stashMatrix(V3.b);   // 边填边写回明细：换款式/换颜色不丢量
         mxSum();
       });
       inp.addEventListener('keydown', e => {
         if (e.key !== 'Enter') return;
         e.preventDefault();
-        const all = $$v('#v3mx .mx-in');
+        const all = Array.prototype.slice.call(document.querySelectorAll('#v3mx .mx-in'));
         const i = all.indexOf(inp);
         if (i >= 0 && all[i + 1]) all[i + 1].focus();
       });
     });
+  }
+  function paintMatrix(mode) {
+    const box = D.getElementById('v3mx');
+    if (!box) return;
+    const st = V3.b;
+    if (!st) return;
+    const list = spuList(st);
+    if (!list.length) { box.innerHTML = '<div class="mx-hint">请先输入款号，再载入款式</div>'; paintAdded(); return; }
+    let h = '';
+    list.forEach(spu => { h += blockHtml(spu, mode, list.length > 1); });
+    h += '<div class="mx-foot"><span>键盘也能用：Tab 换格、↑↓ 改数量</span>'
+      + '<span id="mxsum" class="mx-sub" style="margin-left:auto"></span>'
+      + '<button class="btn-dash mini" data-v3="mxclear">清空</button></div>';
+    box.innerHTML = h;
+    Array.prototype.slice.call(box.querySelectorAll('.mx-block')).forEach(b => bindBlock(b, mode));
+    paintAdded();
+    if (typeof mxSum === 'function') mxSum();
   }
 
   /* 矩阵里的数量就是这个单子的明细，不再单独「加入明细」。
@@ -199,19 +233,24 @@
 
   /* 只回写当前款式矩阵里的格子：其它款式的行原样保留 */
   function stashMatrix(st) {
-    if (!st || !st.spu) return;
-    const vars = st.spu.variants || [];
+    if (!st) return;
+    // 多款同单：一块矩阵一个款，按 sku 去各自的款里找规格
+    const meta = {};
+    spuList(st).forEach(spu => {
+      (spu.variants || []).forEach(v => { meta[v.sku] = { v: v, name: spu.name }; });
+    });
     const locEl = D.getElementById('v3_loc');
     const defLoc = locEl ? locEl.value : '';
     $$v('#v3mx .mx-in').forEach(inp => {
       const q = Math.max(0, Number(inp.value) || 0);
-      const v = vars.find(x => x.sku === inp.dataset.sku);
-      if (!v) return;
+      const hitMeta = meta[inp.dataset.sku];
+      if (!hitMeta) return;
+      const v = hitMeta.v;
       const loc = (st.mode === 'in' && defLoc) ? defLoc : ((v.locs && v.locs.length) ? v.locs[0].location : defLoc);
       const hit = st.rows.find(x => x.sku === v.sku);
       if (q > 0) {
         if (hit) { hit.qty = q; if (loc) hit.location = hit.location || loc; }
-        else st.rows.push({ sku: v.sku, name: st.spu.name, color: v.color, size: v.size,
+        else st.rows.push({ sku: v.sku, name: hitMeta.name, color: v.color, size: v.size,
                             qty: q, on_hand: v.total_qty || 0, location: loc,
                             diff_type: 'none', line_status: 'ok', remark: '' });
       } else if (hit) {
@@ -369,7 +408,14 @@
       if (!first && v.ctn_l && v.ctn_w && v.ctn_h) first = v;
       lines.push({ label: gp.label, qty: gp.qty, pcs: PCS, c: c, skus: gp.skus.slice() });
     });
-    if (ctnEl.dataset.auto !== '0' && ctn) ctnEl.value = ctn;
+    // 箱数一律以自动算为准：只要件数或每箱件数变了就重写，
+    // 只有用户正在这个输入框里打字时才不打断（手改的值保留到下一次数量变化）
+    if (ctn && D.activeElement !== ctnEl) {
+      ctnEl.value = ctn;
+      ctnEl.dataset.auto = '1';
+    }
+    const big = D.getElementById('v3_pk_ctn_big');
+    if (big) big.innerHTML = ctn ? '共 <b>' + ctn + '</b> 箱' : '';
     if (hint) {
       hint.textContent = ctn
         ? '按「件数 ÷ 每箱件数」向上取整、各款相加：共 ' + ctn + ' 箱，可手改'
@@ -676,7 +722,7 @@
   /* ---------- 三张单的抽屉 ---------- */
   async function openBuilder(mode, keepHdr) {
     const hdr = keepHdr || {};
-    V3.b = { mode, rows: (keepHdr && keepHdr.__rows) || [], spu: null, hdr, loaded: [] };
+    V3.b = { mode, rows: (keepHdr && keepHdr.__rows) || [], spu: null, spus: {}, hdr, loaded: [] };
     if (V3.b.hdr.__rows) delete V3.b.hdr.__rows;
     return drawBuilder();
   }
@@ -810,6 +856,7 @@
           <div class="mx-sub">默认 24 件一箱、各码可混装；改这里全单箱数立刻重算</div></div>
         <div class="field"><span>箱数 <i class="u no-i18n">Cartons</i></span>
           <input id="v3_pk_ctn" type="number" min="0" placeholder="按件数 ÷ 每箱件数自动算，可手改">
+          <div class="pk-big" id="v3_pk_ctn_big"></div>
           <div class="mx-sub" id="v3_pk_ctn_hint">按件数 ÷ 单箱件数自动推算，仅供参考，可手改</div>
           <div class="mx-sub" id="v3_pk_break" style="margin-top:4px"></div></div>
         <div class="field"><span>毛重 <i class="u no-i18n">Gross wt · lbs</i></span>
@@ -864,10 +911,13 @@
         const el = D.getElementById(id);
         if (el) el.addEventListener('input', () => { if (typeof mxSum === 'function') mxSum(); });
       });
-      ['v3_pk_ctn', 'v3_pk_gw', 'v3_pk_l', 'v3_pk_w', 'v3_pk_h'].forEach(id => {
+      ['v3_pk_gw', 'v3_pk_l', 'v3_pk_w', 'v3_pk_h'].forEach(id => {
         const el = D.getElementById(id);
         if (el) el.addEventListener('input', () => { el.dataset.auto = '0'; });
       });
+      // 箱数手改后，件数一变还是回到自动值（否则会一直卡在手改的数字上）
+      const ctnBox = D.getElementById('v3_pk_ctn');
+      if (ctnBox) ctnBox.addEventListener('change', () => { ctnBox.dataset.auto = '0'; });
       if (pkPal) pkPal.addEventListener('input', () => { pkPal.dataset.auto = '0'; });
       const recalcPk = () => {
         const g = i => Number((D.getElementById(i) || {}).value) || 0;
@@ -3131,10 +3181,12 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         return String(sp).toUpperCase() !== code;
       });
       st.loaded = (st.loaded || []).filter(c => String(c).toUpperCase() !== code);
+      if (st.spus) delete st.spus[code];
       if (st.spu && String(st.spu.code || '').toUpperCase() === code) {
-        // 当前矩阵就是这个款：清格子但保留款式，方便重新填
-        $$v('#v3mx .mx-in').forEach(i => { i.value = ''; });
+        const rest = (st.loaded || [])[0];
+        st.spu = (rest && st.spus) ? (st.spus[String(rest).toUpperCase()] || null) : null;
       }
+      U.paintMatrix(st.mode);
       U.paintLines();
       U.paintAdded();
       U.mxSum();
@@ -3166,6 +3218,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       if (V3.b.spu) U.stashMatrix(V3.b);   // 换款前先把当前款式的数量落进明细
       V3.b.loaded = V3.b.loaded || [];
       if (spu.code && !V3.b.loaded.some(c => String(c).toUpperCase() === String(spu.code).toUpperCase())) V3.b.loaded.push(spu.code);
+      V3.b.spus = V3.b.spus || {};
+      V3.b.spus[String(spu.code || '').toUpperCase()] = spu;
       V3.b.spu = spu;
       U.paintMatrix(V3.b.mode);
       U.paintLines();
@@ -3301,7 +3355,13 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         toast('已新增颜色：' + color);
       } catch (e) { toast(e.message || '新增失败', 'err'); }
     },
-    mxclear: () => { $$v('#v3mx .mx-in').forEach(i => { i.value = ''; }); $$v('#v3mx td[data-rowtot]').forEach(t => { t.textContent = 0; }); },
+    mxclear: () => {
+      $$v('#v3mx .mx-in').forEach(i => { i.value = ''; i.style.borderColor = ''; i.style.background = ''; });
+      $$v('#v3mx td[data-rowtot]').forEach(t => {
+        if (t.childNodes[0]) t.childNodes[0].nodeValue = '0';
+      });
+      if (V3.b) { V3.b.rows = []; U.paintLines(); U.paintAdded(); U.mxSum(); }
+    },
     mxadd: () => {
       const st = V3.b;
       if (!st.spu) return toast('请先载入款式', 'err');
@@ -3323,6 +3383,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
 
     submit: () => {
       const st = V3.b;
+      U.stashMatrix(st);            // 提交前把各块矩阵里的数量都写进明细，别漏款
       const items = U.mxPicks();
       if (!items.length) return toast('请先在矩阵里填数量', 'err');
       const custEl = $v('#v3_cust');
