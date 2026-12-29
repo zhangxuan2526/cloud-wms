@@ -189,6 +189,107 @@ def main():
     else:
         check("open order for header/VAS (skipped)", True)
 
+    print("[13] allocate -> pick -> ship -> short -> reissue")
+    c = sqlite3.connect(DB)
+    # isolated product + carton so other demo stock cannot match
+    sku = "V4A%d" % int(time.time())
+    color, size = "BLACK", "M"
+    c.execute("INSERT INTO products(sku, name, unit, status, color, size, created_at) "
+              "VALUES(?,?,?,?,?,?,?)", (sku, "V4 Allocation Test", "PCS", "active",
+                                         color, size, time.strftime("%Y-%m-%d %H:%M:%S")))
+    c.commit()
+    pid = c.execute("SELECT id FROM products WHERE sku=?", (sku,)).fetchone()[0]
+    tag = "V4A%d" % int(time.time())
+    box = "SBX-A" + tag
+    st, r = call("/api/wms/v4/cartons", {
+        "supplier_box_no": box, "carton_type": "full", "supplier": "V4 Supplier",
+        "location": "A-01", "gw": 12.5, "length": 60, "width": 40, "height": 30,
+        "items": [{"sku": sku, "color": color, "size": size, "qty": 40,
+                   "units_per_carton": 40}]})
+    check("isolated carton created", st == 200 and r.get("ok"), r)
+    cid = (r.get("data") or {}).get("id")
+    now_ts = time.strftime("%Y-%m-%d %H:%M:%S")
+
+    def make_order(qty, tag):
+        no = "ORD-" + tag
+        cur = c.execute("INSERT INTO orders(no, customer_id, status, fulfill_status, created_at) "
+                        "VALUES(?, NULL, 'open', 'ORDERED', ?)", (no, now_ts))
+        oid = cur.lastrowid
+        c.execute("""INSERT INTO order_items(order_id, product_id, qty, want_color, want_size,
+                    allocated_qty, picked_qty, shipped_qty, remaining_qty, fulfill_status)
+                    VALUES(?,?,?,?,?,0,0,0,?,'ORDERED')""",
+                  (oid, pid, qty, color or "", size or "", qty))
+        c.commit()
+        return oid
+
+    def line_state(oid):
+        return c.execute("SELECT qty, allocated_qty, picked_qty, shipped_qty, remaining_qty, "
+                         "short_qty, fulfill_status FROM order_items WHERE order_id=? ORDER BY id LIMIT 1",
+                         (oid,)).fetchone()
+
+    def box_avail(box_id):
+        return c.execute("""SELECT original_qty-shipped_qty-reserved_qty-picked_qty,
+                                   reserved_qty, picked_qty, shipped_qty
+                            FROM carton_items WHERE carton_id=? ORDER BY id LIMIT 1""",
+                         (box_id,)).fetchone()
+
+    # Order A: full flow, 10 units
+    oa = make_order(10, "A%d" % int(time.time()))
+    st, r = call("/api/wms/v4/orders/%d/allocate" % oa, {})
+    check("auto allocate A", st == 200 and r.get("ok") and len(r.get("created") or []) == 1, r)
+    ls = line_state(oa)
+    check("A allocated 10", ls[1] == 10 and ls[4] == 10 and ls[6] == "ALLOCATED", ls)
+    av = box_avail(cid)
+    check("box reserved 10 / available 30", av[1] == 10 and av[0] == 30, av)
+    st, r = call("/api/wms/v4/orders/%d/pick" % oa, {})
+    check("pick A", st == 200 and r.get("picked") == 1, r)
+    ls = line_state(oa)
+    check("A picked 10", ls[2] == 10 and ls[6] == "PICKED", ls)
+    st, r = call("/api/wms/v4/orders/%d/ship" % oa, {"ship_date": "2026-12-29"})
+    check("ship A", st == 200 and r.get("shipped_qty") == 10, r)
+    ls = line_state(oa)
+    check("A shipped 10 / closed", ls[3] == 10 and ls[4] == 0 and ls[6] == "SHIPPED", ls)
+    av = box_avail(cid)
+    check("box shipped 10 / available 30", av[3] == 10 and av[0] == 30, av)
+
+    # Order B: 40 ordered but only 30 available -> allocate/ship 30, remain 10, short recorded
+    ob = make_order(40, "B%d" % int(time.time()))
+    st, r = call("/api/wms/v4/orders/%d/allocate" % ob, {})
+    check("auto allocate B partial 30", st == 200 and sum(
+        x.get("qty", 0) for x in r.get("data") or []) == 30, r)
+    st, r = call("/api/wms/v4/orders/%d/pick" % ob, {})
+    check("pick B", st == 200 and r.get("picked") == 1, r)
+    st, r = call("/api/wms/v4/orders/%d/ship" % ob, {})
+    check("ship B 30", st == 200 and r.get("shipped_qty") == 30, r)
+    ls = line_state(ob)
+    check("B remaining 10 stays open", ls[3] == 30 and ls[4] == 10 and ls[6] == "PICKED", ls)
+    oi_b = c.execute("SELECT id FROM order_items WHERE order_id=? ORDER BY id LIMIT 1", (ob,)).fetchone()[0]
+    st, r = call("/api/wms/v4/orders/%d/short" % ob,
+                 {"lines": [{"order_item_id": oi_b,
+                     "qty": 10, "reason": "factory shortage"}]})
+    check("record short", st == 200 and r.get("ok"), r)
+    ls = line_state(ob)
+    check("short 10 but remaining still 10", ls[5] == 10 and ls[4] == 10, ls)
+
+    # Reissue: register a fresh carton with 10 and ship the remaining
+    box2 = "SBX-R" + str(int(time.time()))
+    st, r = call("/api/wms/v4/cartons", {
+        "supplier_box_no": box2, "carton_type": "full", "supplier": "V4 Supplier",
+        "location": "A-02", "items": [{"sku": sku, "color": color or "", "size": size or "",
+                                      "qty": 10, "units_per_carton": 10}]})
+    check("reissue carton", st == 200 and r.get("ok"), r)
+    cid2 = (r.get("data") or {}).get("id")
+    st, r = call("/api/wms/v4/orders/%d/allocate" % ob, {})
+    check("reissue allocate remaining 10", st == 200 and sum(
+        x.get("qty", 0) for x in r.get("data") or []) == 10, r)
+    st, r = call("/api/wms/v4/orders/%d/pick" % ob, {})
+    check("reissue pick", st == 200 and r.get("picked") == 1, r)
+    st, r = call("/api/wms/v4/orders/%d/ship" % ob, {})
+    check("reissue ship 10", st == 200 and r.get("shipped_qty") == 10, r)
+    ls = line_state(ob)
+    check("B fully shipped after reissue", ls[3] == 40 and ls[4] == 0 and ls[6] == "SHIPPED", ls)
+    c.close()
+
     print("\n%s" % ("ALL V4 CHECKS PASSED" if not FAILS else ("FAILURES: %s" % FAILS)))
     return 1 if FAILS else 0
 

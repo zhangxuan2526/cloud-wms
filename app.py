@@ -777,6 +777,28 @@ def migrate(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_pt ON shipment_items(pt_no)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_container ON shipment_items(container_no)")
 
+    # 功能5/6 分配台账：一行 = 某订单行从某箱/批次/库位占用的数量，支持跨供应商、批次、箱、库位。
+    # 状态机 allocated -> picked -> shipped；短装不关闭，剩余可再次分配/补发。
+    conn.execute("""CREATE TABLE IF NOT EXISTS v4_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        order_item_id INTEGER NOT NULL,
+        carton_id INTEGER,
+        carton_item_id INTEGER,
+        lot_id INTEGER DEFAULT 0,
+        product_id INTEGER,
+        color TEXT, size TEXT, location TEXT,
+        qty INTEGER NOT NULL,
+        status TEXT DEFAULT 'allocated',
+        shipment_id INTEGER,
+        created_by TEXT, created_at TEXT NOT NULL,
+        picked_at TEXT, shipped_at TEXT
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_v4alloc_order ON v4_allocations(order_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_v4alloc_item ON v4_allocations(order_item_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_v4alloc_carton ON v4_allocations(carton_item_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_v4alloc_status ON v4_allocations(status)")
+
     # 客户商品别名：客户的写法 -> 系统 SKU。只记「人工确认过」的，系统自己从不推断。
     conn.execute("""CREATE TABLE IF NOT EXISTS product_aliases (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3761,6 +3783,53 @@ class Handler(BaseHTTPRequestHandler):
         d["items"] = self._v4_carton_items(conn, cid)
         return d
 
+    def _v4_recompute(self, conn, oid, ts):
+        """Recompute order line/order fulfillment from v4_allocations.
+
+        remaining = ordered - shipped (shortage never closes the line; reissue stays open).
+        Status vocabulary: ORDERED / ALLOCATED / PICKED / SHIPPED.
+        """
+        oi_rows = conn.execute("SELECT * FROM order_items WHERE order_id=?", (oid,)).fetchall()
+        for oi in oi_rows:
+            agg = conn.execute("""SELECT
+                COALESCE(SUM(CASE WHEN status IN ('allocated','picked') THEN qty ELSE 0 END),0) AS open_alloc,
+                COALESCE(SUM(CASE WHEN status='picked' THEN qty ELSE 0 END),0) AS picked,
+                COALESCE(SUM(CASE WHEN status='shipped' THEN qty ELSE 0 END),0) AS shipped
+                FROM v4_allocations WHERE order_item_id=?""", (oi["id"],)).fetchone()
+            shipped = max(int(agg["shipped"] or 0), int(oi["shipped_qty"] or 0))
+            ordered = int(oi["qty"] or 0)
+            remaining = max(0, ordered - shipped)
+            allocated = int(agg["open_alloc"] or 0)
+            picked = int(agg["picked"] or 0)
+            if ordered > 0 and remaining <= 0:
+                fstatus = "SHIPPED"
+            elif picked > 0 or shipped > 0:
+                fstatus = "PICKED"
+            elif allocated > 0:
+                fstatus = "ALLOCATED"
+            else:
+                fstatus = "ORDERED"
+            conn.execute("""UPDATE order_items SET allocated_qty=?, picked_qty=?, shipped_qty=?,
+                remaining_qty=?, fulfill_status=? WHERE id=?""",
+                (allocated, picked, shipped, remaining, fstatus, oi["id"]))
+        tot_ordered = sum(int(r["qty"] or 0) for r in oi_rows)
+        tot_shipped = sum(max(int(r["shipped_qty"] or 0),
+                              int(conn.execute("""SELECT COALESCE(SUM(qty),0) FROM v4_allocations
+                                                  WHERE order_item_id=? AND status='shipped'""",
+                                               (r["id"],)).fetchone()[0] or 0)) for r in oi_rows)
+        tot_rem = max(0, tot_ordered - tot_shipped)
+        tot_short = sum(int(r["short_qty"] or 0) for r in oi_rows)
+        if tot_ordered > 0 and tot_rem <= 0:
+            ostatus, closed = "SHIPPED", ts
+        elif any(int(r["picked_qty"] or 0) > 0 or int(r["shipped_qty"] or 0) > 0 for r in oi_rows):
+            ostatus, closed = "PICKED", None
+        elif any(int(r["allocated_qty"] or 0) > 0 for r in oi_rows):
+            ostatus, closed = "ALLOCATED", None
+        else:
+            ostatus, closed = "ORDERED", None
+        conn.execute("UPDATE orders SET fulfill_status=?, short_qty=?, closed_at=? WHERE id=?",
+                     (ostatus, tot_short, closed, oid))
+
     def wms_v4_get(self, path, qs):
         if not path.startswith("/api/wms/v4/"):
             return False
@@ -3877,9 +3946,10 @@ class Handler(BaseHTTPRequestHandler):
                                 ci.product_id, p.sku, p.name, ci.color, ci.size, ci.location,
                                 ci.original_qty, ci.reserved_qty, ci.picked_qty, ci.shipped_qty,
                                 (ci.original_qty - COALESCE(ci.shipped_qty,0)) AS on_hand,
-                                COALESCE(ci.reserved_qty,0) AS allocated,
+                                (COALESCE(ci.reserved_qty,0) + COALESCE(ci.picked_qty,0)) AS allocated,
                                 COALESCE(ci.picked_qty,0) AS picked,
-                                (ci.original_qty - COALESCE(ci.shipped_qty,0) - COALESCE(ci.reserved_qty,0)) AS available
+                                (ci.original_qty - COALESCE(ci.shipped_qty,0)
+                                 - COALESCE(ci.reserved_qty,0) - COALESCE(ci.picked_qty,0)) AS available
                          FROM carton_items ci
                          JOIN cartons c ON c.id=ci.carton_id
                          LEFT JOIN products p ON p.id=ci.product_id
@@ -4014,9 +4084,10 @@ class Handler(BaseHTTPRequestHandler):
                         "sql": """SELECT l.no AS lot_no, c.supplier, a.no AS asn_no, c.supplier_box_no,
                                          c.barcode, p.sku, p.name AS style_name, ci.color, ci.size, ci.location,
                                          (ci.original_qty-COALESCE(ci.shipped_qty,0)) AS on_hand,
-                                         COALESCE(ci.reserved_qty,0) AS allocated,
+                                         (COALESCE(ci.reserved_qty,0)+COALESCE(ci.picked_qty,0)) AS allocated,
                                          COALESCE(ci.picked_qty,0) AS picked,
-                                         (ci.original_qty-COALESCE(ci.shipped_qty,0)-COALESCE(ci.reserved_qty,0)) AS available
+                                         (ci.original_qty-COALESCE(ci.shipped_qty,0)
+                                          -COALESCE(ci.reserved_qty,0)-COALESCE(ci.picked_qty,0)) AS available
                                   FROM carton_items ci
                                   JOIN cartons c ON c.id=ci.carton_id
                                   LEFT JOIN lots l ON l.id=c.lot_id
@@ -4034,6 +4105,22 @@ class Handler(BaseHTTPRequestHandler):
                 rows = [dict(r) for r in conn.execute(cfg["sql"].format(d=dwhere), dargs)]
                 return self.send_json({"ok": True, "report": name, "columns": cfg["columns"],
                                        "count": len(rows), "data": rows}) or True
+
+            # ---- allocation ledger for one order ----
+            m = re.match(r"^/api/wms/v4/orders/(\d+)/allocations$", path)
+            if m:
+                oid = int(m.group(1))
+                rows = conn.execute("""SELECT a.*, p.sku, p.name AS style_name,
+                                              c.supplier_box_no, c.supplier, c.original_box_no,
+                                              l.no AS lot_no, oi.qty AS ordered_qty,
+                                              oi.remaining_qty, oi.fulfill_status AS line_status
+                                       FROM v4_allocations a
+                                       LEFT JOIN products p ON p.id=a.product_id
+                                       LEFT JOIN cartons c ON c.id=a.carton_id
+                                       LEFT JOIN lots l ON l.id=a.lot_id
+                                       LEFT JOIN order_items oi ON oi.id=a.order_item_id
+                                       WHERE a.order_id=? ORDER BY a.id""", (oid,)).fetchall()
+                return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
 
             # ---- value-added service list ----
             if path == "/api/wms/v4/vas":
@@ -4233,6 +4320,255 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 row = conn.execute("SELECT * FROM vas_orders WHERE id=?", (vid,)).fetchone()
                 return self.send_json({"ok": True, "data": dict(row)}) or True
+
+            # ================= V4 分配 / 拣货 / 发运 / 短装 =================
+            def _v4_avail(ci):
+                return int(ci["original_qty"] or 0) - int(ci["shipped_qty"] or 0) \
+                    - int(ci["reserved_qty"] or 0) - int(ci["picked_qty"] or 0)
+
+            def _v4_open_need(conn, oi):
+                """Still-to-allocate for an order line: ordered - shipped - open allocations."""
+                shipped = int(oi["shipped_qty"] or 0)
+                open_alloc = conn.execute("""SELECT COALESCE(SUM(qty),0) FROM v4_allocations
+                    WHERE order_item_id=? AND status IN ('allocated','picked')""",
+                    (oi["id"],)).fetchone()[0]
+                return max(0, int(oi["qty"] or 0) - shipped - int(open_alloc or 0))
+
+            # ---- allocate (manual lines or automatic FIFO by carton) ----
+            m = re.match(r"^/api/wms/v4/orders/(\d+)/allocate$", path)
+            if m:
+                oid = int(m.group(1))
+                o = conn.execute("SELECT * FROM orders WHERE id=? AND COALESCE(voided_at,'')=''",
+                                 (oid,)).fetchone()
+                if not o:
+                    return self.send_json({"ok": False, "error": "Order not found or voided."}, 404)
+                created = []
+                lines = b.get("lines")
+                if lines:
+                    for ln in lines:
+                        try:
+                            oi_id = int(ln.get("order_item_id"))
+                            ci_id = int(ln.get("carton_item_id"))
+                            qty = int(ln.get("qty") or 0)
+                        except (TypeError, ValueError):
+                            return self.send_json({"ok": False, "error": "Invalid allocation line."}, 400)
+                        if qty <= 0:
+                            return self.send_json({"ok": False, "error": "Allocation qty must be positive."}, 400)
+                        oi = conn.execute("SELECT * FROM order_items WHERE id=? AND order_id=?",
+                                          (oi_id, oid)).fetchone()
+                        if not oi:
+                            return self.send_json({"ok": False, "error": "Order line not found."}, 400)
+                        need = _v4_open_need(conn, oi)
+                        if qty > need:
+                            return self.send_json({"ok": False,
+                                                   "error": "Qty exceeds remaining to allocate for line %s." % oi_id}, 400)
+                        ci = conn.execute("""SELECT ci.*, c.supplier, c.supplier_box_no, c.lot_id AS c_lot,
+                                                    c.asn_id
+                                             FROM carton_items ci JOIN cartons c ON c.id=ci.carton_id
+                                             WHERE ci.id=?""", (ci_id,)).fetchone()
+                        if not ci:
+                            return self.send_json({"ok": False, "error": "Carton line not found."}, 400)
+                        if qty > _v4_avail(ci):
+                            return self.send_json({"ok": False,
+                                                   "error": "Insufficient available qty on carton %s."
+                                                            % (ci["supplier_box_no"] or ci_id)}, 400)
+                        conn.execute("UPDATE carton_items SET reserved_qty=COALESCE(reserved_qty,0)+? WHERE id=?",
+                                     (qty, ci_id))
+                        cur = conn.execute("""INSERT INTO v4_allocations
+                            (order_id, order_item_id, carton_id, carton_item_id, lot_id, product_id,
+                             color, size, location, qty, status, created_by, created_at)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,'allocated',?,?)""",
+                            (oid, oi_id, ci["carton_id"], ci_id, ci["lot_id"] or ci["c_lot"] or 0,
+                             ci["product_id"], ci["color"], ci["size"],
+                             ci["location"], qty, user.get("username") or "", now()))
+                        created.append(cur.lastrowid)
+                        conn.execute("UPDATE order_items SET lot_id=COALESCE(NULLIF(lot_id,0),?), "
+                                     "carton_id=COALESCE(carton_id,?), location=COALESCE(NULLIF(location,''),?) WHERE id=?",
+                                     (ci["lot_id"] or ci["c_lot"] or 0, ci["carton_id"],
+                                      ci["location"] or "", oi_id))
+                else:
+                    # automatic: match product/color/size, FIFO by supplier box / lot / location
+                    for oi in conn.execute("SELECT * FROM order_items WHERE order_id=? ORDER BY id", (oid,)):
+                        need = _v4_open_need(conn, oi)
+                        if need <= 0:
+                            continue
+                        sql = """SELECT ci.*, c.supplier, c.supplier_box_no, c.lot_id AS c_lot
+                                 FROM carton_items ci JOIN cartons c ON c.id=ci.carton_id
+                                 WHERE ci.product_id=? AND COALESCE(ci.original_qty,0)
+                                   - COALESCE(ci.shipped_qty,0)-COALESCE(ci.reserved_qty,0)-COALESCE(ci.picked_qty,0) > 0"""
+                        args = [oi["product_id"]]
+                        if oi["want_color"]:
+                            sql += " AND UPPER(COALESCE(ci.color,''))=UPPER(?)"
+                            args.append(oi["want_color"])
+                        if oi["want_size"]:
+                            sql += " AND UPPER(COALESCE(ci.size,''))=UPPER(?)"
+                            args.append(oi["want_size"])
+                        sql += " ORDER BY c.supplier_box_no, c.lot_id, ci.location, ci.id"
+                        for ci in conn.execute(sql, args):
+                            if need <= 0:
+                                break
+                            take = min(need, _v4_avail(ci))
+                            if take <= 0:
+                                continue
+                            conn.execute("UPDATE carton_items SET reserved_qty=COALESCE(reserved_qty,0)+? WHERE id=?",
+                                         (take, ci["id"]))
+                            cur = conn.execute("""INSERT INTO v4_allocations
+                                (order_id, order_item_id, carton_id, carton_item_id, lot_id, product_id,
+                                 color, size, location, qty, status, created_by, created_at)
+                                VALUES (?,?,?,?,?,?,?,?,?,?,'allocated',?,?)""",
+                                (oid, oi["id"], ci["carton_id"], ci["id"], ci["lot_id"] or ci["c_lot"] or 0,
+                                 ci["product_id"], ci["color"], ci["size"],
+                                 ci["location"], take, user.get("username") or "", now()))
+                            created.append(cur.lastrowid)
+                            need -= take
+                self._v4_recompute(conn, oid, now())
+                audit(conn, user, "v4_allocate", "order", oid, "allocations=%d" % len(created))
+                conn.commit()
+                rows = conn.execute("SELECT * FROM v4_allocations WHERE id IN (%s)"
+                                    % ",".join("?" * len(created)), created).fetchall() if created else []
+                return self.send_json({"ok": True, "created": created,
+                                      "data": [dict(r) for r in rows]}) or True
+
+            # ---- pick: allocated -> picked ----
+            m = re.match(r"^/api/wms/v4/orders/(\d+)/pick$", path)
+            if m:
+                oid = int(m.group(1))
+                if not conn.execute("SELECT 1 FROM orders WHERE id=?", (oid,)).fetchone():
+                    return self.send_json({"ok": False, "error": "Order not found."}, 404)
+                ids = b.get("allocation_ids")
+                if ids:
+                    rows = conn.execute("SELECT * FROM v4_allocations WHERE order_id=? AND id IN (%s) AND status='allocated'"
+                                        % ",".join("?" * len(ids)), [oid] + [int(x) for x in ids]).fetchall()
+                else:
+                    rows = conn.execute("SELECT * FROM v4_allocations WHERE order_id=? AND status='allocated'",
+                                        (oid,)).fetchall()
+                if not rows:
+                    return self.send_json({"ok": False, "error": "No allocated lines to pick."}, 400)
+                for a in rows:
+                    conn.execute("UPDATE carton_items SET reserved_qty=MAX(COALESCE(reserved_qty,0)-?,0), "
+                                 "picked_qty=COALESCE(picked_qty,0)+? WHERE id=?",
+                                 (a["qty"], a["qty"], a["carton_item_id"]))
+                    conn.execute("UPDATE v4_allocations SET status='picked', picked_at=? WHERE id=?",
+                                 (now(), a["id"]))
+                self._v4_recompute(conn, oid, now())
+                audit(conn, user, "v4_pick", "order", oid, "picked=%d" % len(rows))
+                conn.commit()
+                return self.send_json({"ok": True, "picked": len(rows)}) or True
+
+            # ---- ship: picked -> shipped; partial ship and reissue supported ----
+            m = re.match(r"^/api/wms/v4/orders/(\d+)/ship$", path)
+            if m:
+                oid = int(m.group(1))
+                o = conn.execute("SELECT * FROM orders WHERE id=? AND COALESCE(voided_at,'')=''",
+                                 (oid,)).fetchone()
+                if not o:
+                    return self.send_json({"ok": False, "error": "Order not found or voided."}, 404)
+                # resolve allocations to ship
+                ship_req = b.get("allocations") or []
+                if ship_req:
+                    targets = []
+                    for rq in ship_req:
+                        aid = int(rq.get("allocation_id"))
+                        qty = int(rq.get("qty") or 0)
+                        a = conn.execute("SELECT * FROM v4_allocations WHERE id=? AND order_id=? AND status='picked'",
+                                         (aid, oid)).fetchone()
+                        if not a:
+                            return self.send_json({"ok": False, "error": "Picked allocation %s not found." % aid}, 400)
+                        if qty <= 0 or qty > a["qty"]:
+                            return self.send_json({"ok": False, "error": "Ship qty invalid for allocation %s." % aid}, 400)
+                        targets.append((a, qty))
+                else:
+                    targets = [(a, a["qty"]) for a in conn.execute(
+                        "SELECT * FROM v4_allocations WHERE order_id=? AND status='picked' ORDER BY id", (oid,))]
+                if not targets:
+                    return self.send_json({"ok": False, "error": "No picked lines to ship."}, 400)
+                # create or reuse shipment
+                sid = b.get("shipment_id")
+                if sid:
+                    sh = conn.execute("SELECT * FROM shipments WHERE id=? AND COALESCE(cancelled_at,'')=''",
+                                      (int(sid),)).fetchone()
+                    if not sh:
+                        return self.send_json({"ok": False, "error": "Shipment not found."}, 404)
+                else:
+                    no = doc_no(conn, "shipments", "no", "SHP-", 4)
+                    cur = conn.execute("""INSERT INTO shipments
+                        (no, customer_id, ship_date, mode, carrier, doc_no, container_no, vessel_voyage,
+                         dest, remark, status, created_by, created_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?, 'draft', ?,?)""",
+                        (no, o["customer_id"], (b.get("ship_date") or o["ship_date"] or now())[:10],
+                         b.get("mode") or "sea", b.get("carrier") or o["carrier"] or "",
+                         b.get("doc_no") or "", b.get("container_no") or o["container_no"] or "",
+                         b.get("vessel_voyage") or "", b.get("dest") or "",
+                         b.get("remark") or "", user.get("username") or "", now()))
+                    sid = cur.lastrowid
+                shipped_total = 0
+                for a, qty in targets:
+                    # split a partial allocation if requested
+                    if qty < a["qty"]:
+                        conn.execute("UPDATE v4_allocations SET qty=? WHERE id=?", (a["qty"] - qty, a["id"]))
+                        cur = conn.execute("""INSERT INTO v4_allocations
+                            (order_id, order_item_id, carton_id, carton_item_id, lot_id, product_id,
+                             color, size, location, qty, status, shipment_id, created_by, created_at,
+                             picked_at, shipped_at)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,'shipped',?,?,?,?)""",
+                            (a["order_id"], a["order_item_id"], a["carton_id"], a["carton_item_id"],
+                             a["lot_id"], a["product_id"], a["color"], a["size"], a["location"], qty,
+                             sid, user.get("username") or "", now(), a["picked_at"], now()))
+                        ship_aid = cur.lastrowid
+                    else:
+                        conn.execute("UPDATE v4_allocations SET status='shipped', shipment_id=?, shipped_at=? WHERE id=?",
+                                     (sid, now(), a["id"]))
+                        ship_aid = a["id"]
+                    conn.execute("UPDATE carton_items SET picked_qty=MAX(COALESCE(picked_qty,0)-?,0), "
+                                 "shipped_qty=COALESCE(shipped_qty,0)+? WHERE id=?",
+                                 (qty, qty, a["carton_item_id"]))
+                    oi = conn.execute("SELECT * FROM order_items WHERE id=?", (a["order_item_id"],)).fetchone()
+                    p = conn.execute("SELECT sku FROM products WHERE id=?", (a["product_id"],)).fetchone()
+                    conn.execute("""INSERT INTO shipment_items
+                        (shipment_id, order_id, item_id, shipped_qty, product_id, sku, qty,
+                         lot_id, supplier, carton_id, location, po_no, pt_no, container_no, color, size)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (sid, oid, a["order_item_id"], qty, a["product_id"],
+                         p["sku"] if p else "", oi["qty"], a["lot_id"],
+                         conn.execute("SELECT supplier FROM cartons WHERE id=?", (a["carton_id"],)).fetchone()[0]
+                         if a["carton_id"] else "",
+                         a["carton_id"], a["location"],
+                         oi["po_no"] or o["po_no"] or "", oi["pt_no"] or o["pt_no"] or "",
+                         oi["container_no"] or o["container_no"] or "", a["color"], a["size"]))
+                    shipped_total += qty
+                # mark shipment confirmed and set ship date
+                conn.execute("UPDATE shipments SET status='confirmed', confirmed_at=?, "
+                             "ship_date=COALESCE(NULLIF(ship_date,''),?) WHERE id=?",
+                             (now(), (b.get("ship_date") or now())[:10], sid))
+                self._v4_recompute(conn, oid, now())
+                audit(conn, user, "v4_ship", "shipment", sid,
+                      "order=%s qty=%d" % (oid, shipped_total))
+                conn.commit()
+                return self.send_json({"ok": True, "shipment_id": sid, "shipped_qty": shipped_total}) or True
+
+            # ---- record confirmed shortage (does NOT close; remaining stays for reissue) ----
+            m = re.match(r"^/api/wms/v4/orders/(\d+)/short$", path)
+            if m:
+                oid = int(m.group(1))
+                if not conn.execute("SELECT 1 FROM orders WHERE id=?", (oid,)).fetchone():
+                    return self.send_json({"ok": False, "error": "Order not found."}, 404)
+                for ln in (b.get("lines") or []):
+                    try:
+                        oi_id = int(ln.get("order_item_id"))
+                        qty = int(ln.get("qty") or 0)
+                    except (TypeError, ValueError):
+                        return self.send_json({"ok": False, "error": "Invalid short line."}, 400)
+                    oi = conn.execute("SELECT * FROM order_items WHERE id=? AND order_id=?", (oi_id, oid)).fetchone()
+                    if not oi:
+                        return self.send_json({"ok": False, "error": "Order line not found."}, 400)
+                    if qty < 0:
+                        return self.send_json({"ok": False, "error": "Short qty cannot be negative."}, 400)
+                    conn.execute("UPDATE order_items SET short_qty=?, short_reason=? WHERE id=?",
+                                 (qty, (ln.get("reason") or "").strip(), oi_id))
+                self._v4_recompute(conn, oid, now())
+                audit(conn, user, "v4_short", "order", oid, "short lines=%d" % len(b.get("lines") or []))
+                conn.commit()
+                return self.send_json({"ok": True}) or True
 
             # ---- split a carton (keeps original box number and remainder) ----
             m = re.match(r"^/api/wms/v4/cartons/(\d+)/split$", path)
