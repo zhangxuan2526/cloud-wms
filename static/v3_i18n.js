@@ -1146,14 +1146,54 @@
   '项增值服务没完成，发运前先确认做完，否则客户收到的不是他要的样子。': 'value-added service(s) not completed. Confirm completion before shipping; otherwise the customer will not receive the expected result.',
   '项目': 'Item',
   '核对箱号': 'Verify carton no.',
+  /* ---- V4 矩阵 / 板数 / 小节副标题补漏 ---- */
+  '件': 'pcs',
+  '建议': 'Suggested',
+  '系统建议': 'System suggestion',
+  '实际板数 / 装载高度': 'Actual pallets / Loading height',
+  '板 · 装载高度': 'pallets · loading height',
+  '未分批次': 'No lot',
+  '下单日 从': 'Ordered from', '到货日 从': 'Arrived from', '发运日 从': 'Ship date from',
+  '下单日': 'Order date', '到货日': 'Arrival date', '发运日': 'Ship date',
+  '一张 Invoice 对应一个批次；确认入库即计入库存并生成来货批次':
+    'One invoice per lot; confirming inbound posts stock and creates the receiving lot',
+  '库存不足的行记入缺口，不阻断建单；发运在行尾登记柜号、封条与运输方式':
+    'Lines that exceed on-hand are recorded as shortages and do not block the order; container, seal and mode are entered at the line end when shipping',
+  '一张发运单对应一次装车；支持订单分批发运': 'One shipment per truck load; orders may ship in batches',
+  '一张发运单对应一次装车发运': 'One shipment per truck load',
+  '客户档案主数据；入库、出库的客户下拉取自此处':
+    'Customer master data; inbound and outbound customer lists come from here',
+  '已加入新颜色/尺码，已填数量保留': 'Colors/sizes added; entered quantities kept',
+  '款号已存在，只追加颜色/尺码': 'Style exists, so only new colors/sizes are added',
+  '保存后即生成颜色 × 尺码矩阵；款号已存在时只追加新的颜色/尺码，已填数量保留':
+    'Saving builds the color × size matrix; if the style code already exists, only new colors/sizes are added and entered quantities are kept',
   });
 
   /* ---------------- 参数化句子规则（整节点匹配） ---------------- */
   var RULES = [
+    /* 出库矩阵每格的「在库 N」及其带库位后缀的写法 */
+    [/^到货 (.+)$/, function (m) { return 'Arrived ' + m[1]; }],
+    [/^在库 ([\d,]+)$/, function (m) { return 'On hand ' + m[1]; }],
+    [/^在库 ([\d,]+) · (.+)$/, function (m) { return 'On hand ' + m[1] + ' · ' + m[2]; }],
+    [/^库位（在库 ([\d,]+) 件 · 当前 (.+)）$/,
+      function (m) { return 'Location (on hand ' + m[1] + ' pcs · now ' + m[2] + ')'; }],
+    /* 「A · B · 12 件 · 供应商」这类拼接 */
+    [/^(.+?) · ([\d,]+) 件(?: · (.+))?$/,
+      function (m) { return m[1] + ' · ' + m[2] + ' pcs' + (m[3] ? ' · ' + m[3] : ''); }],
+    [/^([\d,]+) 件$/, function (m) { return m[1] + ' pcs'; }],
+    [/^(.+?) 件$/, function (m) { return (translate(m[1]) || m[1]) + ' pcs'; }],
+    /* 「建议 3 板 · 装载高度 80″ · 按箱数 × 长 × 宽 × 高自动推算，仅供参考，可手改」 */
+    [/^建议 ([\d,]+) 板 · 装载高度 ([\d.]+)″.*$/,
+      function (m) { return 'Suggested ' + m[1] + ' pallets · loading height ' + m[2] + '″ · derived from cartons × L × W × H, reference only, editable'; }],
+    [/^系统建议 ([\d,]+) 板：(.*)$/,
+      function (m) { return 'System suggestion ' + m[1] + ' pallets: ' + (translate(m[2]) || m[2]); }],
+    [/^([\d,]+) 板（装载高度 ([\d.]+)″）$/,
+      function (m) { return m[1] + ' pallets (loading height ' + m[2] + '″)'; }],
+    [/^([\d,]+) 板$/, function (m) { return m[1] + ' pallets'; }],
     [/^([A-Z0-9-]+) · ([A-Z])区 第(\d+)排$/, function (m) { return m[1] + ' · Zone ' + m[2] + ' Row ' + m[3]; }],
     [/^([A-Z])区 第(\d+)排$/, function (m) { return 'Zone ' + m[1] + ' Row ' + m[2]; }],
     [/^([A-Z0-9-]+)\s*[,，]\s*([A-Z])区 第(\d+)排$/, function (m) { return m[1] + ',Zone ' + m[2] + ' Row ' + m[3]; }],
-    [/^(.+?) 从$/, function (m) { return m[1] + ' from'; }],
+    [/^(.+?) 从$/, function (m) { return (translate(m[1]) || m[1]) + ' from'; }],
     [/^到$/, function () { return 'to'; }],
     [/^外箱\s+(.+)$/, function (m) { return 'Carton ' + m[1]; }],
     [/^整箱入库\s*(.*)$/, function (m) { return 'Full-carton inbound' + (m[1] ? ' ' + m[1] : ''); }],

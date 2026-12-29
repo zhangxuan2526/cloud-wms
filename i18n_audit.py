@@ -153,6 +153,22 @@ async def main():
         except Exception as e:
             out.append(f"\n===== import ERROR {e}")
 
+        # 出库矩阵（载入款式后每格带「在库」，最容易漏）
+        try:
+            await pg.evaluate("ACT.newout()")
+            await pg.wait_for_timeout(700)
+            await pg.fill("#v3_spu", "SPU-1001")
+            await pg.click('[data-v3="loadspu"]')
+            await pg.wait_for_timeout(1000)
+            await collect(pg, "drawer_out_matrix", out)
+            await pg.click('[data-v3="toggleNewSpu"]')
+            await pg.wait_for_timeout(400)
+            await collect(pg, "drawer_out_newstyle", out)
+            await pg.click('[data-act="closeDrawer"]')
+            await pg.wait_for_timeout(300)
+        except Exception as e:
+            out.append(f"\n===== out_matrix ERROR {e}")
+
         # 入库详情
         try:
             await pg.evaluate("go('asn')")

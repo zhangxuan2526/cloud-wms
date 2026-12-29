@@ -449,7 +449,7 @@
           ${mode === 'in' ? nsLocField : ''}
         </div>
         <div class="ns-foot"><button class="btn-green mini" data-v3="savespu">保存并载入</button>
-          <span class="mx-sub">保存后即生成颜色 × 尺码矩阵</span></div>
+          <span class="mx-sub">保存后即生成颜色 × 尺码矩阵；款号已存在时只追加新的颜色/尺码，已填数量保留</span></div>
       </div>
       ${mode === 'in' ? `<div class="note-line">${locField}</div>` : ''}
       <div class="sec-t">② 数量明细 <i class="u no-i18n">Qty by color × size</i> <span class="mx-sub">填写数量的格子计入本单明细</span></div>
@@ -2723,23 +2723,41 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       }
     },
 
-    /* 内联新建款号：款号可自填，颜色尺码自由填，保存后直接载入矩阵 */
+    /* 内联新建款号：款号可自填，颜色尺码自由填，保存后直接载入矩阵
+       款号已经存在时 = 只追加颜色/尺码，已经填进矩阵的数量原样保留，不用重填 */
     savespu: async () => {
       const code = gv('ns_code');
       const name = gv('ns_name');
-      if (!name) return toast('款名必填', 'err');
       const colors = gv('ns_colors').split(/[,，]/).map(x => x.trim()).filter(Boolean);
       const sizes = gv('ns_sizes').split(/[,，]/).map(x => x.trim()).filter(Boolean);
       const custEl = document.getElementById('v3_cust');
+      const pairs = [];
+      (colors.length ? colors : ['-']).forEach(c => {
+        (sizes.length ? sizes : ['-']).forEach(sz => pairs.push({ color: c, size: sz }));
+      });
+      // 先把当前矩阵里已经填的数量落进明细，后面重建矩阵不会丢
+      if (V3.b && V3.b.spu) U.stashMatrix(V3.b);
+
+      const exist = code ? await U.spuOf(code) : null;
+      if (exist) {
+        try {
+          await api('/api/spus/' + exist.id + '/variants', { method: 'POST', body: { pairs: pairs } });
+          U.drop('items'); U.drop('spu:' + String(code || '').toUpperCase());
+          V3.b.spu = await U.spuOf(code);
+          const inp = document.getElementById('v3_spu'); if (inp) inp.value = code;
+          const box = document.getElementById('v3_newspu'); if (box) box.classList.add('hidden');
+          U.paintMatrix(V3.b.mode);
+          U.paintLines();
+          toast('款号已存在，只追加颜色/尺码，已填数量保留');
+        } catch (e) { toast(e.message || '追加失败', 'err'); }
+        return;
+      }
+      if (!name) return toast('款名必填', 'err');
       try {
         const r = await api('/api/spus', { method: 'POST', body: {
           name: name, code: code || undefined,
           customer_id: custEl && custEl.value ? Number(custEl.value) : null } });
         const sp = r.data || {};
-        const pairs = [];
-        (colors.length ? colors : ['-']).forEach(c => {
-          (sizes.length ? sizes : ['-']).forEach(sz => pairs.push({ color: c, size: sz }));
-        });
         await api('/api/spus/' + sp.id + '/variants', { method: 'POST', body: { pairs: pairs } });
         U.drop('items'); U.drop('spu:' + String(sp.code || '').toUpperCase());
         const spu = await U.spuOf(sp.code);
@@ -2747,6 +2765,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         const inp = document.getElementById('v3_spu'); if (inp) inp.value = sp.code;
         const box = document.getElementById('v3_newspu'); if (box) box.classList.add('hidden');
         U.paintMatrix(V3.b.mode);
+        U.paintLines();
         toast('已新建款号 ' + sp.code + '，在矩阵里填数量即可');
       } catch (e) { toast(e.message || '新建失败', 'err'); }
     },
