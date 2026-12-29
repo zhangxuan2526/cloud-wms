@@ -24,6 +24,17 @@ SELLER = {
     "addr": "550 7th Avenue, 17th Floor, New York, NY 10018, USA",
 }
 
+# Warehouse operating entity / legal company of this WMS.
+# IMPORTANT: FAMOUS TARGET is the operator (warehouse / 3PL provider), NOT a customer.
+# It may appear only as a company header, document footer, or operator identity.
+# It must never be created or selected as a customer, order bill-to, or owner.
+OPERATING_COMPANY = "FAMOUS TARGET"
+
+
+def is_operating_company(name):
+    """True when the supplied name is the warehouse operator (case/space insensitive)."""
+    return (name or "").strip().upper() == OPERATING_COMPANY.upper()
+
 
 
 def _db():
@@ -134,7 +145,8 @@ def pallet_stats(cartons, height_in=80, plate_l=PLATE_L, plate_w=PLATE_W):
     total_cartons = 0
     for (l, w, h), n in sorted(groups.items()):
         pl = _per_layer(l, w, plate_l, plate_w)
-        layers = int(H // h) if h > 0 else 0
+        # 超板高的箱子摞不上去，但仍占一块板：至少按 1 层算，不能算出 0 板
+        layers = max(1, int(H // h)) if h > 0 else 0
         per = pl * layers
         pallets = math.ceil(n / float(per)) if per else 0
         total += pallets
@@ -160,14 +172,14 @@ def order_pallet_stats(conn, oid, height=80, group="style"):
         pcs = r["pcs"] or 0
         n = math.ceil(qty / float(pcs)) if pcs else (r["ctn"] or 0)
         cartons.append({"n": n, "l": r["l"], "w": r["w"], "h": r["h"]})
-    if group == "color":
-        # 按颜色分开打板：每个颜色单独算，再相加
+    if group in ("color", "style"):
+        # 按款（或款×色）分开打板：每桶单独算再相加，不同款不混摞
         buckets = {}
         for r in rows:
             qty = r["qty"] or 0
             pcs = r["pcs"] or 0
             n = math.ceil(qty / float(pcs)) if pcs else (r["ctn"] or 0)
-            k = (r["spu"], r["color"])
+            k = (r["spu"], r["color"]) if group == "color" else (r["spu"],)
             buckets.setdefault(k, []).append({"n": n, "l": r["l"], "w": r["w"], "h": r["h"]})
         total = 0
         details = []
@@ -192,13 +204,20 @@ def asn_pallet_stats(conn, aid, height=80):
         GROUP BY CASE WHEN p.spu_id IS NULL THEN 0 ELSE p.spu_id END,
                  CASE WHEN p.color IS NULL THEN '' ELSE p.color END, p.ctn_l, p.ctn_w, p.ctn_h
     """, (aid,)).fetchall()
-    cartons = []
+    total = 0
+    cartons_all = 0
+    details = []
     for r in rows:
         pcs = r["pcs"] or 0
         n = math.ceil((r["qty"] or 0) / float(pcs)) if pcs else 0
-        if n:
-            cartons.append({"n": n, "l": r["l"], "w": r["w"], "h": r["h"]})
-    return pallet_stats(cartons, height)
+        if not n:
+            continue
+        st = pallet_stats([{"n": n, "l": r["l"], "w": r["w"], "h": r["h"]}], height)
+        total += st["pallets"]
+        cartons_all += n
+        details.extend(st["detail"])
+    return {"pallets": total, "height_in": float(height), "cartons": cartons_all,
+            "plate": [PLATE_L, PLATE_W], "detail": details}
 
 
 # ---------------------------------------------------------------- 汇总
@@ -886,6 +905,10 @@ def _find_or_create_customer(conn, name, role="customer"):
     name = (name or "").strip()
     if not name:
         return None
+    # The operating company is the warehouse provider, never a customer/owner.
+    if role == "customer" and is_operating_company(name):
+        from app import BizError
+        raise BizError("operating_company_not_customer", name=name)
     row = conn.execute("SELECT id FROM customers WHERE UPPER(name)=UPPER(?)", (name,)).fetchone()
     if row:
         return row["id"]

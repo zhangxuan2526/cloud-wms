@@ -523,7 +523,9 @@ def migrate(conn):
     # 入库单的「实际到货」是仓库现场量的：实收箱数、外箱长宽高(英寸)、毛重(磅)、体积(CBM 可手改)
     asn_c = _cols("asns")
     for col, ddl in (("rc_cartons", "INTEGER"), ("rc_l", "REAL"), ("rc_w", "REAL"),
-                     ("rc_h", "REAL"), ("rc_gw_lbs", "REAL"), ("rc_cbm", "REAL")):
+                     ("rc_h", "REAL"), ("rc_gw_lbs", "REAL"), ("rc_cbm", "REAL"),
+                     # 现场实际板数 + 装载高度（默认 80"，可改 64"）：打板结论要落库才能打印
+                     ("rc_pallets", "INTEGER"), ("pallet_height", "INTEGER")):
         if col not in asn_c:
             conn.execute("ALTER TABLE asns ADD COLUMN %s %s" % (col, ddl))
 
@@ -1386,6 +1388,7 @@ MSG = {
         "batch_missing": "波次不存在",
         "batch_need_orders": "请先选择订单",
         "cust_name_required": "请填写客户名称",
+        "operating_company_not_customer": "{name} 是仓库运营主体，不能作为客户建档",
         "customer_has_stock": "该客户名下还有库存，不能删除",
         "customer_missing": "客户不存在",
         "load_missing": "装车单不存在",
@@ -1396,6 +1399,10 @@ MSG = {
         "order_need_pick": "请先完成拣货",
         "order_nothing_allocated": "没有可分配的库存",
         "return_need_sku": "请选择退货商品",
+        "ias.needAny": "请至少填写一行数量大于 0 的明细",
+        "field_required": "请填写必填项",
+        "record_absent": "记录不存在",
+        "exists": "记录已存在",
     },
     "en": {
         "type_error": "Invalid movement type",
@@ -1538,6 +1545,7 @@ MSG = {
         "batch_missing": "Batch not found",
         "batch_need_orders": "Select orders first",
         "cust_name_required": "Customer name is required",
+        "operating_company_not_customer": "{name} is the warehouse operator and cannot be added as a customer",
         "customer_has_stock": "This customer still has stock and cannot be deleted",
         "customer_missing": "Customer not found",
         "load_missing": "Load not found",
@@ -1548,6 +1556,10 @@ MSG = {
         "order_need_pick": "Complete picking first",
         "order_nothing_allocated": "No stock available to allocate",
         "return_need_sku": "Select a return item",
+        "ias.needAny": "Please add at least one line with a quantity greater than 0",
+        "field_required": "Please fill in all required fields",
+        "record_absent": "Record not found",
+        "exists": "Record already exists",
     },
 }
 
@@ -2346,13 +2358,72 @@ def _csv_safe(v):
     return v
 
 
-def _csv_bytes(rows, head):
+# ---------------------------------------------------------------- 英文导出清洗
+# 与前端 v3_i18n.js 的兜底规则保持一致：中英混排只保留拉丁段；
+# 纯中文的系统固定短语走词典/正则。用户自由录入的纯中文（无拉丁段）原样保留。
+_CJK_RE = re.compile(r"[一-鿿]")
+_CJK_RUN_LATIN_RE = re.compile(r"[一-鿿]+[A-Za-z0-9#]*")
+_CJK_PUNCT_RE = re.compile(r"[，,、：:；;（）()【】\[\]]")
+_EN_PHRASES = {
+    "全部数据": "All data",
+    "由历史入库单自动建档": "Auto-created from historical inbound orders",
+    "历史单据自动补批次": "Batch backfilled from historical documents",
+    "不良品转出": "Defect transfer-out",
+    "整箱入库": "Full-carton inbound",
+    "期初库存导入": "Opening stock import",
+    "新规格建档": "New SKU created",
+    "缺的等下一柜": "Missing items will be shipped in the next container",
+    "演示数据": "Demo data",
+    "已停止": "Stopped",
+}
+_EN_RULES = [
+    (re.compile(r"^本批共 (\d+) 箱，按批次一次性计收仓储费$"),
+     lambda m: "%s cartons in this batch; storage is charged once per batch" % m.group(1)),
+    (re.compile(r"^本批共 (\d+) 箱$"), lambda m: "%s cartons in this batch" % m.group(1)),
+    (re.compile(r"^外箱\s+(.+)$"), lambda m: "Carton " + m.group(1)),
+    (re.compile(r"^整箱入库\s*(.*)$"),
+     lambda m: "Full-carton inbound" + (" " + m.group(1) if m.group(1) else "")),
+    (re.compile(r"^([A-Za-z]?)区 第(\d+)排$"),
+     lambda m: ((m.group(1) + " ") if m.group(1) else "") + "Row " + m.group(2)),
+]
+
+
+def en_clean(v):
+    """把导出单元格里的系统中文转成英文；非字符串/无中文原样返回。"""
+    if not isinstance(v, str):
+        return v
+    flat = re.sub(r"\s+", " ", v).strip()
+    if not flat or not _CJK_RE.search(flat):
+        return v
+    if flat in _EN_PHRASES:
+        return _EN_PHRASES[flat]
+    for rx, fn in _EN_RULES:
+        m = rx.match(flat)
+        if m:
+            return fn(m)
+    if re.search(r"[A-Za-z]", flat):
+        en = _CJK_RUN_LATIN_RE.sub(" ", flat)
+        en = _CJK_PUNCT_RE.sub(" ", en)
+        en = re.sub(r"\s+", " ", en).strip()
+        en = re.sub(r"^[\s\-/]+|[\s\-/]+$", "", en)
+        if en and en != flat and re.search(r"[A-Za-z]", en):
+            return en
+    return v
+
+
+def _clean_row(row, lang):
+    if lang != "en":
+        return row
+    return [en_clean(x) if isinstance(x, str) else x for x in row]
+
+
+def _csv_bytes(rows, head, lang=None):
     import io as _io, csv as _csv
     buf = _io.StringIO()
     w = _csv.writer(buf)
-    w.writerow([_csv_safe(x) for x in head])
+    w.writerow([_csv_safe(en_clean(x) if lang == "en" and isinstance(x, str) else x) for x in head])
     for r in rows:
-        w.writerow([_csv_safe(x) for x in r])
+        w.writerow([_csv_safe(x) for x in _clean_row(r, lang)])
     return buf.getvalue().encode("utf-8-sig")
 
 
@@ -2549,16 +2620,18 @@ def _apply_fields(head, rows, fields):
     return [head[i] for i in idx], [[r[i] if i < len(r) else "" for i in idx] for r in rows]
 
 
-def _xlsx_bytes(head, rows):
+def _xlsx_bytes(head, rows, lang=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font
     wb = Workbook()
     ws = wb.active
     ws.title = "Export"
+    head = [en_clean(h) if lang == "en" and isinstance(h, str) else h for h in head]
     ws.append([str(h) for h in head])
     for c in ws[1]:
         c.font = Font(bold=True)
     for r in rows:
+        r = _clean_row(r, lang)
         ws.append(["" if r[i] is None else r[i] for i in range(len(head))])
     ws.freeze_panes = "A2"
     for i, h in enumerate(head, start=1):
@@ -2586,13 +2659,15 @@ def _export_worker(eid):
         fields = params.get("fields") or []
         fmt = (params.get("format") or "csv").lower()
         view = (params.get("view") or "detail").lower()
+        lang = params.get("lang") if params.get("lang") in ("zh", "en") else "zh"
         rows, head = _export_dataset(conn, params)
         if view == "summary" and kind in EXPORT_SUMMARY_OK:
             s = _export_summary(kind, head, rows)
             head, rows = s[0], s[1:]
         head, rows = _apply_fields(head, rows, fields)
         flt = params.get("filters") or {}
-        flt_txt = "; ".join("%s=%s" % (k, v) for k, v in flt.items() if str(v).strip()) or "全部数据"
+        flt_txt = "; ".join("%s=%s" % (k, en_clean(v) if lang == "en" else v)
+                            for k, v in flt.items() if str(v).strip()) or ("All data" if lang == "en" else "全部数据")
         scope = "# Export %s (%s) | %s | %s rows | by %s | %s %s" % (
             kind, "summary" if view == "summary" else "detail", flt_txt, len(rows),
             e["created_by"], now(), BIZ_TZ_NAME)
@@ -2607,10 +2682,10 @@ def _export_worker(eid):
         except Exception:
             pass
         if fmt == "xlsx":
-            data = _xlsx_bytes(head, rows)
+            data = _xlsx_bytes(head, rows, lang)
         else:
             # 文件头只留一个 BOM，正文去掉重复 BOM，Excel 打开不会在第一列表头前多出乱码
-            data = (scope + "\r\n").encode("utf-8-sig") + _csv_bytes(rows, head)[3:]
+            data = (scope + "\r\n").encode("utf-8-sig") + _csv_bytes(rows, head, lang)[3:]
         try:
             with open(fpath, "wb") as fh:
                 fh.write(data)
@@ -2777,9 +2852,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _need_login_page(self):
-        self.send_html("<!DOCTYPE html><html><head><meta charset='utf-8'><title>请先登录</title></head>"
+        en = self.lang() == "en"
+        title = "Sign in required" if en else "请先登录"
+        h = "Please sign in before printing" if en else "请先登录再打印"
+        back = "Back to sign in" if en else "回到登录页"
+        lang = "en" if en else "zh-CN"
+        self.send_html(f"<!DOCTYPE html><html lang='{lang}'><head><meta charset='utf-8'><title>{title}</title></head>"
                        "<body style=\"font-family:sans-serif;padding:48px;text-align:center;color:#334155\">"
-                       "<h2>请先登录再打印</h2><p><a href=\"/\">回到登录页</a></p></body></html>", 401)
+                       f"<h2>{h}</h2><p><a href=\"/\">{back}</a></p></body></html>", 401)
 
     @staticmethod
     def _qq(qs, key, default=""):
@@ -3000,7 +3080,8 @@ class Handler(BaseHTTPRequestHandler):
                                                   ORDER BY p.sku""", (a["id"],)).fetchall()]
                 info = {k: _v(a, k) for k in ("no", "arrived_date", "supplier", "container_no",
                                               "bl_no", "trade_mode", "rc_cartons", "rc_l", "rc_w",
-                                              "rc_h", "rc_gw_lbs", "rc_cbm")}
+                                              "rc_h", "rc_gw_lbs", "rc_cbm",
+                                              "rc_pallets", "pallet_count", "pallet_height")}
                 info["supplier"] = _v(a, "supplier_name") or _v(a, "supplier")
                 info["customer"] = c["name"] if c else ""
                 self.send_html(prints.putaway_sheet(info, items))
@@ -3935,13 +4016,17 @@ class Handler(BaseHTTPRequestHandler):
                         sql += " AND UPPER(" + col + ")=UPPER(?)"
                         args.append(val)
                 if (qs.get("open") or [""])[0] in ("1", "true", "yes"):
-                    sql += " AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id=o.id AND COALESCE(oi.remaining_qty, oi.qty-oi.shipped_qty)>0)"
+                    # 剩余量口径：remaining_qty 为 0 的老单，还要看 qty-shipped_qty，
+                    # 否则「只看未完成」会把所有未发完的单一起过滤掉。
+                    sql += (" AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id=o.id"
+                            " AND (COALESCE(oi.remaining_qty,0) > 0"
+                            " OR COALESCE(oi.qty,0) - COALESCE(oi.shipped_qty,0) > 0))")
                 sql += " ORDER BY o.id DESC LIMIT 500"
                 return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
 
             # ---- carton-level availability ledger ----
             if path == "/api/wms/v4/availability":
-                sql = """SELECT ci.carton_id, c.supplier_box_no, c.carton_type, c.original_box_no,
+                sql = """SELECT ci.id AS carton_item_id, ci.carton_id, c.supplier_box_no, c.carton_type, c.original_box_no,
                                 c.lot_id, c.supplier, c.asn_id, c.status AS carton_status,
                                 ci.product_id, p.sku, p.name, ci.color, ci.size, ci.location,
                                 ci.original_qty, ci.reserved_qty, ci.picked_qty, ci.shipped_qty,
@@ -4187,6 +4272,23 @@ class Handler(BaseHTTPRequestHandler):
                     lr = conn.execute("SELECT supplier_id FROM lots WHERE id=?", (lot_id,)).fetchone()
                     if lr and lr["supplier_id"]:
                         supplier_id = lr["supplier_id"]
+                # 只给了供应商名字也要落到供应商档案：库存查询、报表、结算都按 supplier_id 归集，
+                # 只存字符串的话这三个地方都看不到供应商。
+                sup_name = (b.get("supplier") or "").strip()
+                if not supplier_id and sup_name:
+                    sr = conn.execute("SELECT id FROM suppliers WHERE UPPER(name)=UPPER(?)",
+                                      (sup_name,)).fetchone()
+                    if sr:
+                        supplier_id = sr["id"]
+                    else:
+                        n_sup = conn.execute("SELECT COUNT(*) c FROM suppliers").fetchone()["c"] + 1
+                        code = "SUP-%04d" % n_sup
+                        while conn.execute("SELECT 1 FROM suppliers WHERE code=?", (code,)).fetchone():
+                            n_sup += 1
+                            code = "SUP-%04d" % n_sup
+                        cs = conn.execute("""INSERT INTO suppliers(code,name,remark,created_at)
+                                              VALUES(?,?,?,?)""", (code, sup_name, "由箱号登记自动建档", now()))
+                        supplier_id = cs.lastrowid
 
                 merged = {}
                 for it in items:
@@ -4229,6 +4331,43 @@ class Handler(BaseHTTPRequestHandler):
                         VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                         (cid, v["product_id"], lot_id, v["asn_item_id"], v["location"],
                          v["color"], v["size"], v["qty"], 0, 0, 0))
+                # 同一批货只能记一次账：挂在 ASN 上的箱，库存由 ASN 释放/上架写入；
+                # 独立登记的箱（没有 ASN）在这里就写核心库存账，保证箱台账与库存表同一口径。
+                if not asn_id:
+                    # 没有批次就当场建一个：批次是库存的归属维度（供应商 + 到货日），
+                    # 不建批次的话库存查询看不到供应商和到货日，报表也串不起来。
+                    if not lot_id:
+                        new_lot_no = (b.get("lot_no") or "").strip() or ("LOT-" + sbn)
+                        lr = conn.execute("SELECT id FROM lots WHERE UPPER(no)=UPPER(?)",
+                                          (new_lot_no,)).fetchone()
+                        if lr:
+                            lot_id = lr["id"]
+                        else:
+                            cur_lot = conn.execute("""INSERT INTO lots(no,supplier_id,invoice_no,
+                                                        arrived_date,container_no,created_by,created_at)
+                                                      VALUES(?,?,?,?,?,?,?)""",
+                                                   (new_lot_no, supplier_id,
+                                                    (b.get("invoice_no") or "").strip() or None,
+                                                    (b.get("arrived_date") or now())[:10],
+                                                    (b.get("container_no") or "").strip() or None,
+                                                    user.get("username") or "", now()))
+                            lot_id = cur_lot.lastrowid
+                            conn.execute("UPDATE cartons SET lot_id=? WHERE id=?", (lot_id, cid))
+                            conn.execute("UPDATE carton_items SET lot_id=? WHERE carton_id=?",
+                                         (lot_id, cid))
+                    lot_no = ""
+                    if lot_id:
+                        lr_no = conn.execute("SELECT no FROM lots WHERE id=?", (lot_id,)).fetchone()
+                        lot_no = (lr_no["no"] if lr_no else "") or ""
+                    for v in merged.values():
+                        p2 = conn.execute("SELECT sku FROM products WHERE id=?",
+                                          (v["product_id"],)).fetchone()
+                        loc2 = v["location"] or (b.get("location") or "").strip()
+                        if not p2 or not loc2:
+                            continue
+                        move_stock(user, "inbound", p2["sku"], loc2, v["qty"], lot_no,
+                                   "Carton " + sbn, reference_no=sbn, channel="carton",
+                                   _conn=conn, lot_id=lot_id)
                 conn.commit()
                 return self.send_json({"ok": True, "data": self._v4_carton_row(conn, cid)}) or True
 
@@ -4527,6 +4666,34 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE carton_items SET picked_qty=MAX(COALESCE(picked_qty,0)-?,0), "
                                  "shipped_qty=COALESCE(shipped_qty,0)+? WHERE id=?",
                                  (qty, qty, a["carton_item_id"]))
+                    # 发运必须同时扣核心库存（stock / stock_lots / movements），
+                    # 否则箱台账已经发了、库存表还挂着这批货，两套口径立刻分叉。
+                    _prow = conn.execute("SELECT sku FROM products WHERE id=?",
+                                         (a["product_id"],)).fetchone()
+                    _sku = _prow["sku"] if _prow else ""
+                    _locs = [a["location"]]
+                    for _r in conn.execute("SELECT location FROM stock WHERE product_id=? AND qty>0",
+                                           (a["product_id"],)).fetchall():
+                        if _r["location"] not in _locs:
+                            _locs.append(_r["location"])
+                    _left = qty
+                    for _L in _locs:
+                        if _left <= 0 or not _L:
+                            continue
+                        _have = conn.execute("SELECT qty FROM stock WHERE product_id=? AND location=?",
+                                             (a["product_id"], _L)).fetchone()
+                        _have = int(_have["qty"] or 0) if _have else 0
+                        if _have <= 0:
+                            continue
+                        _take = min(_left, _have)
+                        move_stock(user, "outbound", _sku, _L, _take, "",
+                                   "Shipment ship", reference_no="SHP", channel="shipment",
+                                   _conn=conn, lot_id=a["lot_id"] or None)
+                        _left -= _take
+                    if _left > 0:
+                        # 库存账上没有这批货（箱台账与库存表已分叉）：照实发运，缺口记审计便于事后核对
+                        audit(conn, user, "v4_ship_stock_gap", "order", oid,
+                              "sku=%s qty=%d loc=%s" % (_sku, _left, a["location"] or "-"))
                     oi = conn.execute("SELECT * FROM order_items WHERE id=?", (a["order_item_id"],)).fetchone()
                     p = conn.execute("SELECT sku FROM products WHERE id=?", (a["product_id"],)).fetchone()
                     conn.execute("""INSERT INTO shipment_items
@@ -4693,18 +4860,26 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/w", "/worker", "/worker.html"):
             # V3 起仓库现场不再操作任何东西，全部由办公室在电脑上完成。
             # 手机端入口保留成一个说明页，不再提供扫码/出入库作业。
-            self.send_html("""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+            en = self.lang() == "en"
+            _title = "Please use a desktop computer" if en else "请使用电脑端访问"
+            _h1 = "Desktop access only" if en else "当前版本仅支持电脑端"
+            _p = ("Inbound, outbound, shipment and settlement are entered and managed on a desktop computer.<br>"
+                  "Please open the management console on a computer.") if en else \
+                 "入库、出库、发运及结算均在电脑端统一录入与管理。<br>请使用电脑访问管理后台。"
+            _a = "Go to console" if en else "前往后台"
+            _lang = "en" if en else "zh-CN"
+            self.send_html(f"""<!DOCTYPE html><html lang="{_lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>请使用电脑端访问</title>
-<style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
-background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}
-.card{max-width:420px;text-align:center}h1{font-size:19px;margin:0 0 12px}
-p{font-size:13.5px;line-height:1.8;color:#94a3b8;margin:0 0 20px}
-a{display:inline-block;background:#6366f1;color:#fff;text-decoration:none;padding:11px 22px;
-border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class="card">
-<h1>当前版本仅支持电脑端</h1>
-<p>入库、出库、发运及结算均在电脑端统一录入与管理。<br>请使用电脑访问管理后台。</p>
-<a href="/">前往后台</a></div></body></html>""")
+<title>{_title}</title>
+<style>body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}}
+.card{{max-width:420px;text-align:center}}h1{{font-size:19px;margin:0 0 12px}}
+p{{font-size:13.5px;line-height:1.8;color:#94a3b8;margin:0 0 20px}}
+a{{display:inline-block;background:#6366f1;color:#fff;text-decoration:none;padding:11px 22px;
+border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div class="card">
+<h1>{_h1}</h1>
+<p>{_p}</p>
+<a href="/">{_a}</a></div></body></html>""")
             return True
 
         if path.startswith("/static/"):
@@ -6005,13 +6180,15 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
 
             if path == "/api/wms/import/template":
                 kind = (qs.get("kind") or ["out"])[0]
+                en = self.lang() == "en"
+                sample_item = "Hooded Sweatshirt" if en else "连帽卫衣"
                 if kind == "in":
                     head_row = ["Style", "Item", "Color", "Size", "Qty", "Cartons", "G.W.(lbs)", "CBM"]
-                    demo = [["SPU-1001", "连帽卫衣", "Black", "M", "120", "6", "38.5", "0.42"]]
+                    demo = [["SPU-1001", sample_item, "Black", "M", "120", "6", "38.5", "0.42"]]
                 else:
                     head_row = ["Style", "Item", "Color", "Size", "Qty"]
-                    demo = [["SPU-1001", "连帽卫衣", "Black", "M", "120"]]
-                buf = _csv_bytes(demo, head_row)
+                    demo = [["SPU-1001", sample_item, "Black", "M", "120"]]
+                buf = _csv_bytes(demo, head_row, "en" if en else "zh")
                 body_b = buf if isinstance(buf, bytes) else str(buf).encode("utf-8-sig")
                 if not body_b.startswith(b"\xef\xbb\xbf"):
                     body_b = b"\xef\xbb\xbf" + body_b
@@ -6948,12 +7125,21 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                     except (TypeError, ValueError):
                         return None
                 rc = {k: _numf(body.get(k)) for k in
-                      ("rc_cartons", "rc_l", "rc_w", "rc_h", "rc_gw_lbs", "rc_cbm")}
+                      ("rc_cartons", "rc_l", "rc_w", "rc_h", "rc_gw_lbs", "rc_cbm", "rc_pallets")}
                 if any(v is not None for v in rc.values()):
                     conn.execute("""UPDATE asns SET rc_cartons=?, rc_l=?, rc_w=?, rc_h=?,
-                                      rc_gw_lbs=?, rc_cbm=? WHERE id=?""",
+                                      rc_gw_lbs=?, rc_cbm=?, rc_pallets=? WHERE id=?""",
                                  (rc["rc_cartons"], rc["rc_l"], rc["rc_w"], rc["rc_h"],
-                                  rc["rc_gw_lbs"], rc["rc_cbm"], aid))
+                                  rc["rc_gw_lbs"], rc["rc_cbm"],
+                                  int(rc["rc_pallets"]) if rc["rc_pallets"] else None, aid))
+                # 装载高度（80/64 英寸）落库；没填按 80 算，保证打板口径唯一
+                pheight = _numf(body.get("pallet_height")) or 80
+                conn.execute("UPDATE asns SET pallet_height=? WHERE id=?", (int(pheight), aid))
+                # 实际板数为空时用箱规推算一版建议板数（标注仅供参考，可手改）
+                st_pl = trade.asn_pallet_stats(conn, aid, int(pheight))
+                conn.execute("UPDATE asns SET pallet_auto=?, pallet_count=? WHERE id=?",
+                             (st_pl["pallets"],
+                              int(rc["rc_pallets"]) if rc["rc_pallets"] else st_pl["pallets"], aid))
                 conn.execute("UPDATE asns SET invoice_no=IFNULL(NULLIF(invoice_no,''),?) WHERE id=?",
                              (inv_no or lot_no, aid))
                 total, lines = 0, 0
@@ -7604,7 +7790,8 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
                       "fields": body.get("fields") or [], "format": (body.get("format") or "csv").lower(),
                       "view": (body.get("view") or "detail").lower(),
                       "month": (body.get("month") or "").strip(),
-                      "ref": body.get("ref") or ""}
+                      "ref": body.get("ref") or "",
+                      "lang": self.lang()}
             if params["format"] not in ("csv", "xlsx"):
                 params["format"] = "csv"
             if params["view"] not in ("detail", "summary"):
@@ -7931,6 +8118,9 @@ border-radius:9px;font-size:14px;font-weight:600}</style></head><body><div class
             name = (b.get("name") or "").strip()
             if not name:
                 raise BizError("cust_name_required")
+            # FAMOUS TARGET is the warehouse operator, not a customer.
+            if trade.is_operating_company(name):
+                raise BizError("operating_company_not_customer", name=name)
             conn = db()
             try:
                 code = doc_no(conn, "customers", "code", "C-", 3)

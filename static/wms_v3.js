@@ -121,6 +121,11 @@
         <span id="mxsum" class="mx-sub" style="margin-left:auto"></span>
         <button class="btn-dash mini" data-v3="mxclear">清空</button></div>`;
     box.innerHTML = h;
+    // 切回这个款式时，把已经填过的数量还原到格子里
+    $$v('#v3mx .mx-in').forEach(inp => {
+      const hit = (st.rows || []).find(x => x.sku === inp.dataset.sku);
+      if (hit && Number(hit.qty) > 0) inp.value = hit.qty;
+    });
     $$v('#v3mx .mx-in').forEach(inp => {
       inp.addEventListener('input', () => {
         const cell = inp.closest('.mx-cell');
@@ -129,6 +134,7 @@
         $$v(`#v3mx .mx-in[data-color="${c}"]`).forEach(x => { t += Number(x.value) || 0; });
         const td = $v(`#v3mx td[data-rowtot="${c}"]`);
         if (td) td.textContent = t ? num(t) : 0;
+        stashMatrix(V3.b);   // 边填边写回明细：换款式/换颜色不丢量
         mxSum();
       });
       inp.addEventListener('keydown', e => {
@@ -141,25 +147,44 @@
     });
   }
 
-  /* 矩阵里的数量就是这个单子的明细，不再单独「加入明细」 */
+  /* 矩阵里的数量就是这个单子的明细，不再单独「加入明细」。
+     多款式：矩阵按当前款式填数，填完立刻写回 st.rows（按 SKU 合并），
+     所以换款、换颜色、换尺码再填，都会累积在同一张入库/出库单里。 */
   function mxPicks() {
     const st = V3.b;
-    if (!st || !st.spu) return [];
+    if (!st) return [];
+    const out = [];
+    (st.rows || []).forEach(r => {
+      const q = Number(r.qty) || 0;
+      if (q <= 0) return;
+      out.push(Object.assign({ diff_type: 'none', line_status: 'ok', remark: '' }, r, { qty: q }));
+    });
+    return out;
+  }
+
+  /* 只回写当前款式矩阵里的格子：其它款式的行原样保留 */
+  function stashMatrix(st) {
+    if (!st || !st.spu) return;
     const vars = st.spu.variants || [];
     const locEl = D.getElementById('v3_loc');
     const defLoc = locEl ? locEl.value : '';
-    const out = [];
     $$v('#v3mx .mx-in').forEach(inp => {
-      const q = Number(inp.value) || 0;
-      if (q <= 0) return;
+      const q = Math.max(0, Number(inp.value) || 0);
       const v = vars.find(x => x.sku === inp.dataset.sku);
       if (!v) return;
       const loc = (st.mode === 'in' && defLoc) ? defLoc : ((v.locs && v.locs.length) ? v.locs[0].location : defLoc);
-      out.push({ sku: v.sku, name: st.spu.name, color: v.color, size: v.size,
-                 qty: q, on_hand: v.total_qty || 0, location: loc,
-                 diff_type: 'none', line_status: 'ok', remark: '' });
+      const hit = st.rows.find(x => x.sku === v.sku);
+      if (q > 0) {
+        if (hit) { hit.qty = q; if (loc) hit.location = hit.location || loc; }
+        else st.rows.push({ sku: v.sku, name: st.spu.name, color: v.color, size: v.size,
+                            qty: q, on_hand: v.total_qty || 0, location: loc,
+                            diff_type: 'none', line_status: 'ok', remark: '' });
+      } else if (hit) {
+        // 矩阵里清成 0 = 这一行不要了
+        st.rows.splice(st.rows.indexOf(hit), 1);
+      }
     });
-    return out;
+    paintLines();
   }
 
   /* ---- 托盘板数：40×48 英寸，按箱规排布 ---- */
@@ -446,6 +471,11 @@
         <div class="field"><span>体积 <i class="u no-i18n">Volume · CBM</i></span>
           <input id="v3_rc_cbm" type="number" min="0" step="0.001" placeholder="按箱数 × 长 × 宽 × 高自动算">
           <div class="mx-sub">按箱数 × 长 × 宽 × 高自动推算，仅供参考，可手改</div></div>
+        <div class="field"><span>装载高度 <i class="u no-i18n">Loading height</i></span><select id="v3_palh">
+          <option value="80">80 英寸（常用）</option><option value="64">64 英寸</option></select></div>
+        <div class="field"><span>实际板数 <i class="u no-i18n">Actual pallets</i></span>
+          <input id="v3_pal" type="number" min="0" placeholder="按现场实际打板数填">
+          <div class="mx-sub" id="v3_pal_sug">按箱数 × 长 × 宽 × 高自动推算，仅供参考，可手改</div></div>
       </div>` : ''}
       ${mode === 'out' ? `
       <div class="sec-t">③ 待发件量 <span class="mx-sub">按现场称量填写：箱数、外箱尺寸（英寸）、毛重（磅）；体积与板数自动推算</span></div>
@@ -537,6 +567,34 @@
         el.addEventListener('blur', recalcCbm);
       });
       recalcCbm();
+    }
+    // 入库建议板数：按现场量的箱数×长宽高与装载高度推算，写进灰色小字；实际板数可手改
+    const rcPal = D.getElementById('v3_pal');
+    if (rcPal) {
+      rcPal.addEventListener('input', () => { rcPal.dataset.auto = '0'; });
+      const recalcRcPal = () => {
+        const g = i => Number((D.getElementById(i) || {}).value) || 0;
+        const ctn = g('v3_rc_ctn'), L = g('v3_rc_l'), W = g('v3_rc_w'), H = g('v3_rc_h');
+        const hIn = Number((D.getElementById('v3_palh') || {}).value) || 80;
+        const sug = palletsFromBox(ctn, L, W, H, hIn) || 0;
+        const sugEl = D.getElementById('v3_pal_sug');
+        if (sugEl) {
+          sugEl.textContent = sug
+            ? ('建议 ' + sug + ' 板 · 装载高度 ' + hIn + '″ · 按箱数 × 长 × 宽 × 高自动推算，仅供参考，可手改')
+            : ('按箱数 × 长 × 宽 × 高自动推算，仅供参考，可手改');
+        }
+        if (rcPal.dataset.auto !== '0' && sug) rcPal.value = sug;
+      };
+      ['v3_rc_ctn', 'v3_rc_l', 'v3_rc_w', 'v3_rc_h'].forEach(id => {
+        const el = D.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', recalcRcPal);
+        el.addEventListener('change', recalcRcPal);
+        el.addEventListener('blur', recalcRcPal);
+      });
+      const ph2 = D.getElementById('v3_palh');
+      if (ph2) ph2.addEventListener('change', recalcRcPal);
+      recalcRcPal();
     }
     const inp = D.getElementById('v3_spu');
     if (inp) {
@@ -1051,7 +1109,7 @@
   window.V3UI = {
     openDrawer, closeDrawer,
     openBuilder, drawBuilder, snapHdr, openShipDrawer, addOrderLines, paintShipLines, addRows,
-    paintMatrix, paintLines, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
+    paintMatrix, paintLines, stashMatrix, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
     drop, V3, spuOf, customers, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER,
     supOpts, suppliers, lotOptions,
@@ -2648,8 +2706,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           return toast('系统里没有「' + code + '」，已打开新建款号，填好点保存即可', 'err');
         }
       }
+      if (V3.b.spu) U.stashMatrix(V3.b);   // 换款前先把当前款式的数量落进明细
       V3.b.spu = spu;
       U.paintMatrix(V3.b.mode);
+      U.paintLines();
       const h = document.getElementById('v3_hits'); if (h) h.innerHTML = '';
     },
 
@@ -2799,6 +2859,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           rc_cartons: gv('v3_rc_ctn'), rc_gw_lbs: gv('v3_rc_gw'),
           rc_l: gv('v3_rc_l'), rc_w: gv('v3_rc_w'), rc_h: gv('v3_rc_h'),
           rc_cbm: gv('v3_rc_cbm'),
+          rc_pallets: gv('v3_pal'), pallet_height: gv('v3_palh') || 80,
           items: items.map(r => ({ sku: r.sku, qty: Number(r.qty), expected_qty: Number(r.qty),
             diff_type: r.diff_type || 'none', remark: r.remark || '', line_status: 'ok',
             location: r.location || gv('v3_loc') || '' })),
@@ -2841,6 +2902,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       const sumRow = st.mode === 'in'
         ? [['实收箱数 / 毛重', (body.rc_cartons || '-') + ' 箱 · ' + (body.rc_gw_lbs ? body.rc_gw_lbs + ' lbs' : '-')],
            ['每箱尺寸 / 体积', rcDim + ' · ' + (body.rc_cbm ? body.rc_cbm + ' CBM' : '-')],
+           ['实际板数 / 装载高度', (body.rc_pallets || '按箱规推算') + ' 板 · ' + (body.pallet_height || 80) + '″'],
            ['入账件数', num(total) + ' 件']]
         : [['箱数 / 毛重', (body.pk_cartons || '-') + ' 箱 · ' + (body.pk_gw_lbs ? body.pk_gw_lbs + ' lbs' : '-')],
            ['每箱尺寸 / 体积', pkDim + ' · ' + (body.pk_cbm ? body.pk_cbm + ' CBM' : '-')],

@@ -9,6 +9,7 @@
 全部输出纯 HTML + 一段 @media print CSS，浏览器 Ctrl+P 直接出纸，
 不依赖 PDF 库、不依赖标签机驱动。真接 Zebra 再另出 ZPL。
 """
+import datetime
 import html
 
 
@@ -72,6 +73,9 @@ tfoot td{font-weight:700;background:#f8fafc}
 .sign{display:flex;gap:26px;margin-top:22px;font-size:11.5px;color:#334155}
 .sign div{flex:1;border-top:1px solid #0f172a;padding-top:5px}
 .note{margin-top:10px;font-size:10.5px;color:#64748b;line-height:1.6}
+/* 页脚：仓库运营主体抬头。FAMOUS TARGET 是运营方，不是客户，不参与客户字段。 */
+.doc-f{margin-top:14px;padding-top:6px;border-top:1px solid #cbd5e1;
+  font-size:10px;color:#64748b;letter-spacing:.4px;display:flex;justify-content:space-between;gap:10px}
 .empty{padding:40px;text-align:center;color:#94a3b8;font-size:13px}
 @media print{
   html,body{background:#fff}
@@ -82,20 +86,28 @@ tfoot td{font-weight:700;background:#f8fafc}
 """
 
 
-def page(title, body, auto=False):
+def page(title, body, auto=False, footer=True):
     # 打印页与主应用共用同一套中英文词典；en 模式下由 v3_i18n.js 翻译静态文案。
     # 脚本在 head 同步加载，自动打印前再强制翻译一次，避免时序问题。
     auto_js = ("<script>window.addEventListener('load',function(){"
                "if(window.__v3Apply)window.__v3Apply();"
                "setTimeout(function(){window.print()},350);});</script>") if auto else ""
+    # 所有业务单据（入库/出库/发运/拣货/上架/发票/报表）页脚统一印运营主体；
+    # 商品标签、库位标签是贴在货上的小票，不加页脚。
+    foot = ""
+    if footer:
+        foot = ('<div class="doc-f"><span><span>仓库运营方 / Warehouse Operator</span>'
+                ': <b>FAMOUS TARGET</b></span><span>%s</span></div>'
+                % e(datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
     return """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>%s</title><style>%s</style>
 <script src="/static/v3_i18n.js"></script></head><body>
 %s
+%s
 <div class="toolbar"><button onclick="window.print()">🖨 打印 / 保存 PDF</button>
 <button class="ghost" onclick="window.close()">关闭</button></div>
-%s</body></html>""" % (e(title), BASE_CSS, body, auto_js)
+%s</body></html>""" % (e(title), BASE_CSS, body, foot, auto_js)
 
 
 def _head(cn, en, right_html=""):
@@ -117,7 +129,7 @@ def label_sheet(items, copies=1, title="商品标签"):
         for _ in range(min(n, 100)):
             cells.append(it)
     if not cells:
-        return page(title, '<div class="sheet"><div class="empty">没有可打印的标签</div></div>')
+        return page(title, '<div class="sheet"><div class="empty">没有可打印的标签</div></div>', footer=False)
 
     css = """<style>
 .lbl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}
@@ -157,7 +169,7 @@ def label_sheet(items, copies=1, title="商品标签"):
     body.append('<div class="note">标签内容 = 条码/二维码 + SKU + 品名 + 颜色尺码 + 库位。'
                 '扫任意一个都能查到这批货在哪个库位、属于哪个客户、还剩多少。</div>')
     body.append("</div>")
-    return page(title, css + "".join(body))
+    return page(title, css + "".join(body), footer=False)
 
 
 # ---------------------------------------------------------------- 库位标签
@@ -165,7 +177,7 @@ def location_labels(locs, title="库位标签"):
     """locs: [{code,descr,qr_url,skus,qty}]
     只印「库位码 + 二维码」：贴上去一眼认位，扫码看明细，其余字都是噪音。"""
     if not locs:
-        return page(title, '<div class="sheet"><div class="empty">没有库位</div></div>')
+        return page(title, '<div class="sheet"><div class="empty">没有库位</div></div>', footer=False)
     css = """<style>
 .loc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:5mm}
 .loc{border:1.6px solid #0f172a;border-radius:2mm;height:46mm;
@@ -180,7 +192,7 @@ def location_labels(locs, title="库位标签"):
         body.append('<div class="loc"><div class="code">%s</div><img src="%s" alt="qr"></div>'
                     % (e(L.get("code")), e(L.get("qr_url"))))
     body.append("</div></div>")
-    return page(title, css + "".join(body))
+    return page(title, css + "".join(body), footer=False)
 
 
 # ---------------------------------------------------------------- 拣货单
@@ -524,6 +536,9 @@ def putaway_sheet(a, items, title="上架单"):
          if (a.get("rc_l") and a.get("rc_w") and a.get("rc_h")) else None),
         ("毛重 / Gross wt", ("%g lbs" % float(a["rc_gw_lbs"])) if a.get("rc_gw_lbs") else None),
         ("体积 / Volume", ("%.3f CBM" % float(a["rc_cbm"])) if a.get("rc_cbm") else None),
+        # 打板结论：现场实际板数优先，没填就显示按箱规推算的建议值
+        ("实际板数 / Pallets", a.get("rc_pallets") or a.get("pallet_count") or None),
+        ("装载高度 / Loading ht", ('%d in' % int(a["pallet_height"])) if a.get("pallet_height") else None),
     ]))
     show_lot = any(it.get("lot_no") for it in items)
     lot_th = '<th style="width:24mm">批次 Lot</th>' if show_lot else ""

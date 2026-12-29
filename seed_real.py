@@ -108,7 +108,12 @@ def find_or_create(conn, table, code, name, extra=None):
 
 
 def import_pick_ticket(conn, pt):
-    cust_id = find_or_create(conn, "customers", "C-FT", "FAMOUS TARGET", "customer")
+    # The 3PL client / inventory owner is STITCH FUSION (same party as the inbound
+    # invoice). FAMOUS TARGET is the warehouse operator and must NOT be a customer.
+    # CATO CORPORATION is the Mark-For consignee / ship-to, stored separately below.
+    cust_name = "STITCH FUSION APPAREL GROUP"
+    row = conn.execute("SELECT id FROM customers WHERE UPPER(name)=UPPER(?)", (cust_name,)).fetchone()
+    cust_id = row["id"] if row else find_or_create(conn, "customers", "C-SF", cust_name, "customer")
     loc = "TBD-01"
     if not conn.execute("SELECT 1 FROM locations WHERE code=?", (loc,)).fetchone():
         conn.execute("INSERT INTO locations(code,description) VALUES(?,?)", (loc, "待定库位（临时）"))
@@ -124,6 +129,10 @@ def import_pick_ticket(conn, pt):
                         USER["username"], now(), "USA", "2026-12-31", pt["sf_po"], "",
                         "", "", "", pt["awb"], pt["pro"], "CUSTOM LOCAL PICKUP", "DDP", "T/T"))
     oid = cur.lastrowid
+    # CATO CORPORATION is the Mark-For consignee (ship-to), not the bill-to customer.
+    conn.execute("UPDATE orders SET ship_to=?, ship_contact=? WHERE id=?",
+                 ("CATO CORPORATION, 8100 DENMARK RD, CHARLOTTE NC 28273, USA",
+                  "Mark For: CATO CORPORATION", oid))
     for style, color, desc, price, sizes in pt["lines"]:
         spu_id = find_or_create(conn, "spus", style, desc)
         conn.execute("UPDATE spus SET unit_price=?, currency='USD', customer_po=?, cut_po=?, "

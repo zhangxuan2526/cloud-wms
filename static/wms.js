@@ -420,7 +420,10 @@ function fSel(label, name, opts) {
   return `<div class="f-item"><label>${label}</label>
     <select data-f="${name}">${opts.map(o => {
       const p = String(o).split('|');
-      const v = p[0], t = p.length > 1 ? p[1] : p[0];
+      let v = p[0], t = p.length > 1 ? p[1] : p[0];
+      // 占位项（全部 / 只看在售）的提交值必须是空串：value 里不能留中文，
+      // 空值在后端与 filt() 都表示“不筛选”，显示文本由 i18n 层翻译。
+      if (v === '- 全部 -' || v === '- 只看在售 -' || v === '全部' || v === 'All') v = '';
       return `<option value="${esc(v)}">${esc(t)}</option>`;
     }).join('')}</select></div>`;
 }
