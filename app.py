@@ -6907,12 +6907,24 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 if not nos:
                     raise BizError("ship_empty")
                 found, missing, allitems = [], [], []
+                seen = set()
                 for cno in nos:
                     d = container_detail(conn, cno)
                     if d:
-                        found.append(d)
-                        allitems.extend(d["items"])
-                    else:
+                        if d["container_no"] not in seen:
+                            seen.add(d["container_no"]); found.append(d); allitems.extend(d["items"])
+                        continue
+                    # 只输了前几位：按前缀把在库的柜号补全
+                    hits = [r["container_no"] for r in conn.execute(
+                        """SELECT DISTINCT l.container_no FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
+                            WHERE sl.qty>0 AND IFNULL(l.container_no,'')<>'' AND UPPER(l.container_no) LIKE UPPER(?) ORDER BY l.container_no""",
+                        (cno + "%",)).fetchall()]
+                    got = False
+                    for h in hits:
+                        dd = container_detail(conn, h)
+                        if dd and dd["container_no"] not in seen:
+                            seen.add(dd["container_no"]); found.append(dd); allitems.extend(dd["items"]); got = True
+                    if not (hits and got):
                         missing.append(cno)
                 return self.send_json({"ok": True, "data": {
                     "containers": found, "missing": missing, "items": allitems,

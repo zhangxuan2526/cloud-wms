@@ -748,6 +748,28 @@
     paintLines();
   }
 
+  /* 柜号输入建议：输前几位就列出在库的柜号，点一下补全，也能整串手打 */
+  let ctrSugTimer = null;
+  let ctrSugLast = null;
+  function ctrSuggest(raw, dlId) {
+    const v = String(raw || '');
+    const parts = v.replace(/[，、；]/g, ',').split(',');
+    const token = (parts[parts.length - 1] || '').trim();
+    clearTimeout(ctrSugTimer);
+    ctrSugTimer = setTimeout(async () => {
+      if (token.length < 2) { ctrSugLast = null; return; }
+      if (ctrSugLast === dlId + '|' + token.toUpperCase()) return;
+      ctrSugLast = dlId + '|' + token.toUpperCase();
+      try {
+        const r = await api('/api/wms/containers?q=' + encodeURIComponent(token));
+        const rows = (r.data || []).slice(0, 20);
+        const dl = document.getElementById(dlId);
+        if (!dl) return;
+        dl.innerHTML = rows.map(x => `<option value="${esc(x.container_no)}" label="${num(x.qty)} pcs · ${num(x.skus)} styles"></option>`).join('');
+      } catch (e) { /* 建议加载失败不打断输入 */ }
+    }, 250);
+  }
+
   /* ---------- 三张单的抽屉 ---------- */
   /* 客户（集团）一换，品牌下拉只留这个集团旗下的品牌 */
   function filterClientSelect(customerId, keepId) {
@@ -848,13 +870,15 @@
       ${mode === 'in' ? headIn : headOut}
       <div class="sec-t">① 选款 <i class="u no-i18n">Select style</i></div>
       <div class="sec-sub">${mode === 'out' ? '客户报了柜号就先按柜号找货，再在柜里挑款；没有柜号就直接按款号检索库存。只能选已有库存的款号，查不到库存的款不能出库' : '输入款号或品名检索库存，也可就地新建款号'}</div>
-      ${mode === 'out' ? `<div class="pick-lab">柜号 <i class="u no-i18n">Container#</i> · 可填多个，逗号隔开</div>
+      ${mode === 'out' ? `<div class="pick-lab">柜号 · 多个用逗号隔开</div>
       <div class="pick-row">
-        <input id="v3_ctrq" placeholder="例如 MATU4608437，多个用逗号隔开" autocomplete="off" style="flex:1">
-        <button class="btn-solid mini" data-v3="ctrload">📦 查这个柜在哪 · 有哪些款</button>
+        <input id="v3_ctrq" placeholder="输入柜号前几位即弹出可选柜号，也可整串手打" autocomplete="off" list="v3_ctr_dl"
+          data-v3="ctrsug" data-live="1" style="flex:1">
+        <datalist id="v3_ctr_dl"></datalist>
+        <button class="btn-solid mini" data-v3="ctrload">📦 查柜号</button>
       </div>
       <div class="sec-sub" style="margin:0 0 12px">按柜号查：先看这些柜在哪个库位、还剩多少，再列柜里的款号；点一行把整款载入下方矩阵，柜号自动写进本单。</div>` : ''}
-      <div class="pick-lab">款号 / 品名 / SKU <i class="u no-i18n">Style</i></div>
+      <div class="pick-lab">款号 / 品名 / SKU</div>
       <div class="pick-row">
         <input id="v3_spu" placeholder="款号 / 品名 / SKU，例如 SPU-1001 或 卫衣" autocomplete="off" style="flex:1">
         <button class="btn-solid mini" data-v3="loadspu">＋ 加入此款</button>
@@ -1692,7 +1716,7 @@
     paintMatrix, paintLines, paintAdded, stashMatrix, asnDetail, orderDetail, pageHome, pageAsn, pageOrder,
     drop, V3, spuOf, customers, clients, clientOpts, filterClientSelect, custLabel, reviewShip, locations, items, money, TRADE_CN, mxPicks, mxSum, palletMix, palletsFromBox, DIFFS, DIFF_CN, MODES, MODE_CN,
     stPill, inPill, v3Status, v3Prio, dueCell, custOpts, locOpts, today, sizeRank, SIZE_ORDER, toLb, toKg,
-    supOpts, suppliers, lotOptions,
+    supOpts, suppliers, lotOptions, ctrSuggest,
   };
 })();
 
@@ -3029,8 +3053,9 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
     h += `<div class="pick-row" style="margin:12px 0 6px;flex-wrap:wrap">
         <span class="mx-sub">${T('柜号 CONTAINER#', 'CONTAINER#')}</span>
-        <input id="ctr_no" value="${esc(st.nos || '')}" data-v3="ctrkeys" data-live="1"
+        <input id="ctr_no" value="${esc(st.nos || '')}" data-v3="ctrkeys" data-live="1" list="ctr_no_dl"
           placeholder="${T('可填多个柜号，逗号或空格分开，如 MATU4608437, TXGU7455930', 'Multiple containers allowed, separated by comma or space')}" style="min-width:420px">
+        <datalist id="ctr_no_dl"></datalist>
         <button class="btn-solid mini" data-v3="ctrgo">${T('查询', 'SEARCH')}</button>
       </div>
       <div class="mx-hint" style="margin-bottom:8px">${T('一张单的货分散在几个柜时，把柜号一起填进来，系统按柜分别给出所在库位，并汇总成一张款号表。只查在库的货；按批次收货的货归柜，历史未分批次的老库存不归柜。',
@@ -3189,7 +3214,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         openPage('ctr');
       } catch (e) { toast(e.message || '查询失败', 'err'); }
     },
-    ctrkeys: () => {},
+    ctrkeys: (el) => { if (el && el.value != null) window.V3UI.ctrSuggest(el.value, 'ctr_no_dl'); },
+    ctrsug: (el) => { if (el) window.V3UI.ctrSuggest(el.value, 'v3_ctr_dl'); },
     ctrsel: () => ctrFilter(),
     ctronly: (el) => {
       if (S.ctr) S.ctr.ctr = el.dataset.ctr || '';

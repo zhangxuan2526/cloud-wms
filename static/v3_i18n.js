@@ -549,7 +549,13 @@
     '不支持老的 .xls 格式，请在 Excel 里另存为 .xlsx 再上传': 'Legacy .xls is not supported — save as .xlsx and upload again',
     '支持自定义表头，可识别 Item、品名、Color、Size、Qty 等字段':
       'Custom headers supported: item, name, color, size, qty',
-    '查这个柜在哪 · 有哪些款': 'WHERE THIS CONTAINER IS · STYLES INSIDE',
+    '查这个柜在哪 · 有哪些款': 'FIND CONTAINER',
+    '查柜号': 'FIND CONTAINER',
+    '输入柜号前几位即弹出可选柜号，也可整串手打': 'Type the first few characters to pick a container, or type the full number',
+    '例如 MATU4608437，多个用逗号隔开': 'e.g. MATU4608437, comma separated for more',
+    '柜号 · 多个用逗号隔开': 'CONTAINER# · COMMA SEPARATED',
+    '款号 / 品名 / SKU': 'STYLE / NAME / SKU',
+    '多个用逗号隔开': 'comma separated',
     '按柜号查：先看这些柜在哪个库位、还剩多少，再列柜里的款号；点一行把整款载入下方矩阵，柜号自动写进本单。':
       'By container: see where each one sits and how much is left, then list the styles inside. Click a row to load the whole style into the matrix; the container number is written into this order.',
     '客户报了柜号就先按柜号找货，再在柜里挑款；没有柜号就直接按款号检索库存。只能选已有库存的款号，查不到库存的款不能出库':
