@@ -1562,6 +1562,7 @@ MSG = {
         "opening_lot_hint": "期初库存的行需要填批次号（没有就填原 Invoice 号）",
         "order_line_missing": "订单行已不存在（可能被改动），请刷新后重新选择",
         "ship_empty": "这张发运单没有可发的数量",
+        "container_missing": "没有这个柜号的在库货：{no}（只有按批次收货的货能按柜号查，历史未分批次的不归柜）",
         "ship_cancelled": "发运单 {no} 已取消",
         "ship_track_ok": "发运单 {no} 运输状态已改为「{state}」",
         "ship_track_locked": "只有已确认的发运单才能改运输状态",
@@ -1712,6 +1713,7 @@ MSG = {
         "ship_created": "Shipment {no} drafted — review and confirm to ship",
         "ship_confirmed": "Shipment {no} confirmed: {qty} pcs out, {short} pcs short left open",
         "ship_empty": "Nothing to ship in this shipment",
+        "container_missing": "No stock under container {no}. Only lots received with a container number can be traced by container.",
         "ship_cancelled": "Shipment {no} cancelled",
         "ship_track_ok": "Shipment {no} transit status set to {state}",
         "ship_track_locked": "Only confirmed shipments can change transit status",
@@ -6770,6 +6772,59 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     args.append(int(cid))
                 sql += " ORDER BY IFNULL(l.arrived_date,'') DESC, l.id DESC LIMIT 500"
                 return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            # ---- 按柜号查货：客户报柜号 → 这个柜在哪 → 柜里有哪些款 ----
+            if path == "/api/wms/containers":
+                q = (qs.get("q") or [""])[0].strip()
+                sql = """SELECT IFNULL(l.container_no,'') container_no,
+                                COUNT(DISTINCT sl.product_id) skus,
+                                IFNULL(SUM(sl.qty),0) qty,
+                                GROUP_CONCAT(DISTINCT l.no) lots,
+                                GROUP_CONCAT(DISTINCT sl.location) locations,
+                                MIN(IFNULL(l.arrived_date,'')) arrived_from,
+                                MAX(IFNULL(l.arrived_date,'')) arrived_to
+                         FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
+                         WHERE sl.qty>0 AND IFNULL(l.container_no,'')<>''"""
+                args = []
+                if q:
+                    sql += " AND UPPER(l.container_no) LIKE UPPER(?)"
+                    args.append("%%%s%%" % q)
+                sql += " GROUP BY l.container_no ORDER BY arrived_from DESC LIMIT 200"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            m = re.match(r"^/api/wms/containers/(.+)$", path)
+            if m:
+                cno = unquote(m.group(1)).strip()
+                lots = [dict(r) for r in conn.execute("""
+                    SELECT l.id, l.no, IFNULL(l.invoice_no,'') invoice_no,
+                           IFNULL(l.arrived_date,'') arrived_date, IFNULL(s.name,'') supplier,
+                           IFNULL(c.name,'') customer
+                    FROM lots l LEFT JOIN suppliers s ON s.id=l.supplier_id
+                    LEFT JOIN customers c ON c.id=l.customer_id
+                    WHERE UPPER(IFNULL(l.container_no,''))=UPPER(?) ORDER BY l.id""", (cno,)).fetchall()]
+                if not lots:
+                    raise BizError("container_missing", no=cno)
+                items = [dict(r) for r in conn.execute("""
+                    SELECT p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+                           sl.location, sl.qty, IFNULL(l.no,'') lot_no,
+                           IFNULL(loc.aisle,'') aisle, IFNULL(loc.spot,'') spot
+                    FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
+                    JOIN products p ON p.id=sl.product_id AND p.status='active'
+                    LEFT JOIN locations loc ON loc.code=sl.location
+                    WHERE UPPER(IFNULL(l.container_no,''))=UPPER(?) AND sl.qty>0
+                    ORDER BY sl.location, p.sku""", (cno,)).fetchall()]
+                locs = {}
+                for it in items:
+                    a = locs.setdefault(it["location"], {"location": it["location"],
+                                                         "aisle": it["aisle"], "spot": it["spot"],
+                                                         "qty": 0, "skus": set()})
+                    a["qty"] += int(it["qty"] or 0)
+                    a["skus"].add(it["sku"])
+                for a in locs.values():
+                    a["skus"] = len(a["skus"])
+                return self.send_json({"ok": True, "data": {"container_no": cno,
+                                       "lots": lots, "locations": list(locs.values()),
+                                       "items": items}}) or True
 
             m = re.match(r"^/api/wms/lots/(\d+)$", path)
             if m:

@@ -525,6 +525,16 @@
     '只有待发运或已备货的单可以改备货状态': 'Only orders awaiting shipment or packed can change packing status',
 
     /* 品牌 CLIENTS（最终收货方，挂在客户集团下） */
+    '按柜号查货': 'Container Lookup', '柜号 CONTAINER#': 'CONTAINER#',
+    '库位 · 通道/货位 · 件数 · 款数': 'LOT · AISLE/SPOT · PCS · STYLES',
+    '这个柜在哪': 'WHERE THIS CONTAINER IS', '柜内款号': 'STYLES IN CONTAINER',
+    '客户报柜号 → 这个柜在哪 → 柜里还有哪些款': 'Container number → where it sits → what is left inside',
+    '只查在库的货；按批次收货的货归柜，历史未分批次的老库存不归柜。':
+      'Only stock on hand is searched. Lots received with a container number are traceable; legacy stock without a lot is not.',
+    '输入客户给的柜号，看这个柜现在在哪个库位、还剩哪些款。':
+      'Enter the container number the customer gave you to see its locations and the styles still inside.',
+    '来货批次': 'Batch', '款数': 'STYLES', '在库件数': 'ON HAND',
+    '输入款号 / 颜色 过滤': 'Filter by style / color',
     '品牌': 'Clients', '品牌名称': 'Client Name', '品牌代码': 'Client Code',
     '品牌单号': 'Client PO#', '客户（集团）': 'Customer (Group)', '未发出库': 'Open Qty',
     '＋ 新建品牌': '＋ New Client', '新建品牌': 'New Client', '编辑品牌': 'Edit Client',

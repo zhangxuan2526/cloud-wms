@@ -2691,6 +2691,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   PAGES.export = () => pageExport();
   PAGES.recycle = () => pageRecycle();
   PAGES.move = () => pageMove();
+  PAGES.ctr = () => pageCtr();
 
   /* 出库单上的「发运记录」抽屉：把已发生的发运集中看，不必再开一个菜单 */
   async function shipLog() {
@@ -2961,6 +2962,58 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   }
 
   /* ---------------- 移库：勾选多行批量移动 + 移库历史 ---------------- */
+  /* ---------------- 按柜号查货：客户报柜号 → 这个柜在哪 → 柜里有哪些款 ---------------- */
+  async function pageCtr() {
+    const st = S.ctr || { no: '', kw: '', d: null };
+    const EN = (localStorage.getItem('wms_lang') || 'zh') === 'en';
+    let h = head('🚢 按柜号查货 <span class="mx-sub">客户报柜号 → 这个柜在哪 → 柜里还有哪些款</span>',
+      `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
+    h += `<div class="pick-row" style="margin:12px 0 6px">
+        <span class="mx-sub">柜号 CONTAINER#</span>
+        <input id="ctr_no" value="${esc(st.no || '')}" placeholder="如 MATU4608437" style="min-width:240px">
+        <button class="btn-solid mini" data-v3="ctrgo">查询</button>
+      </div>
+      <div class="mx-hint" style="margin-bottom:8px">只查在库的货；按批次收货的货归柜，历史未分批次的老库存不归柜。</div>`;
+    const d = st.d;
+    if (!d) {
+      h += '<div class="mx-hint">输入客户给的柜号，看这个柜现在在哪个库位、还剩哪些款。</div>';
+      return h;
+    }
+    const its = d.items || [];
+    const totQty = its.reduce((a, x) => a + (x.qty || 0), 0);
+    const skus = new Set(its.map(x => x.sku)).size;
+    h += `<div class="kv2" style="margin:6px 0 10px">
+        <div><span>柜号 <i class="u no-i18n">Container#</i></span><b class="mono">${esc(d.container_no)}</b></div>
+        <div><span>客户</span><b>${esc([...new Set((d.lots || []).map(x => x.customer).filter(Boolean))].join(' / ') || '-')}</b></div>
+        <div><span>来货批次 <i class="u no-i18n">Batch</i></span><b>${esc((d.lots || []).map(x => x.no).join(' / ') || '-')}</b></div>
+        <div><span>到货日</span><b>${esc([...new Set((d.lots || []).map(x => x.arrived_date).filter(Boolean))].join(' / ') || '-')}</b></div>
+        <div><span>在库件数</span><b>${num(totQty)}</b></div>
+        <div><span>款数</span><b>${num(skus)}</b></div>
+      </div>`;
+    h += `<div class="sec-t">这个柜在哪 <span class="mx-sub">${EN ? 'LOT · AISLE/SPOT · PCS · STYLES' : '库位 · 通道/货位 · 件数 · 款数'}</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px">` +
+      (d.locations || []).map(l => `<span class="pill blue mono">${esc(l.location)}`
+        + (l.aisle ? ` · ${esc(l.aisle)}/${esc(l.spot)}` : '')
+        + ` · ${num(l.qty)}${EN ? ' PCS' : ' 件'} · ${num(l.skus)}${EN ? ' STYLES' : ' 款'}</span>`).join('') +
+      `</div>`;
+    h += `<div class="pick-row" style="margin:6px 0">
+        <span class="mx-sub">柜内款号</span>
+        <input id="ctr_kw" value="${esc(st.kw || '')}" data-v3="ctrkw" data-live="1" placeholder="输入款号 / 颜色 过滤" style="min-width:240px">
+        <span class="mx-sub" id="ctr_cnt">${num(its.length)}${EN ? ' ROWS' : ' 行'}</span>
+      </div>`;
+    h += `<div class="tablewrap"><table class="wt" id="ctr_tb"><thead><tr>
+        <th>SKU</th><th>品名</th><th>颜色</th><th>尺码</th><th>库位 Lot</th>
+        <th>AISLE</th><th>SPOT</th><th>批次</th><th class="num">在库</th></tr></thead><tbody>
+        ${its.map(x => `<tr data-txt="${esc([x.sku, x.name, x.color, x.size, x.location, x.lot_no].join(' '))}">
+          <td class="mono">${esc(x.sku)}</td><td>${esc(x.name || '')}</td>
+          <td>${esc(x.color || '-')}</td><td>${esc(x.size || '-')}</td>
+          <td><b>${esc(x.location || '-')}</b></td><td>${esc(x.aisle || '-')}</td>
+          <td>${esc(x.spot || '-')}</td><td class="mono">${esc(x.lot_no || '-')}</td>
+          <td class="num"><b>${num(x.qty)}</b></td></tr>`).join('')}
+        </tbody></table></div>`;
+    return h;
+  }
+
   async function pageMove() {
     const [d, loc, hist] = await Promise.all([
       api('/api/wms/inventory'), api('/api/wms/locations'),
@@ -3022,6 +3075,27 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         localStorage.setItem('wms_onboard_v1_' + who, '1');
       } catch (e) {}
       U.drop(); clearCache(); openPage('home');
+    },
+    ctrgo: async () => {
+      const no = ((document.getElementById('ctr_no') || {}).value || '').trim();
+      if (!no) { toast('先填柜号', 'err'); return; }
+      try {
+        const r = await api('/api/wms/containers/' + encodeURIComponent(no));
+        S.ctr = { no, kw: '', d: r.data };
+        openPage('ctr');
+      } catch (e) { toast(e.message || '这个柜号没有在库的货', 'err'); }
+    },
+    ctrkw: (el) => {
+      const v = (el.value || '').trim().toLowerCase();
+      let n = 0;
+      document.querySelectorAll('#ctr_tb tbody tr').forEach(tr => {
+        const hit = !v || (tr.dataset.txt || '').toLowerCase().includes(v);
+        tr.style.display = hit ? '' : 'none';
+        if (hit) n++;
+      });
+      const c = document.getElementById('ctr_cnt');
+      if (c) c.textContent = n + ((localStorage.getItem('wms_lang') || 'zh') === 'en' ? ' ROWS' : ' 行');
+      if (S.ctr) S.ctr.kw = el.value;
     },
     movebatch: async () => {
       const to = (document.getElementById('mv_to') || {}).value || '';
@@ -4022,6 +4096,12 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     e.preventDefault(); e.stopPropagation();
     fn(el);
   });
+  D.addEventListener('input', e => {
+    const el = e.target.closest('[data-live="1"][data-v3]');
+    if (!el) return;
+    const fn = ACT[el.dataset.v3];
+    if (fn) fn(el);
+  });
   D.addEventListener('change', e => {
     const el = e.target.closest('[data-v3]');
     if (!el || el.tagName === 'BUTTON') return;
@@ -4035,7 +4115,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'client', t: '品牌', te: 'Clients' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Lots' }] },
     { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Batches' }] },
     { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }, { k: 'vas', t: '增值服务', te: 'Value-Added' }] },
-    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Batch' }, { k: 'move', t: '移库', te: 'Stock Transfer' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
+    { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Batch' }, { k: 'ctr', t: '按柜号查货', te: 'Container Lookup' }, { k: 'move', t: '移库', te: 'Stock Transfer' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
     { key: 'money', label: '结算', ge: 'Settlement', icon: '💰', items: [{ k: 'settle', t: '仓储费结算', te: 'Storage Settlement' }, { k: 'export', t: '导出记录', te: 'Export History' }] },
     { key: 'help', label: '帮助', ge: 'Help', icon: '📖', items: [{ k: 'guide', t: '操作手册', te: 'Operations Manual' }] },
     { key: 'system', label: '系统', ge: 'System', icon: '⚙', items: [{ k: 'users', t: '用户', te: 'Users' }, { k: 'audit', t: '操作日志', te: 'Audit Log' }, { k: 'recycle', t: '回收站', te: 'Recycle Bin' }, { k: 'lookup', t: '扫码查询', te: 'Scan Lookup' }] },
@@ -4048,6 +4128,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   TITLES.lot = '来货批次'; TITLES.lot_en = 'Batches';
   // 菜单里有但 TITLES 漏了会导致 go() 回落到工作台（按钮点了没反应）
   TITLES.move = '移库'; TITLES.move_en = 'Stock Transfer';
+  TITLES.ctr = '按柜号查货'; TITLES.ctr_en = 'Container Lookup';
   TITLES.recycle = '回收站'; TITLES.recycle_en = 'Recycle Bin';
   TITLES.invlot = '批次库存'; TITLES.invlot_en = 'Stock by Batch';
   TITLES.item = '商品'; TITLES.item_en = 'Items';
