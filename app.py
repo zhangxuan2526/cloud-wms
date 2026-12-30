@@ -8,6 +8,7 @@
 """
 import calendar
 import hashlib
+import base64
 import json
 import threading
 import traceback
@@ -1583,6 +1584,8 @@ MSG = {
         "alias_saved": "已记住「{alias}」= {sku}",
         "alias_missing": "别名和 SKU 都要填",
         "import_empty": "没解析出数据行",
+        "import_file_failed": "这个文件读不出来，另存为 .xlsx 或 .csv 再上传",
+        "import_file_old_xls": "不支持老的 .xls 格式，请在 Excel 里另存为 .xlsx 再上传",
         "import_no_rows": "没有可导入的行",
         "import_done": "导入完成：{ok} 行已加入，{pending} 行待处理",
         "profile_saved": "列映射已存为该客户的模板",
@@ -1752,6 +1755,8 @@ MSG = {
         "alias_saved": "Remembered \"{alias}\" = {sku}",
         "alias_missing": "Both alias and SKU are required",
         "import_empty": "No data rows parsed",
+        "import_file_failed": "This file cannot be read. Save it as .xlsx or .csv and upload again.",
+        "import_file_old_xls": "Legacy .xls is not supported. Save the file as .xlsx and upload again.",
         "import_no_rows": "Nothing to import",
         "import_done": "Imported {ok} lines; {pending} pending review",
         "profile_saved": "Column mapping saved for this customer",
@@ -2342,14 +2347,76 @@ def _sniff_cols(conn, body, use):
 
     sku_hit = rate("sku", "SELECT 1 FROM products WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'")
     name_hit = rate("name", "SELECT 1 FROM products WHERE UPPER(name)=UPPER(?) AND status='active'")
-    # 品名列里全是款号、且几乎没有真品名 → 这一列其实是款号
+    # 品名列里全是款号（客户常把表头写成 Item）→ 这一列其实是款号
+    def code_like(k):
+        vals = [cell(r, k) for r in sample]
+        vals = [v for v in vals if v]
+        if not vals:
+            return 0.0
+        hit = sum(1 for v in vals if re.match(r"^[A-Za-z0-9][A-Za-z0-9._\-/]{3,}$", v) and " " not in v)
+        return hit / float(len(vals))
+
     if use.get("sku", -1) < 0 and name_hit < 0.3:
-        if rate("name", "SELECT 1 FROM products WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'") >= 0.5:
+        spu_on_name = rate("name", "SELECT 1 FROM spus WHERE UPPER(code)=UPPER(?)")
+        sku_on_name = rate("name", "SELECT 1 FROM products WHERE (UPPER(sku)=UPPER(?) OR barcode=?) AND status='active'")
+        if spu_on_name >= 0.5 or sku_on_name >= 0.5 or code_like("name") >= 0.7:
             use["sku"] = use.get("name", -1)
             use["name"] = -1
     elif use.get("sku", -1) >= 0 and sku_hit < 0.3 and name_hit >= 0.5:
         use["name"], use["sku"] = use.get("sku"), use.get("name")
     return use
+
+
+
+def _spreadsheet_to_text(data, filename=""):
+    """把客户 Excel / CSV 转成制表符分隔文本，交给粘贴导入同一套解析匹配逻辑。
+    返回 (text, rows)；.xls 老格式读不了会抛 BizError。"""
+    import base64 as _b64
+    import io as _io
+    name = (filename or "").strip().lower()
+    if name.endswith(".csv") or name.endswith(".txt"):
+        raw = data
+        for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            raise BizError("import_file_failed")
+        lines = [ln for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+        return "\n".join(lines).strip(), len(lines)
+    if name.endswith(".xls") and not name.endswith(".xlsx"):
+        raise BizError("import_file_old_xls")
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(_io.BytesIO(data), data_only=True, read_only=True)
+    except Exception:
+        raise BizError("import_file_failed")
+    out = []
+    try:
+        ws = wb[wb.sheetnames[0]]
+        for row in ws.iter_rows(values_only=True):
+            cells = []
+            for v in row:
+                if v is None:
+                    cells.append("")
+                elif isinstance(v, float) and v.is_integer():
+                    cells.append(str(int(v)))
+                elif isinstance(v, (int, float, str)):
+                    cells.append(str(v).strip())
+                else:
+                    cells.append(str(v).strip())
+            while cells and cells[-1] == "":
+                cells.pop()
+            if any(c != "" for c in cells):
+                out.append("\t".join(cells))
+    finally:
+        try:
+            wb.close()
+        except Exception:
+            pass
+    return "\n".join(out), len(out)
 
 
 def _import_preview(conn, text, cid=None, mapping=None):
@@ -2412,8 +2479,11 @@ def _import_preview(conn, text, cid=None, mapping=None):
                 q = """SELECT p.* FROM products p WHERE p.spu_id=? AND p.status='active'"""
                 args = [sp["id"]]
                 if color:
-                    q += " AND UPPER(IFNULL(p.color,''))=UPPER(?)"
-                    args.append(color)
+                    # 客户写 BLACK，库里存「黑 Black」或「BLACK 19-3911」也要能对上
+                    q += " AND (UPPER(IFNULL(p.color,''))=UPPER(?) OR UPPER(IFNULL(p.color,'')) LIKE UPPER(?)" \
+                         " OR UPPER(?) LIKE '%' || UPPER(IFNULL(p.color,'')) || '%'" \
+                         " OR UPPER(?) LIKE UPPER(IFNULL(p.color,'')) || '%')"
+                    args += [color, "%" + color + "%", color, color]
                 if size:
                     q += " AND UPPER(IFNULL(p.size,''))=UPPER(?)"
                     args.append(size)
@@ -7516,6 +7586,26 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                        "data": {"id": pid}}) or True
             finally:
                 conn.close()
+
+        if path == "/api/wms/import/file":
+            fname = (body.get("filename") or "").strip()
+            raw = body.get("data_b64") or ""
+            if not fname or not raw:
+                raise BizError("import_empty")
+            if "," in raw and raw.split(",", 1)[0].startswith("data:"):
+                raw = raw.split(",", 1)[1]
+            try:
+                data = base64.b64decode(raw)
+            except Exception:
+                raise BizError("import_file_failed")
+            if not data:
+                raise BizError("import_empty")
+            text, nrow = _spreadsheet_to_text(data, fname)
+            if not (text or "").strip():
+                raise BizError("import_empty")
+            return self.send_json({"ok": True,
+                                   "data": {"text": text, "rows": nrow, "filename": fname,
+                                            "headers": text.split("\n")[0].split("\t")}}) or True
 
         if path == "/api/wms/import/preview":
             text = (body.get("text") or "").strip()

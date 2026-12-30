@@ -526,6 +526,39 @@
 
     /* 品牌 CLIENTS（最终收货方，挂在客户集团下） */
     '按柜号查货': 'Container Lookup', '柜号 CONTAINER#': 'CONTAINER#',
+    '客户 Excel 直接「导入客户 Excel」上传，系统自动填进数量矩阵。': 'Upload the customer Excel with Import Customer Excel — the quantities are filled into the matrix automatically.',
+    '客户下单，在<b>出库 → 出库单</b>建单，客户 Excel 用<b>导入客户 Excel</b> 上传自动填单。':
+      'When the customer orders, raise it under <b>Outbound > Outbound orders</b>; upload the customer Excel with <b>Import Customer Excel</b>.',
+    '也可用<b>导入客户 Excel</b> 上传客户文件，系统自动填矩阵。':
+      'Or upload the customer file with <b>Import Customer Excel</b> to fill the matrix automatically.',
+    '载入款式并在矩阵填数量，或用<b>导入客户 Excel</b> 上传客户文件；系统按款号、颜色、尺码匹配后直接填进矩阵。':
+      'Load the style and fill the matrix, or upload the customer file with <b>Import Customer Excel</b>; rows are matched on style, color and size and written into the matrix.',
+    '尚未添加明细：在矩阵里填数量，或导入客户 Excel 自动填矩阵。':
+      'No lines yet: fill quantities in the matrix, or import the customer Excel to fill it automatically.',
+    '导入客户订单时有些行认不出怎么办？': 'What if some rows cannot be recognised when importing a customer order?',
+    '客户订单导入（上传 Excel）': 'IMPORT CUSTOMER ORDER (UPLOAD EXCEL)',
+    '第 1 步：上传客户订单文件': 'STEP 1: UPLOAD THE CUSTOMER FILE',
+    '一个文件对应一张出库单；表里给系统款号（SPU-1001）即可，颜色、尺码、数量按列读入，款号不用手打。也支持 .csv。':
+      'One file is one outbound order. The sheet only needs the system style code (SPU-1001); color, size and quantity are read by column — no typing required. .csv works too.',
+    '选择 Excel 文件': 'CHOOSE EXCEL FILE', '或粘贴表格内容': 'OR PASTE THE SHEET',
+    '导入客户 Excel': 'IMPORT CUSTOMER EXCEL',
+    '支持自定义表头，可识别款号 / Item / 品名、Color、Size、Qty 等字段':
+      'Custom headers supported: style code / item / name, color, size, qty',
+    '这个文件里没读到数据行': 'No data rows found in this file',
+    '这个文件读不出来，另存为 .xlsx 或 .csv 再上传': 'Cannot read this file — save as .xlsx or .csv and upload again',
+    '不支持老的 .xls 格式，请在 Excel 里另存为 .xlsx 再上传': 'Legacy .xls is not supported — save as .xlsx and upload again',
+    '支持自定义表头，可识别 Item、品名、Color、Size、Qty 等字段':
+      'Custom headers supported: item, name, color, size, qty',
+    '查这个柜在哪 · 有哪些款': 'WHERE THIS CONTAINER IS · STYLES INSIDE',
+    '按柜号查：先看这些柜在哪个库位、还剩多少，再列柜里的款号；点一行把整款载入下方矩阵，柜号自动写进本单。':
+      'By container: see where each one sits and how much is left, then list the styles inside. Click a row to load the whole style into the matrix; the container number is written into this order.',
+    '客户报了柜号就先按柜号找货，再在柜里挑款；没有柜号就直接按款号检索库存。只能选已有库存的款号，查不到库存的款不能出库':
+      'If the customer gave a container number, find stock by container first, then pick styles inside it. Without a container number, search stock by style. Only styles with stock on hand can ship.',
+    '柜号': 'Container#', '可填多个，逗号隔开': 'comma separated, multiple allowed',
+    '这些柜在哪': 'WHERE EACH CONTAINER IS', '柜里有哪些款': 'STYLES INSIDE THESE CONTAINERS',
+    '载入此款 →': 'LOAD STYLE →', '柜号，可填多个（逗号隔开）': 'Container number(s), comma separated',
+    '按柜号找款': 'FIND STYLES BY CONTAINER', '码数': 'SIZES', '库位未登记': 'LOT NOT SET',
+    '点一行把整款载入下方矩阵': 'Click a row to load the whole style into the matrix',
     '按柜号找款': 'FIND STYLES BY CONTAINER',
     '柜号，可填多个（逗号隔开）': 'Container number(s), comma separated',
     '库位 · 通道/货位 · 件数 · 款数': 'LOT · AISLE/SPOT · PCS · STYLES',
