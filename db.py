@@ -63,6 +63,9 @@ _GROUP_CONCAT = re.compile(r"GROUP_CONCAT\s*\(", re.I)
 _INSERT = re.compile(r"^\s*INSERT\s+INTO\s+([A-Za-z_][\w]*)", re.I)
 _PRAGMA_TABLE = re.compile(r"^\s*PRAGMA\s+(?:table_info|table_xinfo)\s*\(\s*['\"]?(\w+)['\"]?\s*\)\s*;?\s*$", re.I)
 _PRAGMA_OTHER = re.compile(r"^\s*PRAGMA\s+", re.I)
+_MASTER_TABLES = re.compile(
+    r"^\s*SELECT\s+name\s+FROM\s+sqlite_master\s+WHERE\s+type\s*=\s*'table'\s*;?\s*$", re.I
+)
 _LAST_ID = re.compile(r"(?i)^\s*SELECT\s+last_insert_rowid\(\s*\)\s*(?:AS\s+(\w+))?\s*;?\s*$")
 
 
@@ -166,6 +169,15 @@ def translate(sql, has_params):
         )
     if _PRAGMA_OTHER.match(sql):
         return "SELECT 1", False                       # PRAGMA foreign_keys = ON 之类，Postgres 无对应
+
+    # sqlite_master：SQLite 专用的表清单，Postgres 走 information_schema
+    m_master = _MASTER_TABLES.match(sql)
+    if m_master:
+        return (
+            "SELECT table_name AS name FROM information_schema.tables "
+            "WHERE table_schema = current_schema() ORDER BY table_name",
+            False,
+        )
 
     sql = re.sub(r"(?i)DEFAULT\s*\(\s*datetime\s*\(\s*'now'\s*\)\s*\)", "DEFAULT now()", sql)
     sql = re.sub(r"(?i)datetime\s*\(\s*'now'\s*\)", "now()", sql)

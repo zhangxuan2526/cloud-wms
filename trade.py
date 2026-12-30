@@ -44,7 +44,11 @@ def rename_legacy_sku_tokens(conn):
     rows = conn.execute("""SELECT p.id, p.sku, p.color, IFNULL(sp.code,'') code FROM products p
                             LEFT JOIN spus sp ON sp.id=p.spu_id WHERE IFNULL(sp.code,'')<>''""").fetchall()
     tables = []
-    for t in [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]:
+    try:
+        tnames = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+    except Exception:
+        tnames = []            # 表清单取不到就只改 products，不让迁移整体失败
+    for t in tnames:
         try:
             cols = [c["name"] for c in conn.execute("PRAGMA table_info(%s)" % t)]
             if "sku" in cols:

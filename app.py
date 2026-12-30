@@ -1041,7 +1041,10 @@ def migrate(conn):
         except Exception:
             pass
 
-    trade.migrate(conn)
+    try:
+        trade.migrate(conn)
+    except Exception as exc:                       # 迁移里任一段失败都不该让整个更新/启动中断
+        print("[migrate] trade.migrate 跳过：%s" % exc)
 
     # 导出记录：格式、字段、视图、异步状态
     _add = [("format", "TEXT"), ("fields", "TEXT"), ("view_mode", "TEXT"),
