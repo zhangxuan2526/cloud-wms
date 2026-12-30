@@ -529,7 +529,7 @@ function kebab(el, items) {
   m.innerHTML = items.map(i => `<div data-act="${i.act}" ${Object.entries(i.data || {}).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}
       style="padding:8px 10px;font-size:12.5px;border-radius:6px;cursor:pointer" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">${i.label}</div>`).join('');
   document.body.appendChild(m);
-  const r = el.getBoundingCustomerRect();
+  const r = el.getBoundingClientRect();
   m.style.left = Math.min(r.left - 110, window.innerWidth - 180) + 'px';
   m.style.top = (r.bottom + 6) + 'px';
   setTimeout(() => document.addEventListener('click', function h(ev) {
@@ -1971,7 +1971,7 @@ const ACT = {
       </div>
       <div class="umi" data-act="umOut"><span>⏻</span>退出<span class="um-en no-i18n">Sign out</span></div>`;
     document.body.appendChild(m);
-    const r = el.getBoundingCustomerRect();
+    const r = el.getBoundingClientRect();
     m.style.top = (r.bottom + 8) + 'px';
     m.style.right = Math.max(10, window.innerWidth - r.right) + 'px';
     setTimeout(() => document.addEventListener('click', function h(ev) {
