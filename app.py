@@ -4473,7 +4473,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "CONTROL_BY", "ORDER_DATE", "DUE_DATE", "SHIP_DATE", "STATUS",
                                     "FULFILL_STATUS", "ORDERED_QTY", "ALLOCATED_QTY", "PICKED_QTY",
                                     "SHIPPED_QTY", "REMAINING_QTY", "SHORT_QTY"],
-                        "sql": """SELECT o.no AS order_no, c.name AS customer, o.po_no, o.pt_no,
+                        "sql": """SELECT o.no AS order_no, MAX(c.name) AS customer, o.po_no, o.pt_no,
                                          o.container_no, o.control_by, o.created_at AS order_date,
                                          o.due_date, o.ship_date, o.status, o.fulfill_status,
                                          COALESCE(SUM(oi.qty),0) AS ordered_qty,
@@ -4492,7 +4492,7 @@ class Handler(BaseHTTPRequestHandler):
                     "style_detail": {
                         "columns": ["SKU", "STYLE_NAME", "COLOR", "SIZE", "ORDERED_QTY",
                                     "ALLOCATED_QTY", "PICKED_QTY", "SHIPPED_QTY", "REMAINING_QTY", "SHORT_QTY"],
-                        "sql": """SELECT p.sku, p.name AS style_name,
+                        "sql": """SELECT p.sku, MAX(p.name) AS style_name,
                                          COALESCE(NULLIF(oi.want_color,''), p.color) AS color,
                                          COALESCE(NULLIF(oi.want_size,''), p.size) AS size,
                                          COALESCE(SUM(oi.qty),0) AS ordered_qty,
@@ -4505,7 +4505,12 @@ class Handler(BaseHTTPRequestHandler):
                                   JOIN orders o ON o.id=oi.order_id
                                   LEFT JOIN products p ON p.id=oi.product_id
                                   WHERE COALESCE(o.voided_at,'')='' {d}
-                                  GROUP BY p.sku, color, size ORDER BY p.sku, color, size LIMIT 5000""",
+                                  GROUP BY p.sku,
+                                           COALESCE(NULLIF(oi.want_color,''), p.color),
+                                           COALESCE(NULLIF(oi.want_size,''), p.size)
+                                  ORDER BY p.sku,
+                                           COALESCE(NULLIF(oi.want_color,''), p.color),
+                                           COALESCE(NULLIF(oi.want_size,''), p.size) LIMIT 5000""",
                         "datecol": "o.created_at",
                     },
                     "box_detail": {
@@ -4513,7 +4518,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "PARENT_CARTON_ID", "SUPPLIER", "LOT_NO", "ASN_NO", "LOCATION",
                                     "CARTON_STATUS", "QTY", "SHIPPED_QTY", "REMAINING_QTY"],
                         "sql": """SELECT c.supplier_box_no, c.barcode, c.carton_type, c.original_box_no,
-                                         c.parent_carton_id, c.supplier, l.no AS lot_no, a.no AS asn_no,
+                                         c.parent_carton_id, c.supplier, MAX(l.no) AS lot_no, MAX(a.no) AS asn_no,
                                          GROUP_CONCAT(DISTINCT ci.location) AS location, c.status AS carton_status,
                                          COALESCE(SUM(ci.original_qty),0) AS qty,
                                          COALESCE(SUM(ci.shipped_qty),0) AS shipped_qty,
@@ -4530,7 +4535,7 @@ class Handler(BaseHTTPRequestHandler):
                         "columns": ["SHIPMENT_NO", "CUSTOMER", "SHIP_DATE", "CARRIER", "DOC_NO",
                                     "CONTAINER_NO", "SEAL_NO", "STATUS", "LINE_COUNT", "CARTON_COUNT",
                                     "TOTAL_QTY", "SHORT_QTY"],
-                        "sql": """SELECT sh.no AS shipment_no, c.name AS customer, sh.ship_date, sh.carrier,
+                        "sql": """SELECT sh.no AS shipment_no, MAX(c.name) AS customer, sh.ship_date, sh.carrier,
                                          sh.doc_no, sh.container_no, sh.seal_no, sh.status,
                                          COUNT(si.id) AS line_count,
                                          COUNT(DISTINCT si.carton_id) AS carton_count,
@@ -7110,10 +7115,10 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                     rows.append(d)
                 # 不良品台账里还有货的行，作为 ERROR 单独列出：不可分配，不计入可用
                 dsql = ("SELECT p.id product_id, p.sku, p.name, p.color, p.size,"
-                        " IFNULL(c.name,'') customer, IFNULL(d.location,'') location,"
+                        " IFNULL(MAX(c.name),'') customer, IFNULL(d.location,'') location,"
                         " SUM(d.qty) total, IFNULL(MAX(d.defect_type),'') defect_type,"
                         " IFNULL(MAX(d.source_no),'') source_no,"
-                        " IFNULL(loc3.aisle,'') aisle, IFNULL(loc3.spot,'') spot"
+                        " IFNULL(MAX(loc3.aisle),'') aisle, IFNULL(MAX(loc3.spot),'') spot"
                         " FROM defect_stock d JOIN products p ON p.id=d.product_id"
                         " LEFT JOIN spus s ON s.id=p.spu_id LEFT JOIN customers c ON c.id=s.customer_id"
                         " LEFT JOIN locations loc3 ON loc3.code=d.location"
@@ -8745,7 +8750,7 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                         WHERE st.qty>0%s GROUP BY st.location ORDER BY st.location""" % where, args).fetchall()
                 elif group == "merchant":
                     rows = conn.execute("""
-                        SELECT IFNULL(c.name,'(unassigned)') AS k, COUNT(DISTINCT p.id) AS skus, SUM(st.qty) AS qty
+                        SELECT MAX(IFNULL(c.name,'(unassigned)')) AS k, COUNT(DISTINCT p.id) AS skus, SUM(st.qty) AS qty
                         FROM stock st JOIN products p ON p.id=st.product_id AND p.status='active'
                         LEFT JOIN spus s2 ON s2.id=p.spu_id
                         LEFT JOIN customers c ON c.id=s2.customer_id

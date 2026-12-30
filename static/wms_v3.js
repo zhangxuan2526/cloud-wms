@@ -2248,6 +2248,7 @@ Cotton Tee	Navy	L	5"></textarea>
   }
 
   async function pageLot() {
+    const T = (a, b) => ((localStorage.getItem('wms_lang') || 'zh') === 'en' ? b : a);
     const d = (await api('/api/wms/lots')).data || [];
     const q = S.q.lot || {};
     const kw = (q.kw || '').toLowerCase();
