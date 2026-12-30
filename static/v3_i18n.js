@@ -526,6 +526,8 @@
 
     /* 品牌 CLIENTS（最终收货方，挂在客户集团下） */
     '按柜号查货': 'Container Lookup', '柜号 CONTAINER#': 'CONTAINER#',
+    '按柜号找款': 'FIND STYLES BY CONTAINER',
+    '柜号，可填多个（逗号隔开）': 'Container number(s), comma separated',
     '库位 · 通道/货位 · 件数 · 款数': 'LOT · AISLE/SPOT · PCS · STYLES',
     '这个柜在哪': 'WHERE THIS CONTAINER IS', '柜内款号': 'STYLES IN CONTAINER',
     '客户报柜号 → 这个柜在哪 → 柜里还有哪些款': 'Container number → where it sits → what is left inside',

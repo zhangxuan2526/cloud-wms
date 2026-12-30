@@ -2998,6 +2998,61 @@ def json_bytes(obj):
     return json.dumps(obj, ensure_ascii=False, default=_json_default).encode("utf-8")
 
 
+
+def container_detail(conn, cno):
+    """按柜号取在库明细：柜头 + 库位 + 柜内款号。无货返回 None。"""
+    cno = (cno or "").strip()
+    if not cno:
+        return None
+    lots = [dict(r) for r in conn.execute("""
+        SELECT l.id, l.no, IFNULL(l.invoice_no,'') invoice_no,
+               IFNULL(l.arrived_date,'') arrived_date, IFNULL(s.name,'') supplier,
+               IFNULL(c.name,'') customer
+        FROM lots l LEFT JOIN suppliers s ON s.id=l.supplier_id
+        LEFT JOIN customers c ON c.id=l.customer_id
+        WHERE UPPER(IFNULL(l.container_no,''))=UPPER(?) ORDER BY l.id""", (cno,)).fetchall()]
+    if not lots:
+        return None
+    items = [dict(r) for r in conn.execute("""
+        SELECT p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
+               sl.location, sl.qty, IFNULL(l.no,'') lot_no,
+               IFNULL(loc.aisle,'') aisle, IFNULL(loc.spot,'') spot
+        FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
+        JOIN products p ON p.id=sl.product_id AND p.status='active'
+        LEFT JOIN locations loc ON loc.code=sl.location
+        WHERE UPPER(IFNULL(l.container_no,''))=UPPER(?) AND sl.qty>0
+        ORDER BY sl.location, p.sku""", (cno,)).fetchall()]
+    for it in items:
+        it["container_no"] = cno
+    locs = {}
+    for it in items:
+        a = locs.setdefault(it["location"], {"location": it["location"], "aisle": it["aisle"],
+                                             "spot": it["spot"], "qty": 0, "_skus": set()})
+        a["qty"] += int(it["qty"] or 0)
+        a["_skus"].add(it["sku"])
+    out_locs = []
+    for a in locs.values():
+        a["skus"] = len(a["_skus"])
+        a.pop("_skus")
+        out_locs.append(a)
+    return {"container_no": cno, "lots": lots, "locations": out_locs, "items": items,
+            "qty": sum(int(i["qty"] or 0) for i in items),
+            "skus": len(set(i["sku"] for i in items))}
+
+
+def split_containers(raw):
+    """把客户给的柜号串拆开：逗号/顿号/分号/斜杠/空白都算分隔。"""
+    raw = (raw or "").replace("，", ",").replace("、", ",").replace("；", ";")
+    parts = re.split(r"[,;/\s]+", raw.strip())
+    seen, out = set(), []
+    for x in parts:
+        x = x.strip().upper()
+        if x and x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "WMSDemo/1.0"
     protocol_version = "HTTP/1.1"
@@ -6774,6 +6829,25 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
 
             # ---- 按柜号查货：客户报柜号 → 这个柜在哪 → 柜里有哪些款 ----
+            if path == "/api/wms/containers" and (qs.get("nos") or [""])[0].strip():
+                nos = split_containers((qs.get("nos") or [""])[0])
+                if not nos:
+                    raise BizError("ship_empty")
+                found, missing, allitems = [], [], []
+                for cno in nos:
+                    d = container_detail(conn, cno)
+                    if d:
+                        found.append(d)
+                        allitems.extend(d["items"])
+                    else:
+                        missing.append(cno)
+                return self.send_json({"ok": True, "data": {
+                    "containers": found, "missing": missing, "items": allitems,
+                    "qty": sum(int(i["qty"] or 0) for i in allitems),
+                    "skus": len(set(i["sku"] for i in allitems)),
+                    "locations": sorted(set(i["location"] for i in allitems if i["location"])),
+                }}) or True
+
             if path == "/api/wms/containers":
                 q = (qs.get("q") or [""])[0].strip()
                 sql = """SELECT IFNULL(l.container_no,'') container_no,
@@ -6794,37 +6868,10 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
 
             m = re.match(r"^/api/wms/containers/(.+)$", path)
             if m:
-                cno = unquote(m.group(1)).strip()
-                lots = [dict(r) for r in conn.execute("""
-                    SELECT l.id, l.no, IFNULL(l.invoice_no,'') invoice_no,
-                           IFNULL(l.arrived_date,'') arrived_date, IFNULL(s.name,'') supplier,
-                           IFNULL(c.name,'') customer
-                    FROM lots l LEFT JOIN suppliers s ON s.id=l.supplier_id
-                    LEFT JOIN customers c ON c.id=l.customer_id
-                    WHERE UPPER(IFNULL(l.container_no,''))=UPPER(?) ORDER BY l.id""", (cno,)).fetchall()]
-                if not lots:
-                    raise BizError("container_missing", no=cno)
-                items = [dict(r) for r in conn.execute("""
-                    SELECT p.sku, p.name, IFNULL(p.color,'') color, IFNULL(p.size,'') size,
-                           sl.location, sl.qty, IFNULL(l.no,'') lot_no,
-                           IFNULL(loc.aisle,'') aisle, IFNULL(loc.spot,'') spot
-                    FROM stock_lots sl JOIN lots l ON l.id=sl.lot_id
-                    JOIN products p ON p.id=sl.product_id AND p.status='active'
-                    LEFT JOIN locations loc ON loc.code=sl.location
-                    WHERE UPPER(IFNULL(l.container_no,''))=UPPER(?) AND sl.qty>0
-                    ORDER BY sl.location, p.sku""", (cno,)).fetchall()]
-                locs = {}
-                for it in items:
-                    a = locs.setdefault(it["location"], {"location": it["location"],
-                                                         "aisle": it["aisle"], "spot": it["spot"],
-                                                         "qty": 0, "skus": set()})
-                    a["qty"] += int(it["qty"] or 0)
-                    a["skus"].add(it["sku"])
-                for a in locs.values():
-                    a["skus"] = len(a["skus"])
-                return self.send_json({"ok": True, "data": {"container_no": cno,
-                                       "lots": lots, "locations": list(locs.values()),
-                                       "items": items}}) or True
+                d = container_detail(conn, unquote(m.group(1)))
+                if not d:
+                    raise BizError("container_missing", no=unquote(m.group(1)))
+                return self.send_json({"ok": True, "data": d}) or True
 
             m = re.match(r"^/api/wms/lots/(\d+)$", path)
             if m:

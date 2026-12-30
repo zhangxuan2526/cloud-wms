@@ -837,7 +837,6 @@
            <div class="field"><span>船名 <i class="u no-i18n">Vessel</i></span><input id="v3_vessel" placeholder="MATSON WAIKIKI" value="${esc(sel('v3_vessel', ''))}"></div>
            <div class="field"><span>航次 <i class="u no-i18n">Voyage</i></span><input id="v3_voyage" placeholder="026E" value="${esc(sel('v3_voyage', ''))}"></div>
            <div class="field"><span>ETD</span><input id="v3_etd" type="date" value="${esc(sel('v3_etd', ''))}"></div>
-           <div class="field"><span>柜号 <i class="u no-i18n">Container</i></span><input id="v3_ctr" placeholder="MATU4608437" value="${esc(sel('v3_ctr', ''))}"></div>
            <div class="field"><span>AWB 空运单号</span><input id="v3_awb" placeholder="JXU62671458" value="${esc(sel('v3_awb', ''))}"></div>
            <div class="field"><span>PRO #</span><input id="v3_pro" placeholder="4890" value="${esc(sel('v3_pro', ''))}"></div>
            <div class="field"><span>Via</span><input id="v3_via" placeholder="CUSTOM LOCAL PICKUP" value="${esc(sel('v3_via', ''))}"></div>
@@ -851,6 +850,8 @@
       <div class="pick-row">
         <input id="v3_spu" placeholder="款号 / 品名 / SKU，例如 SPU-1001 或 卫衣" autocomplete="off" style="flex:1">
         <button class="btn-solid mini" data-v3="loadspu">＋ 加入此款</button>
+        ${mode === 'out' ? `<input id="v3_ctrq" placeholder="柜号，可填多个（逗号隔开）" autocomplete="off" style="width:190px">
+        <button class="btn-dash mini" data-v3="ctrload">📦 按柜号找款</button>` : ''}
         ${mode === 'out' ? '' : '<button class="btn-dash mini" data-v3="toggleNewSpu">＋ 新建款号</button>'}
         <button class="btn-dash mini" data-v3="paste">📋 粘贴导入</button>
       </div>
@@ -2182,7 +2183,7 @@ Cotton Tee	Navy	L	5"></textarea>
     const rows = d.filter(r => !kw || [r.no, r.invoice_no, r.container_no, r.supplier, r.customer]
       .join(' ').toLowerCase().includes(kw));
     let h = head('🎫 来货批次 <span class="mx-sub">一张供应商 Invoice 对应一个批次；可追溯该批的库位分布、出库与库存动作</span>',
-      `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
+      `<button class="btn-ghost" data-v3="refresh">⟳ ${T('刷新', 'REFRESH')}</button>`);
     h += filterBar([fText('批次号 / 发票号 / 柜号 / 供应商', 'kw', '模糊搜索', 280)], 'lot');
     h += table({
       id: 'lot', rows, key: 'id',
@@ -2435,6 +2436,16 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
          'The default shipped quantity is what is still open on the order and can be lowered. The <b>review</b> table shows order, client, CLIENT PO#, this shipment, remaining and total — check it, then click <b>Confirm (deduct stock)</b>; a second click posts it.'],
         'Stock is deducted immediately at the shipped quantity, so nobody can oversell the same style while the truck is still on its way. If an order cannot be fully covered, what is available ships first and the shortage is written into the shipment remark as a separate note line, leaving the rest open on the order.',
         'There is no draft state: creating a shipment posts it. If the shipment covers several customers the shipment header leaves the customer blank and each line keeps its own.')}
+
+      ${howto('ctr', 'Container lookup and picking by container',
+        'When the customer gives one or several container numbers, this page shows where each container currently sits and which styles are still inside it — no need to scan the whole inventory.',
+        ['Go to <b>Inventory → Container Lookup</b>.',
+         'Enter one or several container numbers separated by a comma or a space, then click <b>Search</b>.',
+         'Each container is listed with its own locations (LOT · AISLE/SPOT · PCS · STYLES); click <b>Filter this container</b> to work on one container only.',
+         'Narrow the style list with <b>STYLE / COLOR</b>; the counter shows how many rows and how many pieces are left in the filtered view.',
+         'To build an outbound order the same way: <b>Outbound → New Outbound Order</b>, enter the container number in <b>Container</b> next to <b>Find styles by container</b>, pick a style from the list and fill quantities in the matrix.'],
+        'Only lots received with a container number can be traced by container; legacy stock recorded before lot tracking is not attributed to any container. Container lookup shows stock on hand only — shipped goods disappear from the list.',
+        'The container number entered here is written onto the outbound order, so Pick Ticket and Packing List carry the same container as the customer’s instruction.')}
 
       ${howto('bill', 'Storage billing',
         'Charges storage per batch. The amount is entered at receiving and settles when the batch is fully cleared.',
@@ -2962,56 +2973,96 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   }
 
   /* ---------------- 移库：勾选多行批量移动 + 移库历史 ---------------- */
-  /* ---------------- 按柜号查货：客户报柜号 → 这个柜在哪 → 柜里有哪些款 ---------------- */
+  /* ---------------- 按柜号查货：客户报柜号 → 这些柜分别在哪 → 柜里还有哪些款 ---------------- */
   async function pageCtr() {
-    const st = S.ctr || { no: '', kw: '', d: null };
+    const st = S.ctr || { nos: '', kw: '', ctr: '', d: null };
     const EN = (localStorage.getItem('wms_lang') || 'zh') === 'en';
-    let h = head('🚢 按柜号查货 <span class="mx-sub">客户报柜号 → 这个柜在哪 → 柜里还有哪些款</span>',
+    const T = (a, b) => (EN ? b : a);
+    let h = head(T('🚢 按柜号查货', '🚢 CONTAINER LOOKUP') + ' <span class="mx-sub">' + T('客户报柜号 → 这些柜分别在哪 → 柜里还有哪些款', 'Container numbers → where each sits → what is left inside') + '</span>',
       `<button class="btn-ghost" data-v3="refresh">⟳ 刷新</button>`);
-    h += `<div class="pick-row" style="margin:12px 0 6px">
-        <span class="mx-sub">柜号 CONTAINER#</span>
-        <input id="ctr_no" value="${esc(st.no || '')}" placeholder="如 MATU4608437" style="min-width:240px">
-        <button class="btn-solid mini" data-v3="ctrgo">查询</button>
+    h += `<div class="pick-row" style="margin:12px 0 6px;flex-wrap:wrap">
+        <span class="mx-sub">${T('柜号 CONTAINER#', 'CONTAINER#')}</span>
+        <input id="ctr_no" value="${esc(st.nos || '')}" data-v3="ctrkeys" data-live="1"
+          placeholder="${T('可填多个柜号，逗号或空格分开，如 MATU4608437, TXGU7455930', 'Multiple containers allowed, separated by comma or space')}" style="min-width:420px">
+        <button class="btn-solid mini" data-v3="ctrgo">${T('查询', 'SEARCH')}</button>
       </div>
-      <div class="mx-hint" style="margin-bottom:8px">只查在库的货；按批次收货的货归柜，历史未分批次的老库存不归柜。</div>`;
+      <div class="mx-hint" style="margin-bottom:8px">${T('一张单的货分散在几个柜时，把柜号一起填进来，系统按柜分别给出所在库位，并汇总成一张款号表。只查在库的货；按批次收货的货归柜，历史未分批次的老库存不归柜。',
+        'When one order spans several containers, enter all container numbers: each container is listed with its own locations, and all styles are merged into one table. Only stock on hand is searched; lots received with a container number are traceable, legacy stock without a lot is not.')}</div>`;
     const d = st.d;
     if (!d) {
-      h += '<div class="mx-hint">输入客户给的柜号，看这个柜现在在哪个库位、还剩哪些款。</div>';
+      h += '<div class="mx-hint">' + T('输入客户给的柜号（可多个），看这些柜现在分别在哪个库位、还剩哪些款。', 'Enter one or more container numbers to see where each sits and what styles are left.') + '</div>';
       return h;
     }
-    const its = d.items || [];
-    const totQty = its.reduce((a, x) => a + (x.qty || 0), 0);
-    const skus = new Set(its.map(x => x.sku)).size;
-    h += `<div class="kv2" style="margin:6px 0 10px">
-        <div><span>柜号 <i class="u no-i18n">Container#</i></span><b class="mono">${esc(d.container_no)}</b></div>
-        <div><span>客户</span><b>${esc([...new Set((d.lots || []).map(x => x.customer).filter(Boolean))].join(' / ') || '-')}</b></div>
-        <div><span>来货批次 <i class="u no-i18n">Batch</i></span><b>${esc((d.lots || []).map(x => x.no).join(' / ') || '-')}</b></div>
-        <div><span>到货日</span><b>${esc([...new Set((d.lots || []).map(x => x.arrived_date).filter(Boolean))].join(' / ') || '-')}</b></div>
-        <div><span>在库件数</span><b>${num(totQty)}</b></div>
-        <div><span>款数</span><b>${num(skus)}</b></div>
+    const cons = d.containers || [];
+    const miss = d.missing || [];
+    h += `<div class="mx-sub" style="margin:4px 0 10px">
+        ${T('查到', 'FOUND')} <b>${num(cons.length)}</b> ${T('个柜', 'CONTAINERS')} · ${T('合计', 'TOTAL')} <b>${num(d.qty)}</b> ${T('件', 'PCS')} / <b>${num(d.skus)}</b> ${T('款', 'STYLES')}
+        ${miss.length ? ` · <b style="color:#dc2626">${num(miss.length)}</b> ${T('个柜没有在库货：', 'CONTAINERS NOT IN STOCK:')}<span class="mono" style="color:#dc2626">${esc(miss.join(' / '))}</span>` : ''}
       </div>`;
-    h += `<div class="sec-t">这个柜在哪 <span class="mx-sub">${EN ? 'LOT · AISLE/SPOT · PCS · STYLES' : '库位 · 通道/货位 · 件数 · 款数'}</span></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px">` +
-      (d.locations || []).map(l => `<span class="pill blue mono">${esc(l.location)}`
-        + (l.aisle ? ` · ${esc(l.aisle)}/${esc(l.spot)}` : '')
-        + ` · ${num(l.qty)}${EN ? ' PCS' : ' 件'} · ${num(l.skus)}${EN ? ' STYLES' : ' 款'}</span>`).join('') +
-      `</div>`;
-    h += `<div class="pick-row" style="margin:6px 0">
-        <span class="mx-sub">柜内款号</span>
-        <input id="ctr_kw" value="${esc(st.kw || '')}" data-v3="ctrkw" data-live="1" placeholder="输入款号 / 颜色 过滤" style="min-width:240px">
-        <span class="mx-sub" id="ctr_cnt">${num(its.length)}${EN ? ' ROWS' : ' 行'}</span>
-      </div>`;
-    h += `<div class="tablewrap"><table class="wt" id="ctr_tb"><thead><tr>
-        <th>SKU</th><th>品名</th><th>颜色</th><th>尺码</th><th>库位 Lot</th>
-        <th>AISLE</th><th>SPOT</th><th>批次</th><th class="num">在库</th></tr></thead><tbody>
-        ${its.map(x => `<tr data-txt="${esc([x.sku, x.name, x.color, x.size, x.location, x.lot_no].join(' '))}">
-          <td class="mono">${esc(x.sku)}</td><td>${esc(x.name || '')}</td>
-          <td>${esc(x.color || '-')}</td><td>${esc(x.size || '-')}</td>
-          <td><b>${esc(x.location || '-')}</b></td><td>${esc(x.aisle || '-')}</td>
-          <td>${esc(x.spot || '-')}</td><td class="mono">${esc(x.lot_no || '-')}</td>
-          <td class="num"><b>${num(x.qty)}</b></td></tr>`).join('')}
+    cons.forEach(c => {
+      h += `<div class="card" style="padding:10px 12px;margin-bottom:10px">
+          <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">
+            <b class="mono" style="font-size:15px">${esc(c.container_no)}</b>
+            <span class="mx-sub">${T('客户', 'CLIENT')} ${esc([...new Set((c.lots || []).map(x => x.customer).filter(Boolean))].join(' / ') || '-')}</span>
+            <span class="mx-sub">${T('批次', 'BATCH')} ${esc((c.lots || []).map(x => x.no).join(' / ') || '-')}</span>
+            <span class="mx-sub">${T('到货', 'ARRIVED')} ${esc([...new Set((c.lots || []).map(x => x.arrived_date).filter(Boolean))].join(' / ') || '-')}</span>
+            <span class="mx-sub">${num(c.qty)} ${T('件', 'PCS')} · ${num(c.skus)} ${T('款', 'STYLES')}</span>
+            <button class="btn-ghost mini" data-v3="ctronly" data-ctr="${esc(c.container_no)}">${T('只看这个柜', 'FILTER THIS CONTAINER')}</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">` +
+        (c.locations || []).map(l => `<span class="pill blue mono">${esc(l.location)}`
+          + (l.aisle ? ` · ${esc(l.aisle)}/${esc(l.spot)}` : '')
+          + ` · ${num(l.qty)} ${T('件', 'PCS')} · ${num(l.skus)} ${T('款', 'STYLES')}</span>`).join('') +
+        `</div></div>`;
+    });
+    h += `<div class="sec-t">${T('柜内款号', 'STYLES IN CONTAINERS')} <span class="mx-sub">${T('按柜号或款号再筛，一柜款多也不会拉成一张超长单', 'Filter by container or style — no endless sheet even when a container holds dozens of styles')}</span></div>
+      <div class="pick-row" style="margin:8px 0;flex-wrap:wrap">
+        <span class="mx-sub">${T('柜号', 'CONTAINER')}</span>
+        <select id="ctr_sel" data-v3="ctrsel" style="min-width:180px">
+          <option value="">${T('全部柜', 'ALL CONTAINERS')}</option>
+          ${cons.map(c => `<option value="${esc(c.container_no)}"${st.ctr === c.container_no ? ' selected' : ''}>${esc(c.container_no)}</option>`).join('')}
+        </select>
+        <span class="mx-sub">${T('款号 / 颜色', 'STYLE / COLOR')}</span>
+        <input id="ctr_kw" value="${esc(st.kw || '')}" data-v3="ctrkw" data-live="1" placeholder="${T('输入款号 / 颜色 过滤', 'Filter by style / color')}" style="min-width:240px">
+        <span class="mx-sub" id="ctr_cnt">${num((d.items || []).length)}</span>
+      </div>
+      <div class="tablewrap"><table class="wt" id="ctr_tb"><thead><tr>
+        <th>${T('柜号', 'CONTAINER')}</th><th>SKU</th><th>${T('品名', 'ITEM')}</th><th>${T('颜色', 'COLOR')}</th>
+        <th>${T('尺码', 'SIZE')}</th><th>${T('库位 Lot', 'LOT')}</th>
+        <th>AISLE</th><th>SPOT</th><th>${T('批次', 'BATCH')}</th><th class="num">${T('在库', 'ON HAND')}</th></tr></thead><tbody>
+        ${(d.items || []).map(x => {
+          const hit = (!st.ctr || x.container_no === st.ctr) &&
+            (!st.kw || [x.sku, x.name, x.color, x.size, x.location, x.lot_no].join(' ').toLowerCase().includes(String(st.kw).toLowerCase()));
+          return '<tr data-ctr="' + esc(x.container_no) + '" data-txt="' + esc([x.sku, x.name, x.color, x.size, x.location, x.lot_no].join(' ')) + '"'
+            + (hit ? '' : ' style="display:none"') + '>'
+            + '<td class="mono">' + esc(x.container_no) + '</td><td class="mono">' + esc(x.sku) + '</td>'
+            + '<td>' + esc(x.name || '') + '</td><td>' + esc(x.color || '-') + '</td><td>' + esc(x.size || '-') + '</td>'
+            + '<td><b>' + esc(x.location || '-') + '</b></td><td>' + esc(x.aisle || '-') + '</td>'
+            + '<td>' + esc(x.spot || '-') + '</td><td class="mono">' + esc(x.lot_no || '-') + '</td>'
+            + '<td class="num"><b>' + num(x.qty) + '</b></td></tr>';
+        }).join('')}
         </tbody></table></div>`;
     return h;
+  }
+
+  /* 柜号查货表的行过滤（柜号下拉 + 款号关键词） */
+  function ctrFilter() {
+    const EN = (localStorage.getItem('wms_lang') || 'zh') === 'en';
+    const T = (a, b) => (EN ? b : a);
+    const st = S.ctr || {};
+    const sel = document.getElementById('ctr_sel');
+    const kw = document.getElementById('ctr_kw');
+    const v = ((kw && kw.value) || '').trim().toLowerCase();
+    const c = (sel && sel.value) || '';
+    let n = 0, qty = 0;
+    document.querySelectorAll('#ctr_tb tbody tr').forEach(tr => {
+      const hit = (!c || tr.dataset.ctr === c) && (!v || (tr.dataset.txt || '').toLowerCase().includes(v));
+      tr.style.display = hit ? '' : 'none';
+      if (hit) { n++; qty += Number((tr.lastElementChild || {}).innerText || 0) || 0; }
+    });
+    const cnt = document.getElementById('ctr_cnt');
+    if (cnt) cnt.textContent = n + ' ' + T('行', 'ROWS') + ' · ' + qty + ' ' + T('件', 'PCS');
+    if (S.ctr) { S.ctr.kw = (kw && kw.value) || ''; S.ctr.ctr = c; }
   }
 
   async function pageMove() {
@@ -3077,26 +3128,27 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       U.drop(); clearCache(); openPage('home');
     },
     ctrgo: async () => {
-      const no = ((document.getElementById('ctr_no') || {}).value || '').trim();
-      if (!no) { toast('先填柜号', 'err'); return; }
+      const raw = ((document.getElementById('ctr_no') || {}).value || '').trim();
+      if (!raw) { toast('先填柜号', 'err'); return; }
+      const nos = raw.replace(/[，、；]/g, ' ').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
       try {
-        const r = await api('/api/wms/containers/' + encodeURIComponent(no));
-        S.ctr = { no, kw: '', d: r.data };
+        const r = await api('/api/wms/containers?nos=' + encodeURIComponent(nos.join(',')));
+        const d = r.data || {};
+        if (!(d.containers || []).length) {
+          toast('这些柜号都没有在库的货：' + (d.missing || nos).join(' / '), 'err');
+          return;
+        }
+        S.ctr = { nos: nos.join(', '), kw: '', ctr: '', d };
         openPage('ctr');
-      } catch (e) { toast(e.message || '这个柜号没有在库的货', 'err'); }
+      } catch (e) { toast(e.message || '查询失败', 'err'); }
     },
-    ctrkw: (el) => {
-      const v = (el.value || '').trim().toLowerCase();
-      let n = 0;
-      document.querySelectorAll('#ctr_tb tbody tr').forEach(tr => {
-        const hit = !v || (tr.dataset.txt || '').toLowerCase().includes(v);
-        tr.style.display = hit ? '' : 'none';
-        if (hit) n++;
-      });
-      const c = document.getElementById('ctr_cnt');
-      if (c) c.textContent = n + ((localStorage.getItem('wms_lang') || 'zh') === 'en' ? ' ROWS' : ' 行');
-      if (S.ctr) S.ctr.kw = el.value;
+    ctrkeys: () => {},
+    ctrsel: () => ctrFilter(),
+    ctronly: (el) => {
+      if (S.ctr) S.ctr.ctr = el.dataset.ctr || '';
+      openPage('ctr');
     },
+    ctrkw: () => ctrFilter(),
     movebatch: async () => {
       const to = (document.getElementById('mv_to') || {}).value || '';
       if (!to) { toast('先选目标库位', 'err'); return; }
@@ -3524,6 +3576,75 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       toast('已从本单移除 ' + el.dataset.code);
     },
 
+    ctrload: async () => {
+      const T = (a, b) => ((localStorage.getItem('wms_lang') || 'zh') === 'en' ? b : a);
+      const raw = (gv('v3_ctrq') || '').trim();
+      if (!raw) return toast(T('先填柜号，可多个', 'Enter one or more container numbers first'), 'err');
+      const nos = raw.replace(/[，、；]/g, ' ').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+      try {
+        const r = await api('/api/wms/containers?nos=' + encodeURIComponent(nos.join(',')));
+        const d = r.data || {};
+        const its = d.items || [];
+        const h = document.getElementById('v3_hits');
+        if (!h) return;
+        if (!its.length) {
+          h.innerHTML = '<div class="mx-hint">' + T('这些柜号都没有在库的货：', 'No stock under these containers: ')
+            + esc((d.missing || nos).join(' / ')) + '</div>';
+          return;
+        }
+        const spuOf = {};
+        (V3.b.items || []).forEach(i => { if (i.sku) spuOf[i.sku] = i.spu || ''; });
+        const agg = {};
+        its.forEach(it => {
+          const spu = spuOf[it.sku] || '';
+          const k = spu || it.sku;
+          const a = agg[k] = agg[k] || { sku: it.sku, spu, name: it.name, colors: new Set(),
+                                         sizes: new Set(), qty: 0, locs: new Set(), ctns: new Set() };
+          a.colors.add(it.color || '-');
+          if (it.size) a.sizes.add(it.size);
+          a.qty += Number(it.qty) || 0;
+          if (it.location) a.locs.add(it.location);
+          if (it.container_no) a.ctns.add(it.container_no);
+        });
+        const rows = Object.values(agg).sort((x, y) => String(x.spu || x.sku).localeCompare(String(y.spu || y.sku)));
+        const cnt = `<div class="mx-sub" style="margin:4px 0">${T('柜号', 'CONTAINER')} ${esc((d.containers || []).map(c => c.container_no).join(' / '))}
+            · ${T('在库', 'ON HAND')} ${num(d.qty)} ${T('件', 'PCS')} / ${num(rows.length)} ${T('个款', 'STYLES')}
+            ${(d.missing || []).length ? ' · <b style="color:#dc2626">' + T('没在库：', 'NOT IN STOCK: ') + esc(d.missing.join(' / ')) + '</b>' : ''}</div>`;
+        h.innerHTML = cnt + `<input id="ctr_hit_q" data-v3="ctrhitq" data-live="1"
+            placeholder="${T('再按款号 / 颜色筛，例如 SPU-1001 或 黑', 'Filter again by style / color, e.g. SPU-1001')}" style="width:100%;margin:2px 0 4px">
+          <div id="ctr_hit_list">` + rows.map(a => `<div class="hit" data-v3="pickctr" data-code="${esc(a.spu || '')}"
+            data-txt="${esc([a.spu, a.sku, a.name, [...a.colors].join(' ')].join(' '))}">
+            <b>${esc(a.spu || a.sku)}</b> ${esc(a.name || '')}
+            · ${esc([...a.colors].join('/'))} · ${num(a.sizes.size)} ${T('个码', 'SIZES')}
+            · ${T('在库', 'ON HAND')} ${num(a.qty)} · ${esc([...a.locs].join(','))} · ${esc([...a.ctns].join(','))}</div>`).join('') + `</div>`;
+        // 客户报的柜号顺手写进本单（空的才写，人工填过的不覆盖）
+        const ctrEl = document.getElementById('v3_ctr');
+        const found = (d.containers || []).map(c => c.container_no);
+        if (ctrEl && !ctrEl.value.trim() && found.length) ctrEl.value = found.join(', ');
+        toast(T('这些柜里 ' + rows.length + ' 个款，点一行即把该款整款（全色全码）载入下方矩阵填件数',
+          rows.length + ' styles in these containers — click a row to load the whole style into the matrix below'));
+      } catch (e) { toast(e.message || T('柜号查询失败', 'Container lookup failed'), 'err'); }
+    },
+    ctrhitq: (el) => {
+      const v = (el.value || '').trim().toLowerCase();
+      let n = 0;
+      document.querySelectorAll('#ctr_hit_list .hit').forEach(tr => {
+        const hit = !v || (tr.dataset.txt || '').toLowerCase().includes(v);
+        tr.style.display = hit ? '' : 'none';
+        if (hit) n++;
+      });
+      if (!n) { /* 无命中不提示，避免干扰 */ }
+    },
+    pickctr: (el) => {
+      const code = el.dataset.code || '';
+      const T2 = (a, b) => ((localStorage.getItem('wms_lang') || 'zh') === 'en' ? b : a);
+      if (!code) return toast(T2('这个 SKU 没挂款号，先在商品主数据里补款号',
+        'This SKU has no style code; add one in item master data first'), 'err');
+      const inp = document.getElementById('v3_spu');
+      if (inp) inp.value = code;
+      const btn = document.querySelector('[data-v3="loadspu"]');
+      if (btn) btn.click();
+    },
     loadspu: async () => {
       const code = gv('v3_spu');
       if (!code) return toast('请填写款号', 'err');
