@@ -7713,8 +7713,14 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                         if q > remain:
                             raise BizError("ship_over_remain", remain=remain,
                                            qty=have_qty, shipped=done_qty)
-                        rows.append((oid, int(oi["product_id"] or 0),
-                                     (ln.get("sku") or "").strip(), q, int(oi["id"]),
+                        # 只传了 item_id 没传 sku 的老/外部客户端：用行上的商品补出款号，
+                        # 否则后面按 sku 落库存会报「找不到「」」
+                        _sku = (ln.get("sku") or "").strip()
+                        if not _sku:
+                            _sr = conn.execute("SELECT sku FROM products WHERE id=?",
+                                               (int(oi["product_id"] or 0),)).fetchone()
+                            _sku = ((_first(_sr) or "") if _sr else "").strip()
+                        rows.append((oid, int(oi["product_id"] or 0), _sku, q, int(oi["id"]),
                                      int(ln.get("lot_id") or 0)))
                 if not rows:
                     raise BizError("ship_empty")

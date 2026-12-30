@@ -4046,6 +4046,9 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   TITLES.guide = '操作手册'; TITLES.guide_en = 'Operations Manual';
   RO_PAGES.add('guide');
   TITLES.lot = '来货批次'; TITLES.lot_en = 'Batches';
+  // 菜单里有但 TITLES 漏了会导致 go() 回落到工作台（按钮点了没反应）
+  TITLES.move = '移库'; TITLES.move_en = 'Stock Transfer';
+  TITLES.recycle = '回收站'; TITLES.recycle_en = 'Recycle Bin';
   TITLES.invlot = '批次库存'; TITLES.invlot_en = 'Stock by Batch';
   TITLES.item = '商品'; TITLES.item_en = 'Items';
   RO_PAGES.add('cust');
