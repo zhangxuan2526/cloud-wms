@@ -6608,13 +6608,20 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                              FROM order_items i WHERE i.order_id=o.id) remaining,
                           (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id
                              AND IFNULL(i.line_status,'')='unmatched') unmatched,
-                          (SELECT no FROM batches b WHERE b.id=o.batch_id) batch_no
+                          (SELECT no FROM batches b WHERE b.id=o.batch_id) batch_no,
+                          (SELECT GROUP_CONCAT(DISTINCT IFNULL(p2.color,'')) FROM order_items i2
+                             JOIN products p2 ON p2.id=i2.product_id WHERE i2.order_id=o.id) colors
                          FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
                          LEFT JOIN clients cl ON cl.id=o.client_id WHERE 1=1"""
                 args = []
                 if st:
                     sql += " AND o.status=?"
                     args.append(st)
+                _col = (qs.get("color") or [""])[0].strip()
+                if _col:
+                    sql += (" AND EXISTS (SELECT 1 FROM order_items i3 JOIN products p3 ON p3.id=i3.product_id"
+                            " WHERE i3.order_id=o.id AND p3.color=?)")
+                    args.append(_col)
                 sql += (" ORDER BY CASE IFNULL(o.priority,'normal') WHEN 'critical' THEN 0"
                         " WHEN 'urgent' THEN 1 ELSE 2 END, o.id DESC")
                 rows = [dict(r) for r in conn.execute(sql, args)]

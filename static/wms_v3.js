@@ -1310,6 +1310,8 @@
       ['customer', (r, v) => (r.customer || '') === v],
       ['client', (r, v) => (r.client || '') === v],
       ['status', (r, v) => (r.status || '') === v],
+      // 颜色按「这单里有这个颜色」筛：一行一色是明细粒度，这里给的是单据列表
+      ['color', (r, v) => (r.colors || '').split(',').filter(Boolean).includes(v)],
       ['df', (r, v) => String(r.created_at || '').slice(0, 10) >= v],
       ['dt', (r, v) => String(r.created_at || '').slice(0, 10) <= v],
     ]);
@@ -1322,6 +1324,8 @@
       fSel('品牌', 'client', ['- 全部 -', ...(cls || []).map(c => c.name)]),
       fSel('状态', 'status', ['- 全部 -', 'created|待发运', 'packed|已备货待提', 'partial|部分发出',
              'shipped|已发完', 'cancelled|已作废']),
+      fSel('颜色 COLOR', 'color', ['- 全部 -', ...Array.from(new Set(
+        rows0.reduce((a, r) => a.concat((r.colors || '').split(',').filter(Boolean)), []))).sort()]),
       fDate('下单日 从', 'df'), fDate('到', 'dt'),
     ], 'order');
     h += quickBar('order');
@@ -1332,10 +1336,16 @@
         { t: '单号', k: 'no', render: r => `<span class="link" data-v3="orderdetail" data-id="${r.id}">${esc(r.no)}</span>
             ${r.customer_ref ? `<div class="sub">Customer PO# ${esc(r.customer_ref)}</div>` : ''}` },
         { t: '客户', k: 'customer', render: r => esc(custLabel(r.customer) || '-') },
-        { t: '品牌 i', k: 'client', render: r => (r.client ? esc(r.client) : '<span class="sub">-</span>')
+        { t: '品牌', k: 'client', render: r => (r.client ? esc(r.client) : '<span class="sub">-</span>')
             + (r.client_po ? `<div class="sub">PO ${esc(r.client_po)}</div>` : '') },
         { t: '下单日', k: 'created_at', render: r => esc((r.created_at || '').slice(0, 10)) },
         { t: '要求交期', k: 'due_date', render: r => dueCell(r.due_date, r.status) },
+        { t: '颜色', k: 'colors', render: r => {
+            const cs = (r.colors || '').split(',').filter(Boolean);
+            if (!cs.length) return '<span class="sub">-</span>';
+            const show = cs.slice(0, 3).map(c => `<span class="pill grey">${esc(c)}</span>`).join(' ');
+            return show + (cs.length > 3 ? ` <span class="sub">+${cs.length - 3}</span>` : '');
+          } },
         { t: '订购 · 未发', k: 'qty', render: r => `${num(r.qty)} · <b class="${r.remaining ? 'warn' : ''}">${num(r.remaining)}</b>` },
         { t: '优先级', k: 'priority', render: r => v3Prio(r.priority) },
         { t: '行状态', k: 'lines', render: r => r.unmatched ? `<span class="pill violet">未匹配 ${num(r.unmatched)}</span>` : '<span class="sub">全部匹配</span>' },
