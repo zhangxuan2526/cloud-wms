@@ -3999,7 +3999,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   MENU.length = 0;
   MENU.push(
     { key: 'master', label: '主数据', ge: 'Master Data', icon: '🗂', items: [{ k: 'item', t: '商品', te: 'Items' }, { k: 'cust', t: '客户', te: 'Customers' }, { k: 'client', t: '品牌', te: 'Clients' }, { k: 'sup', t: '供应商', te: 'Suppliers' }, { k: 'location', t: '库位', te: 'Lots' }] },
-    { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Batches' }] },
+    { key: 'inbound', label: '入库', ge: 'Inbound', icon: '📥', items: [{ k: 'arrival', t: '到货预报', te: 'Arrival Notice' }, { k: 'asn', t: '入库单', te: 'Inbound Orders' }, { k: 'lot', t: '来货批次', te: 'Batches' }] },
     { key: 'outbound', label: '出库', ge: 'Outbound', icon: '📤', items: [{ k: 'order', t: '出库单', te: 'Outbound Orders' }, { k: 'vas', t: '增值服务', te: 'Value-Added' }] },
     { key: 'inventory', label: '库存', ge: 'Inventory', icon: '📦', items: [{ k: 'invq', t: '库存查询', te: 'Inventory Query' }, { k: 'invlot', t: '批次库存', te: 'Stock by Batch' }, { k: 'ctr', t: '按柜号查货', te: 'Container Lookup' }, { k: 'move', t: '移库', te: 'Stock Transfer' }, { k: 'invlog', t: '库存流水', te: 'Inventory Log' }, { k: 'stocktake', t: '盘点', te: 'Stocktake' }, { k: 'qc', t: '货品检验', te: 'QC Check' }, { k: 'defect', t: '不良品', te: 'Defect Stock' }] },
     { key: 'money', label: '数据', ge: 'Data', icon: '🗂', items: [{ k: 'export', t: '导出记录', te: 'Export History' }] },
@@ -4029,4 +4029,220 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
   RO_PAGES.add('ship');
 
   window.V3SHIP = { shipDetail, pageShipList, shipLog };
+})();
+
+/* ===================================================================
+   第三块：到货预报 Arrival Notice（AN-）
+   客户说「有个柜在路上」→ 凭客户单据先建预报 → 柜到建入库单 → 自动比对差异
+   比对口径：按「款号 + 颜色」比件数，另比一次箱数；差异行标红。
+   =================================================================== */
+(function () {
+  const U = window.V3UI;
+  const L = (zh, en) => ((localStorage.getItem('wms_lang') || 'zh') === 'en' ? en : zh);
+  const gv = id => { const e = document.getElementById(id); return e ? String(e.value == null ? '' : e.value).trim() : ''; };
+  const nv = id => { const e = document.getElementById(id); return e ? (Number(e.value) || 0) : 0; };
+  const KIND = { ok: ['一致', 'Match', 'ok'], short: ['短装', 'Short', 'bad'], over: ['多装', 'Over', 'bad'],
+                 missing: ['未到货', 'Not Arrived', 'bad'], extra: ['预报外', 'Unbooked', 'bad'] };
+
+  /* ---------------- 列表 ---------------- */
+  async function pageArrival() {
+    const d = (await api('/api/wms/arrivals')).data || [];
+    const q = S.q.arrival || {};
+    const kw = (q.kw || '').toLowerCase();
+    const rows = d.filter(r => !kw || [r.no, r.customer, r.supplier, r.container_no, r.asn_no]
+      .join(' ').toLowerCase().includes(kw));
+    let h = head(L('📋 到货预报 <span class="mx-sub">柜还在路上时凭客户单据先建预报单；柜到后建入库单，系统自动比对差异</span>',
+                 '📋 Arrival Notice <span class="mx-sub">Book a container while it is still in transit, then compare it against the inbound order on arrival</span>'),
+      `<button class="btn-solid" data-v3="arnew">＋ ${L('新建预报', 'NEW NOTICE')}</button>
+       <button class="btn-ghost" data-v3="refresh">⟳ ${L('刷新', 'REFRESH')}</button>`);
+    h += filterBar([fText(L('单号 / 柜号 / 供应商', 'No. / Container / Supplier'), 'kw', L('模糊搜索', 'Search'), 280)], 'arrival');
+    const OK = { booked: [`<span class="pill amber">${L('已预报', 'BOOKED')}</span>`],
+                 arrived: [`<span class="pill green">${L('已到柜', 'ARRIVED')}</span>`],
+                 void: [`<span class="pill grey">${L('已作废', 'VOID')}</span>`] };
+    h += table({
+      id: 'arrival', rows, key: 'id',
+      cols: [
+        { t: L('预报单号', 'Notice No.'), k: 'no', render: r => `<b class="mono">${esc(r.no || '')}</b>` },
+        { t: L('客户', 'Customer'), k: 'customer', render: r => esc(U.custLabel(r.customer) || '-') },
+        { t: L('供应商', 'Supplier'), k: 'supplier', render: r => esc(r.supplier || '-') },
+        { t: L('柜号', 'Container'), k: 'container_no', render: r => `<span class="mono">${esc(r.container_no || '-')}</span>` },
+        { t: L('预计到港', 'ETA'), k: 'eta_date', render: r => esc(r.eta_date || '-') },
+        { t: L('预报箱数', 'CTNS'), k: 'expect_cartons', cls: 'num', render: r => num(r.expect_cartons || 0) },
+        { t: L('预报件数', 'PCS'), k: 'expect_pcs', cls: 'num', render: r => num(r.expect_pcs || 0) },
+        { t: L('入库单', 'Inbound'), k: 'asn_no', render: r => esc(r.asn_no || '-') },
+        { t: L('状态', 'Status'), k: 'status', render: r => ((OK[String(r.status || 'booked')] || OK.booked)[0]) },
+      ],
+      actions: r => `<button class="chev" data-v3="aropen" data-id="${r.id}">›</button>`,
+    });
+    return h;
+  }
+
+  /* ---------------- 详情 + 差异 ---------------- */
+  async function arrivalDetail(id) {
+    const d = (await api('/api/wms/arrivals/' + id)).data || {};
+    const cell = (k, v) => `<div class="field"><span>${k}</span><div class="ro-val">${esc(String(v == null || v === '' ? '-' : v))}</div></div>`;
+    let h = `<div class="f2">
+      ${cell(L('预报单号', 'Notice No.'), d.no)}${cell(L('客户', 'Customer'), d.customer)}
+      ${cell(L('供应商', 'Supplier'), d.supplier)}${cell(L('柜号', 'Container'), d.container_no)}
+      ${cell(L('封条号', 'Seal No.'), d.seal_no)}${cell(L('提单号', 'B/L No.'), d.bl_no)}
+      ${cell(L('预计到港', 'ETA'), d.eta_date)}${cell(L('预报箱数', 'Expected CTNS'), num(d.expect_cartons || 0))}
+      ${cell(L('预报件数', 'Expected PCS'), num(d.expect_pcs || 0))}${cell(L('重量 lbs', 'Weight lbs'), d.weight_lbs || '-')}
+      ${cell(L('体积 CBM', 'CBM'), d.cbm || '-')}${cell(L('板数', 'Pallets'), d.pallets || '-')}
+    </div>`;
+    if (d.remark) h += `<div class="mx-hint">${L('整单备注', 'Remark')}：${esc(d.remark)}</div>`;
+    h += `<div class="sec-t">${L('预报明细', 'Booked Lines')} <span class="mx-sub">${L('按「款号 + 颜色」记件数，可填箱号区间', 'Qty by style and colour; carton range is optional')}</span></div>`;
+    h += (d.items || []).length ? `<table class="mini-tb"><thead><tr>
+        <th>${L('款号', 'Style')}</th><th>${L('颜色', 'Colour')}</th>
+        <th>${L('箱号 自', 'Carton From')}</th><th>${L('箱号 至', 'Carton To')}</th>
+        <th class="r">${L('件数', 'Qty')}</th></tr></thead><tbody>
+      ${d.items.map(x => `<tr><td class="mono">${esc(x.sku || '')}</td><td>${esc(x.color || '-')}</td>
+        <td>${esc(x.ctn_from == null ? '-' : x.ctn_from)}</td><td>${esc(x.ctn_to == null ? '-' : x.ctn_to)}</td>
+        <td class="r">${num(x.qty)}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="mx-hint">${L('没有明细', 'No lines')}</div>`;
+
+    h += `<div class="sec-t">${L('预报 vs 实收 差异', 'Booked vs Received')}</div>`;
+    if (d.diff) {
+      h += diffHtml(d.diff);
+    } else {
+      const asns = (await api('/api/wms/asns')).data || [];
+      const same = asns.filter(a => d.container_no && String(a.container_no || '').toUpperCase() === String(d.container_no).toUpperCase());
+      const others = asns.filter(a => !same.includes(a));
+      const opt = a => `<option value="${a.id}">${esc(a.no)}${a.container_no ? ' · ' + esc(a.container_no) : ''}</option>`;
+      h += `<div class="mx-hint">${L('还没找到同柜号的入库单。柜到了建好入库单后，回来点「比对」即可看差异。',
+                                    'No inbound order with this container number yet. Create it on arrival, then compare here.')}</div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:8px">
+          <select id="ar_asn" style="min-width:280px">
+            ${same.length ? `<optgroup label="${L('同柜号', 'Same container')}">${same.map(opt).join('')}</optgroup>` : ''}
+            <optgroup label="${L('其他入库单', 'Other inbound orders')}">${others.map(opt).join('')}</optgroup>
+          </select>
+          <button class="btn-green" data-v3="arcompare" data-id="${d.id}">${L('比对', 'COMPARE')}</button>
+        </div>`;
+    }
+    U.openDrawer(`${L('到货预报', 'Arrival Notice')} ${esc(d.no || '')}`, h,
+      `<button class="btn-ghost" data-act="closeDrawer">${L('关闭', 'Close')}</button>
+       ${d.voided_at ? '' : `<button class="btn-dash" data-v3="arvoid" data-id="${d.id}">${L('作废', 'VOID')}</button>`}`);
+  }
+
+  function diffHtml(df) {
+    const bad = (df.rows || []).filter(r => r.kind !== 'ok');
+    let h = `<div class="mx-hint" style="margin-bottom:8px">
+      ${L('件数', 'PCS')}：${L('预报', 'booked')} <b>${num(df.booked_pcs)}</b> / ${L('实收', 'received')} <b>${num(df.received_pcs)}</b>
+      · ${L('箱数', 'CTNS')}：${L('预报', 'booked')} <b>${num(df.booked_cartons)}</b> / ${L('实收', 'received')} <b>${num(df.received_cartons)}</b>
+      · ${bad.length ? `<b style="color:#c62828">${bad.length} ${L('行有差异', 'lines differ')}</b>` : `<b style="color:#2e7d32">${L('无差异', 'no difference')}</b>`}
+    </div>`;
+    h += `<table class="mini-tb"><thead><tr><th>${L('款号', 'Style')}</th><th>${L('颜色', 'Colour')}</th>
+      <th class="r">${L('预报', 'Booked')}</th><th class="r">${L('实收', 'Received')}</th>
+      <th class="r">${L('差异', 'Diff')}</th><th>${L('判定', 'Result')}</th></tr></thead><tbody>
+      ${(df.rows || []).map(r => {
+        const k = KIND[r.kind] || KIND.ok;
+        const style = r.kind === 'ok' ? '' : ' style="background:#ffebee;color:#c62828;font-weight:600"';
+        return `<tr${style}><td class="mono">${esc(r.sku)}</td><td>${esc(r.color || '-')}</td>
+          <td class="r">${num(r.booked)}</td><td class="r">${num(r.received)}</td>
+          <td class="r">${r.diff > 0 ? '+' : ''}${num(r.diff)}</td><td>${L(k[0], k[1])}</td></tr>`;
+      }).join('')}</tbody></table>`;
+    return h;
+  }
+
+  /* ---------------- 新建抽屉 ---------------- */
+  async function openArrival() {
+    const [cs, sups] = await Promise.all([U.customers(), U.suppliers()]);
+    const rowHtml = (x) => {
+      x = x || {};
+      return `<tr data-row>
+        <td><input class="ar-sku mono" placeholder="${L('款号，如 J3D0465K', 'Style code, e.g. J3D0465K')}" value="${esc(x.sku || '')}" style="width:100%"></td>
+        <td><input class="ar-color" placeholder="${L('颜色，如 BROWN', 'Colour, e.g. BROWN')}" value="${esc(x.color || '')}" style="width:100%"></td>
+        <td><input class="ar-cf" type="number" min="0" style="width:76px"></td>
+        <td><input class="ar-ct" type="number" min="0" style="width:76px"></td>
+        <td><input class="ar-qty" type="number" min="0" placeholder="0" value="${x.qty || ''}" style="width:90px"></td>
+        <td><button class="btn-dash mini" data-v3="ardel">✕</button></td></tr>`;
+    };
+    U.openDrawer(L('新建到货预报', 'New Arrival Notice'), `
+      <div class="f2">
+        <div class="field"><span>${L('客户（集团）', 'Customer')}</span><select id="ar_cust">${['<option value="">— ' + L('不指定', 'None') + ' —</option>'].concat(U.custOpts(cs, '')).join('')}</select></div>
+        <div class="field"><span>${L('供应商（工厂）', 'Supplier')}</span><select id="ar_sup">${U.supOpts(sups, '')}</select></div>
+        <div class="field"><span>${L('柜号', 'Container No.')}</span><input id="ar_ctr" placeholder="TCLU1234567"></div>
+        <div class="field"><span>${L('封条号', 'Seal No.')}</span><input id="ar_seal" placeholder="—"></div>
+        <div class="field"><span>${L('提单号', 'B/L No.')}</span><input id="ar_bl" placeholder="—"></div>
+        <div class="field"><span>${L('预计到港 ETA', 'ETA')}</span><input id="ar_eta" type="date"></div>
+        <div class="field"><span>${L('预报箱数 CTNS', 'Expected CTNS')}</span><input id="ar_cartons" type="number" min="0" placeholder="0"></div>
+        <div class="field"><span>${L('重量 lbs', 'Weight lbs')}</span><input id="ar_weight" type="number" min="0" step="0.01" placeholder="0.00"></div>
+        <div class="field"><span>${L('体积 CBM', 'CBM')}</span><input id="ar_cbm" type="number" min="0" step="0.001" placeholder="0.000"></div>
+        <div class="field"><span>${L('板数', 'Pallets')}</span><input id="ar_pallets" type="number" min="0" placeholder="0"></div>
+        <div class="field" style="grid-column:1/-1"><span>${L('整单备注', 'Remark')}</span>
+          <textarea id="ar_rm" rows="2" placeholder="${L('字数不限', 'No length limit')}" style="width:100%"></textarea></div>
+      </div>
+      <div class="sec-t">${L('预报明细', 'Booked Lines')} <span class="mx-sub">${L('按款号 + 颜色填件数；箱号区间可不填', 'Qty by style and colour; carton range optional')}</span></div>
+      <table class="mini-tb" id="ar_rows"><thead><tr>
+        <th>${L('款号', 'Style')}</th><th>${L('颜色', 'Colour')}</th>
+        <th>${L('箱号 自', 'From')}</th><th>${L('箱号 至', 'To')}</th>
+        <th>${L('件数', 'Qty')}</th><th></th></tr></thead>
+        <tbody>${rowHtml({})}</tbody></table>
+      <button class="btn-dash mini" data-v3="aradd" style="margin-top:8px">＋ ${L('再加一行', 'ADD LINE')}</button>`,
+      `<button class="btn-ghost" data-act="closeDrawer">${L('取消', 'Cancel')}</button>
+       <button class="btn-green" data-v3="arsave">${L('保存预报', 'SAVE')}</button>`);
+  }
+
+  async function saveArrival() {
+    const rows = Array.from(document.querySelectorAll('#ar_rows tbody tr[data-row]')).map(tr => ({
+      sku: tr.querySelector('.ar-sku').value.trim(),
+      color: tr.querySelector('.ar-color').value.trim(),
+      ctn_from: Number(tr.querySelector('.ar-cf').value) || null,
+      ctn_to: Number(tr.querySelector('.ar-ct').value) || null,
+      qty: Number(tr.querySelector('.ar-qty').value) || 0,
+    })).filter(x => x.sku && x.qty > 0);
+    if (!rows.length) return toast(L('至少填一行：款号 + 件数', 'Add at least one line: style and qty'), 'err');
+    const body = {
+      customer_id: Number(gv('ar_cust')) || null, supplier_id: Number(gv('ar_sup')) || null,
+      container_no: gv('ar_ctr'), seal_no: gv('ar_seal'), bl_no: gv('ar_bl'), eta_date: gv('ar_eta'),
+      expect_cartons: nv('ar_cartons'), weight_lbs: nv('ar_weight'), cbm: nv('ar_cbm'),
+      pallets: nv('ar_pallets'), remark: gv('ar_rm'), items: rows,
+    };
+    try {
+      const r = await api('/api/wms/arrivals', { method: 'POST', body });
+      closeDrawer();
+      toast(r.msg || L('预报已建立', 'Notice created'));
+      openPage('arrival', true);
+    } catch (e) { toast(e.message || L('保存失败', 'Save failed'), 'err'); }
+  }
+
+  PAGES.arrival = () => pageArrival();
+  TITLES.arrival = '到货预报'; TITLES.arrival_en = 'Arrival Notice';
+  ACT.arnew = () => openArrival();
+  ACT.aropen = (el) => arrivalDetail(el.dataset.id);
+  ACT.aradd = () => {
+    const tb = document.querySelector('#ar_rows tbody');
+    if (!tb) return;
+    const tr = document.createElement('tr');
+    tr.setAttribute('data-row', '');
+    tr.innerHTML = `<td><input class="ar-sku mono" placeholder="${L('款号', 'Style code')}" style="width:100%"></td>
+      <td><input class="ar-color" placeholder="${L('颜色', 'Colour')}" style="width:100%"></td>
+      <td><input class="ar-cf" type="number" min="0" style="width:76px"></td>
+      <td><input class="ar-ct" type="number" min="0" style="width:76px"></td>
+      <td><input class="ar-qty" type="number" min="0" placeholder="0" style="width:90px"></td>
+      <td><button class="btn-dash mini" data-v3="ardel">✕</button></td>`;
+    tb.appendChild(tr);
+  };
+  ACT.ardel = (el) => { const tr = el.closest('tr'); if (tr) tr.remove(); };
+  ACT.arsave = () => saveArrival();
+  ACT.arcompare = async (el) => {
+    const sel = document.getElementById('ar_asn');
+    if (!sel || !sel.value) return toast(L('先选一张入库单', 'Pick an inbound order first'), 'err');
+    try {
+      const r = await api('/api/wms/arrivals/' + el.dataset.id + '/compare', { method: 'POST', body: { asn_id: Number(sel.value) } });
+      await api('/api/wms/arrivals/' + el.dataset.id + '/link', { method: 'POST', body: { asn_id: Number(sel.value) } });
+      const d = (await api('/api/wms/arrivals/' + el.dataset.id)).data || {};
+      const host = sel.closest('div');
+      const box = document.createElement('div');
+      box.innerHTML = diffHtml(r.data || {});
+      host.replaceWith(box);
+      toast(L('比对完成', 'Comparison done'));
+    } catch (e) { toast(e.message || L('比对失败', 'Compare failed'), 'err'); }
+  };
+  ACT.arvoid = async (el) => {
+    if (!confirm(L('确定作废这张预报？', 'Void this notice?'))) return;
+    try {
+      await api('/api/wms/arrivals/' + el.dataset.id + '/void', { method: 'POST', body: {} });
+      closeDrawer(); toast(L('已作废', 'Voided')); openPage('arrival', true);
+    } catch (e) { toast(e.message || L('作废失败', 'Void failed'), 'err'); }
+  };
 })();

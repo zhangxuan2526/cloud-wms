@@ -173,6 +173,37 @@ CREATE TABLE IF NOT EXISTS supplier_history (
     changed_at TEXT NOT NULL
 );
 -- 来货批次：一张供应商 Invoice = 一个批次（已定口径）。批次号人工填，默认带 Invoice 号。
+CREATE TABLE IF NOT EXISTS arrivals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    no TEXT,
+    customer_id INTEGER,
+    supplier_id INTEGER,
+    container_no TEXT,
+    seal_no TEXT,
+    bl_no TEXT,
+    eta_date TEXT,
+    expect_cartons INTEGER DEFAULT 0,
+    expect_pcs INTEGER DEFAULT 0,
+    weight_lbs REAL,
+    cbm REAL,
+    pallets INTEGER,
+    remark TEXT,
+    status TEXT DEFAULT 'booked',
+    asn_id INTEGER,
+    created_by TEXT,
+    created_at TEXT,
+    voided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS arrival_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    arrival_id INTEGER NOT NULL,
+    sku TEXT,
+    color TEXT,
+    qty INTEGER DEFAULT 0,
+    ctn_from INTEGER,
+    ctn_to INTEGER,
+    remark TEXT
+);
 CREATE TABLE IF NOT EXISTS lots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     no TEXT NOT NULL,
@@ -2256,6 +2287,51 @@ def billing_data(conn, month=""):
                        "hidden": idle}}
 
 
+
+def arrival_diff(conn, booked, asn_id, expect_cartons=0):
+    """预报 vs 实收：按「款 + 颜色」比件数，另按箱数比一次。差异行带 kind，前端标红。"""
+    recv, disp = {}, {}
+    for r in conn.execute("""SELECT p.sku, COALESCE(NULLIF(i.want_color,''), p.color) color,
+                                    COALESCE(i.received_qty, i.expected_qty, 0) qty
+                             FROM asn_items i LEFT JOIN products p ON p.id=i.product_id
+                             WHERE i.asn_id=?""", (asn_id,)).fetchall():
+        k = ((_v(r, "sku") or "").strip().upper(), (_v(r, "color") or "").strip().upper())
+        recv[k] = recv.get(k, 0) + int(_v(r, "qty") or 0)
+        disp.setdefault(k, ((_v(r, "sku") or "").strip(), (_v(r, "color") or "").strip()))
+    rows = []
+    for k in sorted(set(list(booked.keys()) + list(recv.keys()))):
+        b, r = booked.get(k, 0), recv.get(k, 0)
+        if b == r:
+            kind = "ok"
+        elif b == 0:
+            kind = "extra"      # 预报里没有、实收到了
+        elif r == 0:
+            kind = "missing"    # 预报有、一点没到
+        elif r < b:
+            kind = "short"      # 短装
+        else:
+            kind = "over"       # 多装
+        show = disp.get(k) or (k[0], k[1])
+        rows.append({"sku": show[0], "color": show[1], "booked": b, "received": r,
+                     "diff": r - b, "kind": kind})
+    asn = conn.execute("SELECT IFNULL(rc_cartons,0) cartons FROM asns WHERE id=?", (asn_id,)).fetchone()
+    actual_cartons = int((_first(asn) or 0) if asn else 0)
+    total_booked = sum(booked.values())
+    total_recv = sum(recv.values())
+    bad = [x for x in rows if x["kind"] != "ok"]
+    return {
+        "asn_id": asn_id,
+        "rows": rows,
+        "line_count": len(rows),
+        "diff_lines": len(bad),
+        "booked_pcs": total_booked,
+        "received_pcs": total_recv,
+        "booked_cartons": int(expect_cartons or 0),
+        "received_cartons": actual_cartons,
+        "cartons_diff": actual_cartons - int(expect_cartons or 0),
+    }
+
+
 def doc_no(conn, table, col, prefix, width=4):
     """下一个单号：ASN-0001 / SO-0001 / SHP-0001"""
     mx = 0
@@ -3045,6 +3121,17 @@ def _first(row):
     if isinstance(row, dict):
         return next(iter(row.values()), None)
     return row[0]
+
+
+
+def _v(row, col):
+    """按列名取值：兼容 sqlite3.Row（支持 [] 取列名）与 Postgres 的 dict 行。"""
+    if row is None:
+        return None
+    try:
+        return row[col]
+    except (KeyError, IndexError, TypeError):
+        return None
 
 
 def json_bytes(obj):
@@ -6879,6 +6966,64 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 sql += " ORDER BY IFNULL(l.arrived_date,'') DESC, l.id DESC LIMIT 500"
                 return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
 
+
+            # ---- 到货预报（AN）：客户说「有个柜在路上」，先凭客户单建预报，柜到再建入库单比对 ----
+            if path == "/api/wms/arrivals":
+                q = (qs.get("q") or [""])[0].strip()
+                st = (qs.get("status") or [""])[0].strip()
+                sql = """SELECT a.*, IFNULL(cu.name,'') customer, IFNULL(sp.name,'') supplier,
+                                IFNULL(aa.no,'') asn_no,
+                                (SELECT IFNULL(SUM(ai.qty),0) FROM arrival_items ai WHERE ai.arrival_id=a.id) items_pcs,
+                                (SELECT COUNT(*) FROM arrival_items ai WHERE ai.arrival_id=a.id) line_count
+                         FROM arrivals a
+                         LEFT JOIN customers cu ON cu.id=a.customer_id
+                         LEFT JOIN suppliers sp ON sp.id=a.supplier_id
+                         LEFT JOIN asns aa ON aa.id=a.asn_id
+                         WHERE COALESCE(a.voided_at,'')=''"""
+                args = []
+                if q:
+                    sql += (" AND (a.no LIKE ? OR IFNULL(a.container_no,'') LIKE ?"
+                            " OR IFNULL(sp.name,'') LIKE ? OR IFNULL(cu.name,'') LIKE ?)")
+                    args = ["%%%s%%" % q] * 4
+                if st:
+                    sql += " AND COALESCE(a.status,'booked')=?"
+                    args.append(st)
+                sql += " ORDER BY a.id DESC LIMIT 500"
+                return self.send_json({"ok": True, "data": [dict(r) for r in conn.execute(sql, args)]}) or True
+
+            if path.startswith("/api/wms/arrivals/"):
+                tail = path[len("/api/wms/arrivals/"):].strip("/")
+                if tail.isdigit():
+                    aid = int(tail)
+                    a = conn.execute("""SELECT a.*, IFNULL(cu.name,'') customer, IFNULL(sp.name,'') supplier,
+                                               IFNULL(aa.no,'') asn_no
+                                        FROM arrivals a
+                                        LEFT JOIN customers cu ON cu.id=a.customer_id
+                                        LEFT JOIN suppliers sp ON sp.id=a.supplier_id
+                                        LEFT JOIN asns aa ON aa.id=a.asn_id
+                                        WHERE a.id=?""", (aid,)).fetchone()
+                    if not a:
+                        return self.send_error(404, "Not Found")
+                    items = [dict(r) for r in conn.execute(
+                        "SELECT * FROM arrival_items WHERE arrival_id=? ORDER BY id", (aid,))]
+                    booked = {}
+                    for it in items:
+                        k = ((it.get("sku") or "").strip().upper(), (it.get("color") or "").strip().upper())
+                        booked[k] = booked.get(k, 0) + int(it.get("qty") or 0)
+                    asn_id = _v(a, "asn_id") or 0
+                    diff = None
+                    if not asn_id and _v(a, "container_no"):
+                        hit = conn.execute("""SELECT id FROM asns WHERE UPPER(IFNULL(container_no,''))=UPPER(?)
+                                              AND COALESCE(voided_at,'')='' ORDER BY id DESC LIMIT 1""",
+                                           (_v(a, "container_no"),)).fetchone()
+                        asn_id = _first(hit) or 0
+                    if asn_id:
+                        diff = arrival_diff(conn, booked, asn_id, int(_v(a, "expect_cartons") or 0))
+                    d = dict(a)
+                    d["items"] = items
+                    d["diff"] = diff
+                    return self.send_json({"ok": True, "data": d}) or True
+
             # ---- 按柜号查货：客户报柜号 → 这个柜在哪 → 柜里有哪些款 ----
             if path == "/api/wms/containers" and (qs.get("nos") or [""])[0].strip():
                 nos = split_containers((qs.get("nos") or [""])[0])
@@ -7603,6 +7748,86 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                 return self.send_json({"ok": True, "data": _import_preview(conn, text, cid, mapping)}) or True
             finally:
                 conn.close()
+
+        # ------------------------------------------------ 到货预报（AN）
+        if path == "/api/wms/arrivals":
+            items = [x for x in (body.get("items") or []) if (str(x.get("sku") or "").strip() and int(x.get("qty") or 0) > 0)]
+            if not items:
+                raise BizError("asn_empty")
+            conn = db()
+            try:
+                conn.execute("BEGIN")
+                no = doc_no(conn, "arrivals", "no", "AN-", 4)
+                cur = conn.execute("""INSERT INTO arrivals(no,customer_id,supplier_id,container_no,seal_no,bl_no,
+                                        eta_date,expect_cartons,expect_pcs,weight_lbs,cbm,pallets,remark,
+                                        status,created_by,created_at)
+                                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                   (no, body.get("customer_id") or None, body.get("supplier_id") or None,
+                                    (body.get("container_no") or "").strip(), (body.get("seal_no") or "").strip(),
+                                    (body.get("bl_no") or "").strip(), (body.get("eta_date") or "").strip(),
+                                    int(body.get("expect_cartons") or 0), int(body.get("expect_pcs") or 0),
+                                    float(body.get("weight_lbs") or 0) or None,
+                                    float(body.get("cbm") or 0) or None,
+                                    int(body.get("pallets") or 0) or None,
+                                    body.get("remark") or "", "booked", user["username"], now()))
+                rid = cur.lastrowid
+                total = 0
+                for it in items:
+                    q = int(it.get("qty") or 0)
+                    total += q
+                    conn.execute("""INSERT INTO arrival_items(arrival_id,sku,color,qty,ctn_from,ctn_to,remark)
+                                    VALUES(?,?,?,?,?,?,?)""",
+                                 (rid, (it.get("sku") or "").strip(), (it.get("color") or "").strip(), q,
+                                  int(it.get("ctn_from") or 0) or None, int(it.get("ctn_to") or 0) or None,
+                                  it.get("remark") or ""))
+                if not int(body.get("expect_pcs") or 0):
+                    conn.execute("UPDATE arrivals SET expect_pcs=? WHERE id=?", (total, rid))
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
+            return self.send_json({"ok": True, "data": {"id": rid, "no": no},
+                                   "msg": "到货预报 %s 已建立" % no}) or True
+
+        if path.startswith("/api/wms/arrivals/"):
+            tail = path[len("/api/wms/arrivals/"):].strip("/")
+            parts = tail.split("/")
+            if parts and parts[0].isdigit():
+                aid = int(parts[0])
+                act = parts[1] if len(parts) > 1 else ""
+                conn = db()
+                try:
+                    a = conn.execute("SELECT * FROM arrivals WHERE id=?", (aid,)).fetchone()
+                    if not a:
+                        return self.send_error(404, "Not Found")
+                    if act == "void":
+                        conn.execute("UPDATE arrivals SET voided_at=?, status='void' WHERE id=?", (now(), aid))
+                        return self.send_json({"ok": True, "msg": "预报单已作废"}) or True
+                    if act == "link":
+                        asn_id = int(body.get("asn_id") or 0)
+                        conn.execute("UPDATE arrivals SET asn_id=?, status='arrived' WHERE id=?",
+                                     (asn_id or None, aid))
+                        return self.send_json({"ok": True, "msg": "已关联入库单"}) or True
+                    if act == "compare":
+                        items = [dict(r) for r in conn.execute(
+                            "SELECT * FROM arrival_items WHERE arrival_id=?", (aid,))]
+                        booked = {}
+                        for it in items:
+                            k = ((it.get("sku") or "").strip().upper(), (it.get("color") or "").strip().upper())
+                            booked[k] = booked.get(k, 0) + int(it.get("qty") or 0)
+                        asn_id = int(body.get("asn_id") or (_v(a, "asn_id") or 0) or 0)
+                        if not asn_id:
+                            return self.send_json({"ok": False, "error": "请先选择要比对的入库单"}) or True
+                        return self.send_json({"ok": True,
+                                               "data": arrival_diff(conn, booked, asn_id,
+                                                                    int(_v(a, "expect_cartons") or 0))}) or True
+                finally:
+                    conn.close()
 
         # ------------------------------------------------ 入库单：建单即入库
         if path == "/api/wms/asns":
