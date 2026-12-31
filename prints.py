@@ -294,11 +294,11 @@ def packing_list(order, boxes, totals, title="装箱单"):
         ("柜号 / Container", order.get("container_no")),
         ("提单号 / B/L", order.get("bol_no")), ("总箱数 / Cartons", totals.get("boxes")),
         ("总件数 / Total pcs", totals.get("qty")),
-        ("净重 / N.W.(lbs)", "%.2f" % (float(totals.get("nw") or 0) * 2.2046226218)),
+        ("重量 / Weight (lbs)", "%.2f" % (float(totals.get("nw") or 0) * 2.2046226218)),
     ]))
     body.append('<table class="pl"><thead><tr><th>箱号 Carton</th><th class="sku">SKU</th><th>中文品名</th>'
-                '<th>申报品名 Description</th><th class="va">颜色/尺码</th><th class="num">数量 Pcs</th>'
-                '<th class="num">净重 N.W.(lbs)</th><th class="num">体积 CBM</th>'
+                '<th>申报品名 Description</th><th class="va">颜色</th><th class="num">数量 Pcs</th>'
+                '<th class="num">重量 Weight (lbs)</th><th class="num">体积 CBM</th>'
                 '<th>原产地 Origin</th><th>HS Code</th></tr></thead><tbody>')
     for b in boxes:
         body.append('<tr><td class="box">%s</td><td class="sku">%s</td><td>%s</td><td>%s</td><td class="va">%s</td>'
@@ -312,7 +312,7 @@ def packing_list(order, boxes, totals, title="装箱单"):
                 '<td class="num">%.2f</td><td class="num">%.3f</td><td colspan="2"></td></tr></tfoot></table>' % (
                     totals.get("qty", 0), float(totals.get("nw") or 0), float(totals.get("cbm") or 0)))
     body.append('<div class="note">箱号规则：优先按「外箱清单」的箱规拆箱；没有箱规资料的 SKU 按每行一箱展示，'
-                '实际装箱后请在系统里补外箱条码。净重/体积按商品主数据的单件值累加。</div>')
+                '实际装箱后请在系统里补外箱条码。重量与体积按商品主数据的单件值累加。</div>')
     body.append('<div class="sign"><div>制单 Prepared by</div><div>复核 Checked by</div>'
                 '<div>日期 Date</div></div>')
     body.append("</div>")
@@ -535,7 +535,7 @@ def putaway_sheet(a, items, title="上架单"):
                                                     float(a.get("rc_w") or 0),
                                                     float(a.get("rc_h") or 0)))
          if (a.get("rc_l") and a.get("rc_w") and a.get("rc_h")) else None),
-        ("毛重 / Gross wt", ("%g lbs" % float(a["rc_gw_lbs"])) if a.get("rc_gw_lbs") else None),
+        ("重量 / Weight", ("%g lbs" % float(a["rc_gw_lbs"])) if a.get("rc_gw_lbs") else None),
         ("体积 / Volume", ("%.3f CBM" % float(a["rc_cbm"])) if a.get("rc_cbm") else None),
         # 打板结论：现场实际板数优先，没填就显示按箱规推算的建议值
         ("实际板数 / Pallets", a.get("rc_pallets") or a.get("pallet_count") or None),

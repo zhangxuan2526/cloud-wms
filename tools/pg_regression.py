@@ -16,7 +16,7 @@ from playwright.async_api import async_playwright
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8022/").rstrip("/") + "/"
 
 # 24 个业务页 + home + ship 发运单
-PAGES = ["home", "asn", "order", "invq", "invlot", "ctr", "ship", "settle", "item", "cust",
+PAGES = ["home", "asn", "order", "invq", "invlot", "ctr", "ship", "item", "cust",
          "client", "sup", "move", "export", "guide", "vas", "qc", "defect", "stocktake",
          "invlog", "recycle", "lot", "audit", "users"]
 

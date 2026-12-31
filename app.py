@@ -2729,11 +2729,6 @@ EXPORT_HEADERS = {
            "Inspection", "AQL sample", "Disposition", "Date"],
     "defect": ["SKU", "Item", "Qty", "Defect", "Source", "Status", "Received"],
     "variance": ["Stocktake", "SKU", "Item", "Lot", "System", "Counted", "Variance", "Reason", "Counted at"],
-    "billing": ["Batch", "Customer", "Arrived", "Cleared", "Days held", "Received pcs",
-                "Remaining pcs", "Charge USD", "State", "Note"],
-    "settlement": ["Customer", "SKUs", "Closing units", "Closing CBM", "Closing N.W.(lbs)",
-                   "Avg units/day", "Snapshot days", "Inbound units", "Inbound docs",
-                   "Outbound units", "Outbound docs", "Adjust events"],
     "inventory": ["SKU", "Item", "Lot", "Container No.", "Cartons (24 pcs/ctn)", "Qty"],
     "movements": ["Time", "Type", "SKU", "Qty", "Lot", "Reference"],
     "import_errors": ["Excel row", "Reason", "Raw text", "SKU", "Item", "Color", "Size", "Qty", "Candidates"],
@@ -2806,18 +2801,6 @@ def _export_dataset(conn, p):
                                JOIN products p ON p.id=i.product_id
                                WHERE i.take_id=? AND i.counted_qty IS NOT NULL
                                ORDER BY ABS(IFNULL(i.diff,0)) DESC""", (tid,)).fetchall()
-    elif kind == "billing":
-        d = billing_data(conn, (p.get("month") or "").strip())
-        rows = [[r["no"], r["customer"], r["arrived"] or "", r["charge_closed_at"] or "",
-                 r["days"] if r["days"] is not None else "", r["received"], r["remaining"],
-                 "%.2f" % r["charge_usd"],
-                 "Billed" if r["billable"] else ("In storage" if r["state"] == "earning" else "Other month"),
-                 r.get("charge_note") or ""] for r in d["rows"]]
-    elif kind == "settlement":
-        d = settlement_data(conn, (p.get("month") or "").strip())
-        rows = [[r["customer"], r["skus"], r["closing_qty"], "%.3f" % r["closing_cbm"],
-                 "%.2f" % (float(r["closing_nw"] or 0) * 2.2046226218), r["avg_qty"], r["snap_days"],
-                 r["in_qty"], r["in_docs"], r["out_qty"], r["out_docs"], r["adj_docs"]] for r in d["rows"]]
     elif kind == "inventory":
         w, _p = ["st.qty>0"], []
         if f_loc:
@@ -2972,10 +2955,7 @@ def _export_worker(eid):
             kind, "summary" if view == "summary" else "detail", flt_txt, len(rows),
             e["created_by"], now(), BIZ_TZ_NAME)
         stamp = (datetime.now(BIZ_TZ) if BIZ_TZ else datetime.now()).strftime("%Y%m%d_%H%M%S%f")[:-3]
-        if kind in ("settlement", "billing"):
-            base = "%s_%s_%s" % (kind, (params.get("month") or now()[:7]), stamp)
-        else:
-            base = "%s_%s" % (kind, stamp)
+        base = "%s_%s" % (kind, stamp)
         fpath = os.path.join(EXPORT_DIR, base + "." + ("xlsx" if fmt == "xlsx" else "csv"))
         try:
             os.makedirs(EXPORT_DIR, exist_ok=True)
@@ -3318,7 +3298,7 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         for loc, take in self._loc_plan(conn, it["pid"], need):
                             lines.append({"location": loc, "sku": it["sku"], "name": it["name"],
-                                          "va": " / ".join([x for x in [it["color"], it["size"]] if x]),
+                                          "va": it["color"] or "",
                                           "qty": take, "order_no": o["no"]})
                 info = {"no": b["no"], "carrier": b["carrier"], "customer": cust["name"] if cust else "",
                         "orders": len(orders), "printed_at": now()}
@@ -3529,7 +3509,7 @@ class Handler(BaseHTTPRequestHandler):
                         cb = float(it["cbm"] or 0) * take
                         tq += take; tn += nw; tc += cb
                         boxes.append({"no": "C%02d" % idx, "sku": it["sku"], "name": it["name"],
-                                      "declared": it["declared_name"], "va": " / ".join([x for x in [it["color"], it["size"]] if x]),
+                                      "declared": it["declared_name"], "va": it["color"] or "",
                                       "qty": take, "nw": nw, "cbm": cb,
                                       "origin": it["origin_country"], "hs": it["hs_code"]})
                         left -= take
@@ -3557,7 +3537,7 @@ class Handler(BaseHTTPRequestHandler):
                                          FROM asn_items ai JOIN products p ON p.id=ai.product_id
                                          WHERE ai.asn_id=? ORDER BY ai.id""", (a["id"],)).fetchall():
                     items.append({"sku": r["sku"], "name": r["name"],
-                                  "va": " / ".join([x for x in [_v(r, "color"), _v(r, "size")] if x]),
+                                  "va": _v(r, "color") or "",
                                   "expected": r["expected_qty"], "received": r["received_qty"],
                                   "qr_url": "/qr/%s.png" % quote(r["sku"])})
                 info = dict(a)
@@ -4490,11 +4470,10 @@ class Handler(BaseHTTPRequestHandler):
                         "datecol": "o.created_at",
                     },
                     "style_detail": {
-                        "columns": ["SKU", "STYLE_NAME", "COLOR", "SIZE", "ORDERED_QTY",
+                        "columns": ["SKU", "STYLE_NAME", "COLOR", "ORDERED_QTY",
                                     "ALLOCATED_QTY", "PICKED_QTY", "SHIPPED_QTY", "REMAINING_QTY", "SHORT_QTY"],
                         "sql": """SELECT p.sku, MAX(p.name) AS style_name,
                                          COALESCE(NULLIF(oi.want_color,''), p.color) AS color,
-                                         COALESCE(NULLIF(oi.want_size,''), p.size) AS size,
                                          COALESCE(SUM(oi.qty),0) AS ordered_qty,
                                          COALESCE(SUM(oi.allocated_qty),0) AS allocated_qty,
                                          COALESCE(SUM(oi.picked_qty),0) AS picked_qty,
@@ -4506,11 +4485,9 @@ class Handler(BaseHTTPRequestHandler):
                                   LEFT JOIN products p ON p.id=oi.product_id
                                   WHERE COALESCE(o.voided_at,'')='' {d}
                                   GROUP BY p.sku,
-                                           COALESCE(NULLIF(oi.want_color,''), p.color),
-                                           COALESCE(NULLIF(oi.want_size,''), p.size)
+                                           COALESCE(NULLIF(oi.want_color,''), p.color)
                                   ORDER BY p.sku,
-                                           COALESCE(NULLIF(oi.want_color,''), p.color),
-                                           COALESCE(NULLIF(oi.want_size,''), p.size) LIMIT 5000""",
+                                           COALESCE(NULLIF(oi.want_color,''), p.color) LIMIT 5000""",
                         "datecol": "o.created_at",
                     },
                     "box_detail": {
@@ -4550,10 +4527,10 @@ class Handler(BaseHTTPRequestHandler):
                     },
                     "shipment_detail": {
                         "columns": ["SHIPMENT_NO", "ORDER_NO", "PO_NO", "PT_NO", "CONTAINER_NO",
-                                    "SKU", "STYLE_NAME", "COLOR", "SIZE", "SHIPPED_QTY",
+                                    "SKU", "STYLE_NAME", "COLOR", "SHIPPED_QTY",
                                     "LOT_ID", "SUPPLIER", "CARTON_ID", "LOCATION"],
                         "sql": """SELECT sh.no AS shipment_no, o.no AS order_no, si.po_no, si.pt_no,
-                                         si.container_no, p.sku, p.name AS style_name, si.color, si.size,
+                                         si.container_no, p.sku, p.name AS style_name, si.color,
                                          si.shipped_qty, si.lot_id, si.supplier, si.carton_id, si.location
                                   FROM shipment_items si
                                   JOIN shipments sh ON sh.id=si.shipment_id
@@ -4565,10 +4542,10 @@ class Handler(BaseHTTPRequestHandler):
                     },
                     "inventory_lot": {
                         "columns": ["LOT_NO", "SUPPLIER", "ASN_NO", "SUPPLIER_BOX_NO", "BARCODE",
-                                    "SKU", "STYLE_NAME", "COLOR", "SIZE", "LOCATION",
+                                    "SKU", "STYLE_NAME", "COLOR", "LOCATION",
                                     "ON_HAND", "ALLOCATED", "PICKED", "AVAILABLE"],
                         "sql": """SELECT l.no AS lot_no, c.supplier, a.no AS asn_no, c.supplier_box_no,
-                                         c.barcode, p.sku, p.name AS style_name, ci.color, ci.size, ci.location,
+                                         c.barcode, p.sku, p.name AS style_name, ci.color, ci.location,
                                          (ci.original_qty-COALESCE(ci.shipped_qty,0)) AS on_hand,
                                          (COALESCE(ci.reserved_qty,0)+COALESCE(ci.picked_qty,0)) AS allocated,
                                          COALESCE(ci.picked_qty,0) AS picked,
@@ -6476,15 +6453,11 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                        (today + "%",)),
                     "earning_batches": g("""SELECT COUNT(*) FROM asns WHERE IFNULL(voided_at,'')=''
                                              AND IFNULL(charge_closed_at,'')=''"""),
-                    "earning_usd": g("""SELECT IFNULL(SUM(charge_usd),0) FROM asns WHERE IFNULL(voided_at,'')=''
-                                          AND IFNULL(charge_closed_at,'')=''"""),
                     "to_ship_orders": g("SELECT COUNT(*) FROM orders WHERE status IN ('created','partial')"),
                     "pending_diff": g("""SELECT COUNT(*) FROM asn_items i JOIN asns a ON a.id=i.asn_id
                                            WHERE IFNULL(a.voided_at,'')='' AND IFNULL(i.line_status,'ok')='pending'"""),
                     "diff_lines": g("""SELECT COUNT(*) FROM asn_items i JOIN asns a ON a.id=i.asn_id
                                          WHERE IFNULL(a.voided_at,'')='' AND IFNULL(i.diff_type,'') NOT IN ('','none')"""),
-                    "open_charge_usd": g("""SELECT IFNULL(SUM(charge_usd),0) FROM asns WHERE IFNULL(voided_at,'')=''
-                                              AND IFNULL(charge_closed_at,'')=''"""),
                     "today_in": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='inbound' AND substr(created_at,1,10)=?",
                                   (today,)),
                     "today_out": g("SELECT IFNULL(SUM(qty),0) FROM movements WHERE type='outbound' AND substr(created_at,1,10)=?",
@@ -7184,11 +7157,6 @@ border-radius:9px;font-size:14px;font-weight:600}}</style></head><body><div clas
                                        LEFT JOIN customers c ON c.id=r.customer_id
                                        ORDER BY r.id DESC""").fetchall()
                 return self.send_json({"ok": True, "data": [dict(r) for r in rows]}) or True
-
-            if path == "/api/wms/settlement":
-                month = (qs.get("month") or [""])[0].strip()
-                return self.send_json({"ok": True, "data": settlement_data(conn, month),
-                                       "billing": billing_data(conn, month)}) or True
 
             if path == "/api/wms/exports":
                 rows = conn.execute("""SELECT id, kind, filename, rows, status, created_by, created_at, filters,
