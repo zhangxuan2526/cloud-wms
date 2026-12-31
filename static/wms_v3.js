@@ -160,7 +160,7 @@
       });
       const v2 = find(c);
       const rowAv = v2 ? Number(v2.total_qty || 0) : 0;
-      h += '<td class="mx-tot" data-rowtot="' + esc(c) + '" data-avail="' + rowAv + '">0<div class="mx-oh" data-rowsub>' + (mode === 'out' ? '可发 ' + num(rowAv) : '') + '</div></td></tr>';
+      h += '<td class="mx-tot" data-rowtot="' + esc(c) + '" data-avail="' + rowAv + '"><div class="mx-totv" data-rowtotv>0</div><div class="mx-oh" data-rowsub>' + (mode === 'out' ? '发 ' + num(rowAv) : '') + '</div></td></tr>';
     });
     h += '</tbody></table></div></div>';
     return h;
@@ -178,7 +178,8 @@
       const sub = td.querySelector('[data-rowsub]');
       const rowAvail = Number(td.dataset.avail || 0);
       const shortRow = mode === 'out' ? Math.max(0, t - rowAvail) : 0;
-      if (td.childNodes[0]) td.childNodes[0].nodeValue = (t ? num(t) : '0');
+      const tv = td.querySelector('[data-rowtotv]');
+      if (tv) tv.textContent = (t ? num(t) : '0');
       if (sub) sub.innerHTML = mode === 'out'
         ? '可发 ' + num(rowAvail) + (shortRow ? ' · <b style="color:#dc2626">缺 ' + num(shortRow) + '</b>' : '') : '';
     };
@@ -718,7 +719,7 @@
           <td><select class="li-ls" data-i="${i}">${Object.entries(LINE_IN).map(([k, v]) =>
             `<option value="${k}" ${r.line_status === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></td>`;
       }
-      h += `<td><textarea class="li-rm" data-i="${i}" rows="1" placeholder="备注（字数不限）" style="width:100%">${esc(r.remark || '')}</textarea></td>
+      h += `<td><textarea class="li-rm" data-i="${i}" rows="2" placeholder="备注（字数不限）">${esc(r.remark || '')}</textarea></td>
         <td><button class="xmini" data-v3="del" data-i="${i}">✕</button></td></tr>`;
     });
     h += `</tbody><tfoot><tr><td colspan="3">合计 ${rows.length} 行</td><td class="num">${num(tq)}</td>
@@ -962,7 +963,7 @@
       <div id="v3_boxes"></div>
       <div class="mx-sub" id="v3_box_sum"></div>` : ''}
       <div class="note-row"><span>整单备注 <i class="u no-i18n">Remarks</i></span>
-        <textarea id="v3_rm" rows="2" placeholder="例：缺箱 2 件，待下批补发；外箱受潮，已拍照存档（字数不限）">${esc(sel('v3_rm', ''))}</textarea></div>`,
+        <textarea id="v3_rm" rows="3" placeholder="例：缺箱 2 件，待下批补发；外箱受潮，已拍照存档（字数不限）">${esc(sel('v3_rm', ''))}</textarea></div>`,
       `<button class="btn-ghost" data-act="closeDrawer">取消</button>
        <button class="btn-green" data-v3="submit">${mode === 'in' ? '建单并入库' : '建出库单'}</button>`);
     paintMatrix(mode);
@@ -3617,7 +3618,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     mxclear: () => {
       $$v('#v3mx .mx-in').forEach(i => { i.value = ''; i.style.borderColor = ''; i.style.background = ''; });
       $$v('#v3mx td[data-rowtot]').forEach(t => {
-        if (t.childNodes[0]) t.childNodes[0].nodeValue = '0';
+        const tv = t.querySelector('[data-rowtotv]');
+        if (tv) tv.textContent = '0';
       });
       if (V3.b) { V3.b.rows = []; U.paintLines(); U.paintAdded(); U.mxSum(); }
     },
@@ -4166,7 +4168,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <div class="field"><span>${L('体积 CBM', 'CBM')}</span><input id="ar_cbm" type="number" min="0" step="0.001" placeholder="0.000"></div>
         <div class="field"><span>${L('板数', 'Pallets')}</span><input id="ar_pallets" type="number" min="0" placeholder="0"></div>
         <div class="field" style="grid-column:1/-1"><span>${L('整单备注', 'Remark')}</span>
-          <textarea id="ar_rm" rows="2" placeholder="${L('字数不限', 'No length limit')}" style="width:100%"></textarea></div>
+          <textarea id="ar_rm" rows="3" placeholder="${L('字数不限', 'No length limit')}"></textarea></div>
       </div>
       <div class="sec-t">${L('预报明细', 'Booked Lines')} <span class="mx-sub">${L('按款号 + 颜色填件数；箱号区间可不填', 'Qty by style and colour; carton range optional')}</span></div>
       <table class="mini-tb" id="ar_rows"><thead><tr>

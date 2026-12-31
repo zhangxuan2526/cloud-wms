@@ -380,16 +380,23 @@ table.mx{border-collapse:separate;border-spacing:0;font-size:12px;min-width:100%
 table.mx th,table.mx td{border-bottom:1px solid #eef2f7;border-right:1px solid #eef2f7;padding:3px;text-align:center}
 table.mx thead th{background:#f8fafc;font-weight:600;color:#334155;padding:7px 4px;position:sticky;top:0;z-index:2}
 table.mx .mx-corner{text-align:left;padding-left:10px;min-width:104px;position:sticky;left:0;z-index:3;background:#f8fafc}
-table.mx .mx-color{text-align:left;padding:0 10px;font-weight:600;color:#1e293b;background:#fcfdff;
+table.mx .mx-color{text-align:left;padding:4px 10px;vertical-align:middle;font-weight:600;color:#1e293b;background:#fcfdff;
   position:sticky;left:0;z-index:1;white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis}
-table.mx .mx-in{width:100%;min-width:56px;height:29px;border:1px solid transparent;border-radius:5px;
-  text-align:center;font-size:12.5px;background:transparent}
+table.mx td.mx-cell{padding:4px 6px;vertical-align:top}
+table.mx .mx-in{display:block;width:100%;min-width:56px;height:30px;line-height:28px;margin:0 auto;
+  border:1px solid transparent;border-radius:5px;text-align:center;font-size:12.5px;background:transparent;
+  font-variant-numeric:tabular-nums;appearance:textfield;-moz-appearance:textfield}
+/* 去掉数字框的上下小箭头：它挤在右边让数字看着不居中；键盘 ↑↓ 仍然能改数量 */
+table.mx .mx-in::-webkit-outer-spin-button,table.mx .mx-in::-webkit-inner-spin-button{
+  -webkit-appearance:none;appearance:none;margin:0}
+/* 行合计的数字与输入框同高同基线，三列才对得齐 */
+table.mx .mx-totv{height:30px;line-height:30px;font-weight:600;font-variant-numeric:tabular-nums}
 table.mx .mx-in:hover{background:#f8fafc}
 table.mx .mx-in:focus{outline:none;background:#fff;border-color:#6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.15)}
 table.mx .mx-oh{font-size:9.5px;color:#b6c0ce;line-height:1.25;padding:0 2px 3px;
   white-space:normal;word-break:break-word;max-width:104px;margin:0 auto}
 table.mx .mx-na{color:#dfe5ee}
-table.mx .mx-tot{background:#f8fafc;font-weight:600;color:#334155;padding:0 8px;white-space:nowrap}
+table.mx .mx-tot{background:#f8fafc;font-weight:600;color:#334155;padding:4px 8px;white-space:nowrap;vertical-align:top}
 .mx-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px;font-size:11.5px;color:#94a3b8}
 .mx-title{font-size:12.5px;font-weight:600;color:#0f172a;margin:9px 0 8px}
 .pick-row{display:flex;align-items:center;gap:8px;margin-bottom:10px}
@@ -442,10 +449,18 @@ table.mx .mx-in:focus{background:#fff}
 .sec-t + .tablewrap{min-height:0;margin-bottom:2px}
 
 /* 入库/出库表单：矩阵下方的整单备注行 */
-.note-row{display:flex;align-items:center;gap:10px;margin:12px 0 2px}
-.note-row>span{min-width:66px;font-size:12.5px;color:#64748b}
+.note-row{display:flex;align-items:flex-start;gap:10px;margin:12px 0 2px}
+.note-row>span{min-width:66px;padding-top:9px;font-size:12.5px;color:#64748b}
 .note-row>input{flex:1;height:34px;border:1px solid #d7dbe7;border-radius:8px;padding:0 10px;font-size:13px;background:#fff}
 .note-row>input:focus{outline:none;border-color:#6d5bd0;box-shadow:0 0 0 3px rgba(109,91,208,.12)}
+/* 备注：撑满整行、默认三行高、可上下拖拽拉大；原来只按 cols=20 渲染，字都看不全 */
+.note-row>textarea{flex:1;min-width:0;min-height:84px;line-height:1.6;border:1px solid #d7dbe7;
+  border-radius:8px;padding:8px 10px;font-size:13px;background:#fff;resize:vertical}
+.note-row>textarea:focus{outline:none;border-color:#6d5bd0;box-shadow:0 0 0 3px rgba(109,91,208,.12)}
+/* 明细行内备注：两行高，也能拖大了写 */
+table.lines textarea.li-rm{display:block;width:100%;min-width:150px;min-height:52px;line-height:1.5;
+  border:1px solid #e2e8f0;border-radius:6px;padding:5px 8px;font-size:12px;background:#fff;resize:vertical}
+table.lines textarea.li-rm:focus{outline:none;border-color:#6d5bd0;box-shadow:0 0 0 2px rgba(109,91,208,.12)}
 
 /* 客户下拉 + 就地新建按钮 */
 .pick-inline{display:flex;gap:6px;align-items:center}
