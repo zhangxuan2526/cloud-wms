@@ -689,14 +689,14 @@
     const st = V3.b;
     const rows = st.rows;
     if (!rows.length) {
-      box.innerHTML = '<div class="mx-hint">尚未添加明细：在矩阵里填数量，或导入客户 Excel 自动填矩阵。</div>';
+      box.innerHTML = '<div class="mx-hint">尚未添加明细：在上方矩阵里按颜色填件数。</div>';
       paintAdded();
       return;
     }
     const mode = st.mode;
     let tq = 0;
     rows.forEach(r => { tq += Number(r.qty) || 0; });
-    let h = `<table class="lines"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th>
+    let h = `<table class="lines"><thead><tr><th>SKU</th><th>品名</th><th>颜色</th>
       <th class="num">数量</th>`;
     if (mode === 'out') h += `<th class="num">在库</th>`;
     if (mode === 'in') h += `<th>差异</th><th>库位</th><th>处理</th>`;
@@ -892,7 +892,7 @@
           ${mode === 'in' ? nsLocField : ''}
         </div>
         <div class="ns-foot"><button class="btn-green mini" data-v3="savespu">保存并载入</button>
-          <span class="mx-sub">保存后即生成颜色 × 尺码矩阵；款号已存在时只追加新的颜色/尺码，已填数量保留</span></div>
+          <span class="mx-sub">保存后即按「款号 + 颜色」生成 SKU；款号已存在时只追加新颜色，已填数量保留</span></div>
       </div>
       ${mode === 'in' ? `<div class="note-line">${locField}</div>` : ''}
       <div class="sec-t">② 数量明细 <i class="u no-i18n">Qty by color</i> <span class="mx-sub">填写数量的格子计入本单明细</span></div>
@@ -1182,10 +1182,11 @@
       <div class="onboard-t">第一次用：四步跑通一票货
         <button class="btn-ghost mini" data-v3="onboarddone" style="float:right">知道了</button></div>
       <ol>
-        <li><b>建客户与款号</b>：主数据 → 客户 / 商品，款号按「款 × 颜色 × 尺码」一次建成矩阵。</li>
-        <li><b>货到建入库单</b>：入库 → 入库单 → 新建入库单，按实收数量填矩阵，提交即入账。</li>
-        <li><b>客户下单建出库单</b>：出库 → 出库单 → 新建出库单，客户 Excel 直接「导入客户 Excel」上传，系统自动填进数量矩阵。</li>
-        <li><b>发运并结算</b>：出库单行尾「发运」登记柜号，确认后扣库存；批次出清后在结算核对仓储费。</li>
+        <li><b>建客户与款号</b>：主数据 → 客户 / 商品，按「款号 + 颜色」建档，一个颜色一个 SKU。</li>
+        <li><b>柜在途先建预报</b>：入库 → 到货预报 → 新建预报，填柜号、箱数与各款颜色件数。</li>
+        <li><b>柜到建入库单</b>：入库 → 入库单 → 新建入库单，按实收数量填矩阵，提交即入账；再回预报单点「比对」看差异。</li>
+        <li><b>客户下单建出库单</b>：出库 → 出库单 → 新建出库单，先搜柜号 → 选款号 → 按弹出的颜色填件数。</li>
+        <li><b>发运</b>：发运单一次装车可带多张出库单，确认后按实发扣库存并留发货日期。</li>
       </ol>
       <div class="onboard-n">「待客户确认」「已拒收」的差异行只登记数量，不进可用库存；客户确认后在入库单点「放行」。</div>
     </div>`;
@@ -1279,7 +1280,7 @@
       <span>停留 ${a.charge_closed_at ? '结束' : days + ' 天'}</span></div>`;
     h += timeline;
     if (its.length) {
-      h += `<table class="lines"><thead><tr><th>SKU</th><th>颜色 / 尺码</th><th class="num">应收</th>
+      h += `<table class="lines"><thead><tr><th>SKU</th><th>颜色</th><th class="num">应收</th>
         <th class="num">实收</th><th class="num">已发</th><th class="num">余量</th><th>差异</th><th>库位</th>
         <th>处理</th><th>备注</th><th></th></tr></thead><tbody>`;
       its.forEach(i => {
@@ -1425,7 +1426,7 @@
         `<div><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('') + '</div>';
     }
     if (its.length) {
-      h += `<table class="lines"><thead><tr><th>SKU / 客户原文</th><th>品名</th><th>颜色 / 尺码</th>
+      h += `<table class="lines"><thead><tr><th>SKU / 客户原文</th><th>品名</th><th>颜色</th>
         <th class="num">订购</th><th class="num">已发</th><th class="num">未发</th><th class="num">在库</th><th>库位 / 箱号</th>
         <th>状态</th><th class="num">已收</th><th>备注</th><th></th></tr></thead><tbody>`;
       its.forEach(i => {
@@ -2072,7 +2073,7 @@
       ${cell('原产国', d.origin_country)}${cell('入库单', d.asn_no)}${cell('当前在库', num(d.in_stock))}
     </div>`;
     h += `<div class="sec-t">在库分布 <span class="mx-sub">同款可跨库位、跨批次存放，此处仅列本批次</span></div>`;
-    h += (d.stock || []).length ? `<table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th><th>库位</th><th class="r">件数</th></tr></thead><tbody>
+    h += (d.stock || []).length ? `<table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色</th><th>库位</th><th class="r">件数</th></tr></thead><tbody>
       ${d.stock.map(x => `<tr><td class="mono">${esc(x.sku)}</td><td>${esc(x.name || '')}</td>
         <td>${esc([x.color, x.size].filter(Boolean).join(' / '))}</td><td>${esc(x.location)}</td>
         <td class="r">${num(x.qty)}</td></tr>`).join('')}</tbody></table>`
@@ -2191,7 +2192,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
 
     h += `<div class="hdoc">
       ${h3('Overview', 'Product')}
-      <p class="hd-lede">Cloud WMS runs receiving, putaway, outbound, shipping and storage billing for apparel transload warehouses. Every document from container receipt through final clearance is entered or imported here, and stock updates with it, so no parallel spreadsheet is needed.</p>
+      <p class="hd-lede">Cloud WMS runs arrival notices, receiving, putaway, outbound and shipping for apparel transload warehouses. Every document from container receipt through final clearance is entered or imported here, and stock updates with it, so no parallel spreadsheet is needed.</p>
       <table class="hd-tb">
         <thead><tr><th style="width:22%">Item</th><th style="width:24%">Detail</th><th>Key points</th></tr></thead>
         <tbody>
@@ -2208,11 +2209,11 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <thead><tr><th style="width:20%">Module</th><th style="width:34%">Function</th><th>Used for</th></tr></thead>
         <tbody>
           ${row('Master data', 'Customers, vendors, locations, styles', 'Called directly when building documents, no retyping')}
-          ${row('Inbound', 'ASN, lots, stock by lot', 'Receive against a vendor Invoice; record actual cartons and weight')}
+          ${row('Inbound', 'Arrival notice, ASN, lots', 'Book a container while in transit; on arrival build the ASN and the system reports the differences')}
           ${row('Inventory', 'Inventory query, stock by lot, stock transfer, opening balance', 'On-hand quantity and lot by style × location; transfer whole or partial quantities')}
           ${row('Outbound', 'Outbound orders, shipments', 'Build to the customer order; ship against a designated lot')}
           ${row('Value-added', 'Re-tag, re-pack, relabel, open-box inspection', 'Attached to an outbound order and completed with that shipment')}
-          ${row('Settlement', 'Storage fees, export history', 'Charge storage per batch; export selected columns, CSV or Excel, detail or summary, generated in the background')}
+          ${row('Data', 'Export history', 'Export selected columns, CSV or Excel, detail or summary, generated in the background')}
           ${row('System', 'Users, audit log, recycle bin', 'Deleted customers and locations can be restored; every change is logged')}
         </tbody>
       </table>
@@ -2220,21 +2221,21 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${h3('Workflow', 'End to end')}
       <p class="hd-lede">A shipment is handled in the following order. Steps that are not adjacent can be done by different people.</p>
       <div class="step"><b>1</b><div><b>Create the customer and the style</b><br><i>Master data → Customers, Master data → Items</i></div></div>
-      <div class="step"><b>2</b><div><b>Receive the cargo</b><br><i>Inbound → Inbound Orders, built from the vendor Invoice with actual received data</i></div></div>
+      <div class="step"><b>2</b><div><b>Book the arrival, then receive</b><br><i>Inbound → Arrival Notice while the container is in transit; Inbound → Inbound Orders with actual received data on arrival, and the system compares the two</i></div></div>
       <div class="step"><b>3</b><div><b>Put away</b><br><i>Print the putaway sheet and correct the location on the inbound order</i></div></div>
-      <div class="step"><b>4</b><div><b>Build the outbound order</b><br><i>Outbound → Outbound Orders; a customer Excel file can be pasted in</i></div></div>
+      <div class="step"><b>4</b><div><b>Build the outbound order</b><br><i>Outbound → Outbound Orders: search the container, pick the style, then enter quantities per colour; the lot is shown on each line</i></div></div>
       <div class="step"><b>5</b><div><b>Value-added work if required</b><br><i>Value-Added, opened before picking when tags or packing change</i></div></div>
       <div class="step"><b>6</b><div><b>Ship</b><br><i>Ship from the outbound order line; enter container, seal and mode, then confirm to deduct stock</i></div></div>
-      <div class="step"><b>7</b><div><b>Bill</b><br><i>Settlement, once the batch is fully cleared</i></div></div>
+      <div class="step"><b>7</b><div><b>Keep the record</b><br><i>Data → Export history for monthly archives or customer reports</i></div></div>
 
       ${h3('How-to', 'Step by step')}
       ${howto('setup', 'Create customers and styles',
         'Documents take customers and styles from master data. Create them before the first order and every later document just selects them.',
         ['Go to <b>Master data → Customers</b>, click <b>New</b>, enter name, contact, address and default receiving site.',
          'Go to <b>Master data → Items</b>, click <b>New Style</b>, enter the style code and name.',
-         'Enter colors and sizes in the same window as comma-separated lists, for example <b>Black,White</b> and <b>S, M, L, XL</b>; saving builds the color × size matrix.'],
+         'Enter colours in the same window as a comma-separated list, for example <b>Black,White</b>; saving creates one SKU per style and colour. Sizes are no longer split.'],
         'Customers and styles appear in the dropdowns and search boxes when you build a document.',
-        'Keep style names exactly as they appear on the customer Invoice; import matching is more accurate.')}
+        'Keep style and colour names exactly as they appear on the customer Invoice: container lookup and stock deduction rely on the same codes.')}
 
       ${howto('client', 'Clients (brands) under a customer',
         'A customer is the trading group you invoice. Each group has one or more receiving brands; a brand is the CLIENT that the goods finally go to.',
@@ -2250,10 +2251,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         ['Go to <b>Inbound → Inbound Orders</b> and click <b>New Inbound Order</b>.',
          'Select customer and vendor; enter invoice number, container, B/L and arrival date. The lot number defaults to the invoice number and can be changed.',
          'In <b>Received cargo</b>, enter actual cartons, carton L/W/H in inches and gross weight in pounds; volume is calculated from cartons and dimensions and can be edited.',
-         'Type a style code and click <b>Load style</b>, then enter quantities in the matrix by color × size; a customer Excel file can also be pasted in.',
+         'Type a style code and click <b>Load style</b>, then enter quantities per colour in the matrix, one row per colour.',
          'Click <b>Create & receive</b> and check the confirmation page before submitting.'],
         'Stock posts immediately and a batch is created; see <b>Inbound → Batches</b>.',
-        'Discrepancies post at actual quantity: only lines marked <b>Received</b> enter stock. Lines marked <b>Pending customer</b> or <b>Rejected</b> record the difference without consuming available stock; release or reject them later on the same inbound order.')}
+        'Discrepancies post at actual quantity: only lines marked <b>Received</b> enter stock. Lines marked <b>Pending customer</b> or <b>Rejected</b> record the difference without consuming available stock; release or reject them later on the same inbound order. If an arrival notice was booked for this container, open it and click <b>Compare</b> to see the line-by-line differences.')}
 
       ${howto('put', 'Putaway and locations',
         'Records which location the received goods were put in, and carries that location onto the documents.',
@@ -2275,7 +2276,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         'Records a customer order. Stock is not validated, so an order can be built even when stock is short.',
         ['Go to <b>Outbound → Outbound Orders</b> and click <b>New Outbound Order</b>.',
          'Select the customer and enter customer reference, due date, destination, ship-to address, contact and phone; set the priority to urgent or critical when it needs to go first.',
-         'Load the styles and enter quantities in the matrix, or paste the customer Excel file; the system matches on style, color and size.',
+         'Load the styles and enter quantities per colour in the matrix, one row per colour.',
          'In <b>Shipping quantities</b>, enter cartons, gross weight in pounds and carton L/W/H in inches. Volume is calculated from cartons × dimensions; pallets are estimated for a 48 × 40 inch pallet at a loading height of 80 or 64 inches and can be edited.',
          'Check the lines and click <b>Create outbound order</b>.'],
         'The order appears with priority ordering; lines short of stock are flagged as shortages and do not block the order. The ship-to address is saved as a snapshot, so later edits to the customer record do not change historical documents. Cartons, weight, volume and pallets are stored on the order and printed on the Pick Ticket.')}
@@ -2306,12 +2307,15 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         'Only lots received with a container number can be traced by container; legacy stock recorded before lot tracking is not attributed to any container. Container lookup shows stock on hand only — shipped goods disappear from the list.',
         'The container number entered here is written onto the outbound order, so Pick Ticket and Packing List carry the same container as the customer’s instruction.')}
 
-      ${howto('bill', 'Storage billing',
-        'Charges storage per batch. The amount is entered at receiving and settles when the batch is fully cleared.',
-        ['When creating the inbound order, enter the batch amount in <b>Storage fee (USD)</b> and describe the basis in <b>Fee note</b>.',
-         'Open <b>Settlement</b> to see receivables this month and open batches.',
-         'Once the batch is fully cleared, the fee becomes receivable this month.'],
-        'An open batch is not billed; a single remaining piece is still charged the original amount. There is no free period.')}
+      ${howto('an', 'Arrival notice',
+        'Book the cargo from the customer document while the container is still in transit; once the ASN is built on arrival, the system compares booked and received quantities line by line.',
+        ['Open <b>Inbound → Arrival Notice</b> and click <b>New notice</b>.',
+         'Enter customer, vendor, container, seal, B/L and ETA, plus expected cartons, weight in pounds, CBM and pallets. The remark field has no length limit.',
+         'Add lines with <b>style, colour and quantity</b>; carton ranges and a line remark are optional. Click <b>Add line</b> to continue.',
+         'On arrival, build the ASN as usual under <b>Inbound → Inbound Orders</b> with the same container number.',
+         'Reopen the notice, click <b>Compare</b> and pick that ASN. Quantity and carton totals appear at the top, and short, over, not-arrived or unbooked lines are highlighted in red.'],
+        'The comparison is advisory only and never changes stock; received quantities always come from the ASN. Use <b>Void</b> to close a notice you no longer need.',
+        'Explain differences in the remark fields: both the notice and the ASN accept remarks of any length.')}
 
       ${howto('restore', 'Restore deleted customers and locations',
         'Recovers a customer or location deleted by mistake. Deletion only sets a flag; historical documents and stock records are unaffected.',
@@ -2330,9 +2334,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${faq('Where are carton markings, whole-carton scanning and in-transit tracking?', 'This release does not include them and has no entry point for them.')}
       ${faq('First time here. Where do I start?', 'The home page shows a four-step guide: create customers and styles → receive an inbound order → create an outbound order → ship and settle. It stops appearing after you click Got it, and you can reopen this manual under Help.')}
       ${faq('Does a transfer change lot ownership?', 'No. A transfer only changes where the goods sit; lot ownership and total on-hand stay the same, and the log shows one outbound and one inbound movement per transfer.')}
-      ${faq('Some rows cannot be matched when pasting an import. What now?', 'Step 3 has a Download error report link in the top right. The report lists each Excel row with the reason, the original text and candidate styles; correct those rows in the customer file and paste again.')}
       ${faq('Can an export contain only a few columns?', 'Yes. In New Export the column list is fully selected by default; clear the ones you do not want. Switch the view to Summary when you need aggregates.')}
-      ${faq('Where do I find export files?', 'Under Settlement → Export history, where each file can be downloaded again. Stock, stock movements, outbound orders, inbound orders, QC records, defect stock and settlement data can all be exported.')}
+      ${faq('Where do I find export files?', 'Under Data → Export history, where each file can be downloaded again. Stock, stock movements, outbound orders, inbound orders, QC records, defect stock and settlement data can all be exported.')}
       ${faq('How do I restore a customer or location deleted by mistake?', 'Use System → Recycle bin and click Restore. Historical documents are unaffected.')}
       ${faq('How do I restore a deleted document?', 'Documents cannot be deleted, only voided. A voided document stays searchable and stock is reversed as an actual return; if historical data must be restored, an administrator restores it from the server backup.')}
 
@@ -2341,9 +2344,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <table class="hd-tb">
         <thead><tr><th style="width:26%">Where</th><th style="width:28%">What you can export</th><th>Notes</th></tr></thead>
         <tbody>
-          ${row('Settlement → Export history', 'Stock, stock movements, outbound orders, inbound orders, QC records, defect stock, storage fees, monthly settlement',
+          ${row('Data → Export history', 'Stock, stock movements, outbound orders, inbound orders, QC records, defect stock',
                 'New Export lets you pick data type, format (CSV or Excel), view (detail or summary) and the columns to include, plus date range, location and style filters. Files are generated in the background and downloaded automatically; past files can be downloaded again.')}
-          ${row('Settlement → Storage billing', 'Storage fee detail for the month', 'Use Export CSV in the top right for the selected month')}
           ${row('Inventory → Inventory query', 'On-hand detail', 'Use Export in the top right to generate a CSV of all on-hand records')}
         </tbody>
       </table>
@@ -2354,9 +2356,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <li>Original Excel files, Invoices and images are not stored; only the documents and movements entered from them. Archive the originals yourself.</li>
         <li>Deleted customers and locations can be restored from <b>System → Recycle bin</b>; documents cannot be deleted, only voided, and voiding does not roll back confirmed stock.</li>
         <li>The server backs up the database and code daily at 03:30, keeping the last 14 copies under /root/wms-backups; restoration is performed by an administrator.</li>
-        <li>Storage fee amounts are entered manually; the system does not derive them from a rate table.</li>
         <li>Exports support selected columns, CSV or Excel, and detail or summary. Summary dimensions are fixed per data type (stock by style, movements by style and direction, outbound by customer and status, inbound by customer, defect stock by type).</li>
-        <li>Large exports are generated in the background so you can keep working; pick them up under <b>Settlement → Export history</b>.</li>
+        <li>Large exports are generated in the background so you can keep working; pick them up under <b>Data → Export history</b>.</li>
       </ul>
     </div>`;
     return h;
@@ -2389,8 +2390,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
     h += `<div class="hdoc">
 
       <h3 class="hd-h3">产品概述 <span class="hd-en">Overview</span></h3>
-      <p class="hd-lede">云仓 WMS 用于管理服装外贸中转仓的收货、上架、出库、发运与仓储费结算。一批货从收柜到出清的全部单据在系统内录入或导入，库存随之更新，不再另记表格。</p>
-      <p class="hd-lede en-sub">A warehouse management system for apparel transload warehouses: receiving, putaway, outbound, shipping and storage billing.</p>
+      <p class="hd-lede">云仓 WMS 用于管理服装外贸中转仓的到货预报、收货、上架、出库与发运。一批货从收柜到出清的全部单据在系统内录入或导入，库存随之更新，不再另记表格。</p>
+      <p class="hd-lede en-sub">A warehouse management system for apparel transload warehouses: arrival notice, receiving, putaway, outbound and shipping.</p>
       <table class="hd-tb">
         <thead><tr><th style="width:22%">项目</th><th style="width:24%">说明</th><th>使用要点</th></tr></thead>
         <tbody>
@@ -2407,11 +2408,11 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <thead><tr><th style="width:20%">模块</th><th style="width:34%">功能</th><th>用途</th></tr></thead>
         <tbody>
           ${mod('主数据', '客户、供应商、库位、商品', '录入单据时直接调用，不必重复填写')}
-          ${mod('入库', '入库单、来货批次、批次库存', '按供应商 Invoice 分批收货，记录实收箱数与重量')}
+          ${mod('入库', '到货预报、入库单、来货批次', '柜在途时先建预报单；柜到建入库单，系统比对差异并标红')}
           ${mod('库存', '库存查询、批次库存、移库、期初导入', '按款 × 库位查看在库数量与所属批次；移库支持整批或部分搬运')}
           ${mod('出库', '出库单、发运单', '按客户订单建单，按批次指定发货')}
           ${mod('增值服务', '换吊牌、换包装、重贴标、开箱检验', '挂在出库单上，随该批发运完成')}
-          ${mod('结算', '仓储费、导出记录', '按批次计收仓储费；导出可选列、CSV 或 Excel、明细或汇总，后台生成后下载')}
+          ${mod('数据', '导出记录', '导出可选列、CSV 或 Excel、明细或汇总，后台生成后下载')}
           ${mod('系统', '用户、操作日志、回收站', '删除的客户与库位可恢复；操作留痕')}
         </tbody>
       </table>
@@ -2420,12 +2421,12 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <p class="hd-lede">一票货从进仓到出清，按下面的顺序操作。不相邻的步骤可以分别由不同的人执行。</p>
       <ol class="hd-steps wide">
         <li>在<b>主数据</b>里建立客户与款号。</li>
-        <li>货到仓，在<b>入库 → 入库单</b>按供应商 Invoice 建单，同时录入实收数据。</li>
+        <li>柜还在路上时，先在<b>入库 → 到货预报</b>按客户单据建预报单；柜到仓，再在<b>入库 → 入库单</b>按实收建单，系统自动比对两者差异。</li>
         <li>打印<b>上架单</b>上架，回到入库单把库位改为实际货位。</li>
-        <li>客户下单，在<b>出库 → 出库单</b>建单，客户 Excel 用<b>导入客户 Excel</b> 上传自动填单。</li>
+        <li>客户下单，在<b>出库 → 出库单</b>建单：先搜柜号（可只输前几位或直接手打），再选款号，按弹出的颜色按库存填件数，行上显示货物所在库位。</li>
         <li>有换吊牌、换包装等作业，先在<b>增值服务</b>开工单。</li>
         <li>出库单行尾点<b>发运</b>，登记柜号、封条与运输方式，确认后扣库存。</li>
-        <li>批次出清后在<b>结算</b>核对仓储费。</li>
+        <li>需要留档或交给客户、财务时，在<b>数据 → 导出记录</b>导出明细。</li>
       </ol>
 
       <h3 class="hd-h3">操作指引 <span class="hd-en">How to</span></h3>
@@ -2434,19 +2435,19 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         '单据里的客户与款号取自主数据。首次合作时先建档，后续建单直接选择。',
         ['选择<b>主数据 → 客户</b>，点击<b>新建</b>，填写名称、联系人、地址与默认收货地。',
          '选择<b>主数据 → 商品</b>，点击<b>新建款号</b>，填写款号与款名。',
-         '在同一窗口按「颜色,尺码」格式填写，例如 <b>黑 Black,白 White</b> 与 <b>S,M,L,XL</b>，保存后生成颜色 × 尺码矩阵。'],
+         '在同一窗口按逗号填写颜色，例如 <b>黑 Black,白 White</b>，保存后按「款号 + 颜色」生成 SKU，不再按尺码拆分。'],
         '新建单据时，客户与款号出现在下拉框与搜索框里。',
-        '款号名称建议与客户 Invoice 上的写法一致，导入时匹配更准确。')}
+        '款号与颜色名称建议与客户 Invoice 上的写法一致，柜内检索与库存扣减按同一套编码走。')}
 
       ${howto('in', '收货入库', 'Receive cargo',
         '用于登记一票到货：按供应商 Invoice 建立一个批次，录入实收箱数与实收数量，提交后库存入账。',
         ['选择<b>入库 → 入库单</b>，点击<b>新建入库单</b>。',
          '选择客户与供应商；填写发票号、柜号、B/L、到货日。批次号默认取发票号，可改。',
          '在<b>实收到货</b>区填写实收箱数、外箱长宽高（英寸）、重量（磅），体积按箱数与尺寸自动算出，可手改。',
-         '输入款号并点击<b>载入款式</b>，在矩阵里按颜色 × 尺码填数量；也可用<b>导入客户 Excel</b> 上传客户文件，系统自动填矩阵。',
+         '输入款号并点击<b>载入款式</b>，在矩阵里按颜色填件数（一色一行）。',
          '点击<b>建单并入库</b>，核对确认页后提交。'],
         '库存立即入账，同时生成一个来货批次，可在<b>入库 → 来货批次</b>查看。',
-        '差异按实收入账：只有「已入库」行计入库存；「待客户确认」「已拒收」只登记数量与差异类型，不占用可用库存，客户确认后在该入库单点「放行」或「拒收」。')}
+        '差异按实收入账：只有「已入库」行计入库存；「待客户确认」「已拒收」只登记数量与差异，不占用可用库存，客户确认后在该入库单点「放行」或「拒收」。若这个柜之前建过预报单，入库后在到货预报详情里点「比对」即可看逐行差异。')}
 
       ${howto('put', '上架与库位', 'Putaway',
         '用于把入库的货放到具体货位，并把货位记录到单据上。',
@@ -2468,7 +2469,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         '用于录入客户订单。系统不做库存校验，库存不足也可以建单。',
         ['选择<b>出库 → 出库单</b>，点击<b>新建出库单</b>。',
          '选择客户，填写客户单号、要求交期、目的地与收货地址、联系人、电话；需要优先处理时在<b>优先级</b>选加急或特急。',
-         '载入款式并在矩阵填数量，或用<b>导入客户 Excel</b> 上传客户文件；系统按款号、颜色、尺码匹配后直接填进矩阵。',
+         '载入款式后在矩阵里按颜色填件数，一色一行。',
          '在<b>待发件量</b>区填箱数、重量（磅）与外箱长宽高（英寸）：体积按箱数 × 尺寸自动算；板数按 48 × 40 英寸托盘、装载高度 80 或 64 英寸自动推算，可手改。',
          '核对明细后点击<b>建出库单</b>。'],
         '订单生成，列表按优先级排序；库存不足的行记为缺口，不影响建单。收货地址按建单时填写的内容保存为快照，之后修改客户档案不回改历史单据。箱数、重量、体积与板数写在出库单上，拣货单按这组实测值打印。')}
@@ -2489,12 +2490,15 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         '库存按实发数量扣减；发不出的部分留在原单，可再建一张补发。',
         '取消发运单不会回滚已确认的库存，需按实际退回处理。')}
 
-      ${howto('bill', '仓储费结算', 'Storage billing',
-        '用于按批次计收仓储费。费用在入库时录入，批次出清后结算。',
-        ['建入库单时，在<b>仓储费</b>填入该批次金额（USD），并在<b>费用备注</b>写明计费说明。',
-         '选择<b>结算</b>，查看本月应收与在库未结。',
-         '批次全部出清后，该笔费用进入本月应收。'],
-        '批次未出清不计入应收；仅剩一件仍按原金额计，没有免租期。')}
+      ${howto('an', '到货预报', 'Arrival notice',
+        '柜还在路上时，先把客户给的到货单据录成预报单；柜到仓建好入库单后，系统按「款号 + 颜色」逐行比对预报与实收。',
+        ['选择<b>入库 → 到货预报</b>，点击<b>新建预报</b>。',
+         '填写客户、供应商、柜号、封条号、提单号、预计到港日，以及预报箱数、重量（磅）、CBM、板数；整单备注不限字数。',
+         '在明细区逐行填<b>款号、颜色、件数</b>，可加箱号区间与备注，点「再加一行」继续录入。',
+         '柜到仓后照常在<b>入库 → 入库单</b>按实收建单（柜号填同一个）。',
+         '回到该预报单详情，点<b>比对</b>选这张入库单：件数与箱数汇总在顶部，短装、多装、未到货、预报外的行整行标红。'],
+        '比对结果只做提示，不自动改库存；实收数量仍以入库单为准。你可以在预报单里点「作废」结束一张不再使用的预报。',
+        '差异靠备注说明原因：预报单与入库单都有整单备注，字数不限。')}
 
       ${howto('recycle', '恢复误删的客户与库位', 'Restore deleted master data',
         '用于找回误删的客户或库位。删除只做标记，历史单据与库存记录不受影响。',
@@ -2504,7 +2508,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         '入库单、出库单等单据不进回收站：单据用<b>作废</b>处理，作废后仍可在单据列表查到，库存按实际退回。')}
 
       <h3 class="hd-h3">常见问题 <span class="hd-en">FAQ</span></h3>
-      ${faq('到货数量与客户单据不一致，按哪个数量入账？', '按实收数量入账：实到多少记多少，差异填「短装 / 多装 / 破箱 / 颜色不符 / 尺码不符」，系统不按票面数量虚增库存。')}
+      ${faq('到货数量与客户单据不一致，按哪个数量入账？', '按实收数量入账：实到多少记多少，差异类型可选「短装 / 多装 / 破箱 / 颜色不符 / 其他」，具体原因写在备注里（字数不限），系统不按票面数量虚增库存。')}
       ${faq('待客户确认的货算不算可用库存？', '不算。该类行只登记，不进入可用库存，也不会被出库单占用；客户确认后放行才入账，拒收则结束该行。')}
       ${faq('库存不足，还能建出库单吗？', '可以。建单不做库存校验，发运时只扣实际可发数量，余量留在本单。')}
       ${faq('出库会按先进先出自动选批次吗？', '不会。批次由人工指定，只扣指定批次；该批不足记为短装，不会挪用其他批次。')}
@@ -2513,9 +2517,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       ${faq('箱唛、扫箱整箱入库、在途运输在哪里？', '本版本不包含这三项，系统内没有对应入口。')}
       ${faq('第一次用，从哪开始？', '首页顶部有四步引导：建客户与款号 → 建入库单收货 → 建出库单 → 发运并结算。点「知道了」后不再显示，之后可在<b>帮助 → 使用指南</b>随时查看。')}
       ${faq('移库会改变来货批次吗？', '不会。移库只改变库位分布，批次归属与在库合计不变，流水里按「移库」记录一出一进两条。')}
-      ${faq('导入客户订单时有些行认不出怎么办？', '第 3 步右上角有<b>下载错误行报告</b>，报告按 Excel 行号列出原因、原始内容与候选商品，按行号回客户表格改好再贴一次即可。')}
       ${faq('导出的文件能不能只要几列？', '可以。新建导出里「导出字段」默认全选，取消勾选即不导出该列；需要汇总时把视图切到「汇总」。')}
-      ${faq('导出文件在哪里找？', '在<b>结算 → 导出记录</b>，列表内可直接下载，历史文件可重复下载。可导出库存、库存流水、出库单、入库单、检验记录、不良品与结算数据。')}
+      ${faq('导出文件在哪里找？', '在<b>数据 → 导出记录</b>，列表内可直接下载，历史文件可重复下载。可导出库存、库存流水、出库单、入库单、检验记录、不良品与结算数据。')}
       ${faq('误删了客户或库位怎么恢复？', '在<b>系统 → 回收站</b>点<b>恢复</b>即可，历史单据不受影响。')}
       ${faq('误删了单据怎么恢复？', '单据不提供删除，只有<b>作废</b>。作废后单据仍可查询，库存按实际退回；确需还原历史数据，由管理员用服务器备份恢复。')}
 
@@ -2524,10 +2527,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       <table class="hd-tb">
         <thead><tr><th style="width:26%">导出位置</th><th style="width:30%">可导出内容</th><th>说明</th></tr></thead>
         <tbody>
-          <tr><td class="hd-mod">结算 → 导出记录</td><td>库存、库存流水、出库单、入库单、检验记录、不良品、仓储费、月度结算</td>
+          <tr><td class="hd-mod">数据 → 导出记录</td><td>库存、库存流水、出库单、入库单、检验记录、不良品</td>
             <td class="hd-dim">点「新建导出」选类型、格式（CSV 或 Excel）、视图（明细或汇总）、要导出的列，并可加起止日期、库位、款号条件；后台生成完成后自动下载，历史文件可重复下载</td></tr>
-          <tr><td class="hd-mod">结算 → 仓储费结算</td><td>当月仓储费明细</td>
-            <td class="hd-dim">右上「导出 CSV」，按所选月份导出</td></tr>
           <tr><td class="hd-mod">库存 → 库存查询</td><td>在库明细</td>
             <td class="hd-dim">右上「导出」生成 CSV，输出全部在库记录</td></tr>
         </tbody>
@@ -2539,9 +2540,8 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         <li>系统中不保存原始 Excel、Invoice 与图片，只保留录入后的单据与流水；原始文件请自行归档。</li>
         <li>客户与库位删除后可在<b>系统 → 回收站</b>恢复；单据不提供删除，只能作废，作废不回滚已确认的库存。</li>
         <li>服务器每日 03:30 自动备份数据库与代码，保留最近 14 份，备份文件在 /root/wms-backups；恢复由管理员执行。</li>
-        <li>仓储费金额由人工填写，系统不做计费规则推算。</li>
-        <li>导出支持自选列、CSV 或 Excel、明细或汇总；汇总维度按数据类型固定（库存按款、流水按款与方向、出库单按客户与状态、入库单按客户、不良品按类型）。</li>
-        <li>数据量很大时导出在后台生成，可继续做别的事，完成后到「结算 → 导出记录」下载。</li>
+                <li>导出支持自选列、CSV 或 Excel、明细或汇总；汇总维度按数据类型固定（库存按款、流水按款与方向、出库单按客户与状态、入库单按客户、不良品按类型）。</li>
+        <li>数据量很大时导出在后台生成，可继续做别的事，完成后到「数据 → 导出记录」下载。</li>
       </ul>
     </div>`;
     return h;
@@ -2885,7 +2885,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       </div>
       <div class="tablewrap"><table class="wt" id="ctr_tb"><thead><tr>
         <th>${T('柜号', 'CONTAINER')}</th><th>SKU</th><th>${T('品名', 'ITEM')}</th><th>${T('颜色', 'COLOR')}</th>
-        <th>${T('尺码', 'SIZE')}</th><th>${T('库位 Lot', 'LOT')}</th>
+        <th>${T('库位 Lot', 'LOT')}</th>
         <th>AISLE</th><th>SPOT</th><th>${T('批次', 'BATCH')}</th><th class="num">${T('在库', 'ON HAND')}</th></tr></thead><tbody>
         ${(d.items || []).map(x => {
           const hit = (!st.ctr || x.container_no === st.ctr) &&
@@ -2893,7 +2893,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
           return '<tr data-ctr="' + esc(x.container_no) + '" data-txt="' + esc([x.sku, x.name, x.color, x.size, x.location, x.lot_no].join(' ')) + '"'
             + (hit ? '' : ' style="display:none"') + '>'
             + '<td class="mono">' + esc(x.container_no) + '</td><td class="mono">' + esc(x.sku) + '</td>'
-            + '<td>' + esc(x.name || '') + '</td><td>' + esc(x.color || '-') + '</td><td>' + esc(x.size || '-') + '</td>'
+            + '<td>' + esc(x.name || '') + '</td><td>' + esc(x.color || '-') + '</td>'
             + '<td><b>' + esc(x.location || '-') + '</b></td><td>' + esc(x.aisle || '-') + '</td>'
             + '<td>' + esc(x.spot || '-') + '</td><td class="mono">' + esc(x.lot_no || '-') + '</td>'
             + '<td class="num"><b>' + num(x.qty) + '</b></td></tr>';
@@ -2941,12 +2941,12 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       </div>
       <div class="tablewrap"><table class="wt"><thead><tr>
         <th style="width:40px"><input type="checkbox" id="mv_all" data-v3="mvcheckall"></th>
-        <th>SKU</th><th>品名</th><th>颜色</th><th>尺码</th><th>库位</th>
+        <th>SKU</th><th>品名</th><th>颜色</th><th>库位</th>
         <th class="num">在库</th><th class="num">移动数量</th></tr></thead><tbody>`;
     rows.forEach((r, i) => {
       h += `<tr><td><input type="checkbox" class="mv-pick" data-i="${i}"></td>
         <td class="mono">${esc(r.sku)}</td><td>${esc(r.name)}</td>
-        <td>${esc(r.color || '-')}</td><td>${esc(r.size || '-')}</td>
+        <td>${esc(r.color || '-')}</td>
         <td><b>${esc(r.location)}</b></td>
         <td class="num">${num(r.total)}</td>
         <td class="num"><input type="number" min="1" max="${r.total}" class="mv-qty" data-i="${i}"
@@ -3412,7 +3412,7 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         }).join('');
         const tb = `<div class="tablewrap ctr-tbwrap"><table class="wt"><thead><tr>
             <th>${T('柜号', 'CONTAINER')}</th><th>${T('款号', 'STYLE')}</th><th>${T('品名', 'ITEM')}</th>
-            <th>${T('颜色', 'COLOR')}</th><th class="num">${T('码数', 'SIZES')}</th>
+            <th>${T('颜色', 'COLOR')}</th>
             <th class="num">${T('在库', 'ON HAND')}</th><th>${T('库位 Lot', 'LOT')}</th><th></th></tr></thead><tbody>` +
           rows.map(a => `<tr class="ctr-pick" data-v3="pickctr" data-code="${esc(a.spu || '')}"
             data-txt="${esc([a.spu, a.sku, a.name, [...a.colors].join(' ')].join(' '))}">
@@ -3420,7 +3420,6 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
             <td class="mono"><b>${esc(a.spu || a.sku)}</b></td>
             <td>${esc(a.name || '')}</td>
             <td>${esc([...a.colors].join('/'))}</td>
-            <td class="num">${num(a.sizes.size)}</td>
             <td class="num"><b>${num(a.qty)}</b></td>
             <td class="mono">${esc([...a.locs].join(','))}</td>
             <td><span class="lnk">${T('载入此款 →', 'LOAD STYLE →')}</span></td></tr>`).join('') + `</tbody></table></div>`;
@@ -3576,19 +3575,17 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
       } catch (e) { toast(e.message || '新建失败', 'err'); }
     },
 
-    /* 新来一款货：就地建款号 + 颜色 + 尺码（自动生成 SKU 并可入库） */
+    /* 新来一款货：就地建款号 + 颜色（一个颜色一个 SKU，不再按尺码拆） */
     newspu: async () => {
       const name = (prompt('新建款号：款名，例如「加绒连帽卫衣」', '') || '').trim();
       if (!name) return;
       const colors = (prompt('颜色，多个用逗号分隔，例如：黑 Black,灰 Grey', '黑 Black') || '').trim();
-      const sizes = (prompt('尺码，多个用逗号分隔', 'S,M,L,XL') || '').trim();
       try {
         const sp = await api('/api/spus', { method: 'POST', body: { name: name } });
         const spuId = sp.data.id, code = sp.data.code;
-        if (colors || sizes) {
+        if (colors) {
           await api('/api/spus/' + spuId + '/variants', { method: 'POST', body: {
-            colors: colors ? colors.split(/[,，]/).map(x => x.trim()).filter(Boolean) : [],
-            sizes: sizes ? sizes.split(/[,，]/).map(x => x.trim()).filter(Boolean) : [] } });
+            pairs: colors.split(/[,，]/).map(x => x.trim()).filter(Boolean).map(c => ({ color: c })) } });
         }
         U.drop('spu:' + String(code).toUpperCase());
         U.drop('items');
@@ -3730,10 +3727,10 @@ J1D0459J-NVY-S, ESSF26137, , 60" style="width:100%;font-family:ui-monospace,Menl
         .concat(sumRow);
       const h = `<div class="kv-grid">${head2.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(String(v))}</b>`).join('')}</div>
         <div class="sec-t">本单明细（${items.length} 行 · 共 ${num(total)} 件）</div>
-        <table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色 / 尺码</th>
+        <table class="mini-tb"><thead><tr><th>SKU</th><th>品名</th><th>颜色</th>
           <th class="r">数量</th><th>库位</th></tr></thead><tbody>
         ${items.map(r => `<tr><td class="mono">${esc(r.sku || '')}</td><td>${esc(r.name || '')}</td>
-          <td>${esc([r.color, r.size].filter(Boolean).join(' / '))}</td>
+          <td>${esc(r.color || '-')}</td>
           <td class="r">${num(r.qty)}</td><td>${esc(r.location || '-')}</td></tr>`).join('')}
         </tbody></table>
         <div class="mx-hint">${st.mode === 'in'
